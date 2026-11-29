@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/snowmerak/q/v2/internal/fsutil"
@@ -34,9 +36,30 @@ type Config struct {
 }
 
 type ServerConfig struct {
-	Listen      string   `json:"listen"`
-	OpenBrowser bool     `json:"open_browser"`
-	CORSOrigins []string `json:"cors_origins,omitempty"`
+	Listen       string          `json:"listen"`
+	OpenBrowser  bool            `json:"open_browser"`
+	StartAtLogin *bool           `json:"start_at_login,omitempty"`
+	MobileWeb    MobileWebConfig `json:"mobile_web"`
+	CORSOrigins  []string        `json:"cors_origins,omitempty"`
+}
+
+type MobileWebConfig struct {
+	Enabled  bool   `json:"enabled"`
+	ListenIP string `json:"listen_ip"`
+	Port     int    `json:"port"`
+}
+
+// Address returns the joined host:port listen address for MobileWebConfig.
+func (m MobileWebConfig) Address() string {
+	return net.JoinHostPort(strings.TrimSpace(m.ListenIP), strconv.Itoa(m.Port))
+}
+
+// EffectiveStartAtLogin reports whether desktop login autostart should be active.
+func (s ServerConfig) EffectiveStartAtLogin() bool {
+	if s.StartAtLogin != nil {
+		return *s.StartAtLogin
+	}
+	return s.MobileWeb.Enabled
 }
 
 type StorageConfig struct {
@@ -156,6 +179,11 @@ func Default() Config {
 		Server: ServerConfig{
 			Listen:      "127.0.0.1:17070",
 			OpenBrowser: false,
+			MobileWeb: MobileWebConfig{
+				Enabled:  false,
+				ListenIP: "0.0.0.0",
+				Port:     17071,
+			},
 		},
 		Storage: StorageConfig{
 			RDB: RDBConfig{
@@ -344,6 +372,13 @@ func (c Config) withDefaults() Config {
 	if strings.TrimSpace(c.Server.Listen) == "" {
 		c.Server.Listen = def.Server.Listen
 	}
+	c.Server.MobileWeb.ListenIP = strings.TrimSpace(c.Server.MobileWeb.ListenIP)
+	if c.Server.MobileWeb.ListenIP == "" {
+		c.Server.MobileWeb.ListenIP = def.Server.MobileWeb.ListenIP
+	}
+	if c.Server.MobileWeb.Port == 0 {
+		c.Server.MobileWeb.Port = def.Server.MobileWeb.Port
+	}
 	c.Storage.RDB.Driver = strings.ToLower(strings.TrimSpace(c.Storage.RDB.Driver))
 	if c.Storage.RDB.Driver == "" {
 		c.Storage.RDB.Driver = def.Storage.RDB.Driver
@@ -411,6 +446,22 @@ func (c Config) withDefaults() Config {
 func (c Config) Validate() error {
 	if c.Version != Version {
 		return fmt.Errorf("config: unsupported version %d (want %d)", c.Version, Version)
+	}
+	mobileIP := net.ParseIP(c.Server.MobileWeb.ListenIP)
+	if mobileIP == nil {
+		return fmt.Errorf("config: server.mobile_web.listen_ip %q must be a valid IP address", c.Server.MobileWeb.ListenIP)
+	}
+	if c.Server.MobileWeb.Port < 1 || c.Server.MobileWeb.Port > 65535 {
+		return fmt.Errorf("config: server.mobile_web.port %d must be between 1 and 65535", c.Server.MobileWeb.Port)
+	}
+	if c.Server.MobileWeb.Enabled {
+		if mainHost, mainPortStr, err := net.SplitHostPort(strings.TrimSpace(c.Server.Listen)); err == nil {
+			if mainPort, convErr := strconv.Atoi(mainPortStr); convErr == nil && mainPort == c.Server.MobileWeb.Port {
+				if hostsConflict(mainHost, mobileIP) {
+					return fmt.Errorf("config: server.mobile_web (%s) conflicts with server.listen (%s); choose a different port", c.Server.MobileWeb.Address(), c.Server.Listen)
+				}
+			}
+		}
 	}
 	switch c.Storage.RDB.Driver {
 	case "sqlite":
@@ -592,4 +643,18 @@ func (c Config) Redact() Config {
 		}
 	}
 	return out
+}
+
+func hostsConflict(listenHost string, mobileIP net.IP) bool {
+	trimmed := strings.TrimSpace(listenHost)
+	if trimmed == "" || mobileIP.IsUnspecified() {
+		return true
+	}
+	if mainIP := net.ParseIP(trimmed); mainIP != nil {
+		return mainIP.IsUnspecified() || mainIP.Equal(mobileIP)
+	}
+	if strings.EqualFold(trimmed, "localhost") && mobileIP.IsLoopback() {
+		return true
+	}
+	return strings.EqualFold(trimmed, mobileIP.String())
 }

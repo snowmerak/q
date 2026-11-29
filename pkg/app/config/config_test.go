@@ -326,3 +326,70 @@ func TestMaxToolRoundsConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestMobileWebAndStartAtLoginConfig(t *testing.T) {
+	cfg := Default()
+	if cfg.Server.MobileWeb.Enabled {
+		t.Fatal("expected default MobileWeb.Enabled=false")
+	}
+	if cfg.Server.MobileWeb.ListenIP != "0.0.0.0" || cfg.Server.MobileWeb.Port != 17071 {
+		t.Fatalf("unexpected default MobileWeb: %+v", cfg.Server.MobileWeb)
+	}
+	if cfg.Server.EffectiveStartAtLogin() {
+		t.Fatal("expected EffectiveStartAtLogin=false when StartAtLogin is nil and MobileWeb is disabled")
+	}
+
+	cfg.Server.MobileWeb.Enabled = true
+	if !cfg.Server.EffectiveStartAtLogin() {
+		t.Fatal("expected EffectiveStartAtLogin=true when StartAtLogin is nil and MobileWeb is enabled")
+	}
+	disabled := false
+	cfg.Server.StartAtLogin = &disabled
+	if cfg.Server.EffectiveStartAtLogin() {
+		t.Fatal("expected explicit StartAtLogin=false to override MobileWeb.Enabled=true")
+	}
+
+	path := filepath.Join(t.TempDir(), FileName)
+	cfg.Server.MobileWeb = MobileWebConfig{Enabled: true, ListenIP: "127.0.0.1", Port: 18080}
+	if err := Save(path, cfg); err != nil {
+		t.Fatalf("Save mobile web config: %v", err)
+	}
+	loaded, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load mobile web config: %v", err)
+	}
+	if !loaded.Server.MobileWeb.Enabled || loaded.Server.MobileWeb.ListenIP != "127.0.0.1" || loaded.Server.MobileWeb.Port != 18080 {
+		t.Fatalf("unexpected loaded MobileWeb: %+v", loaded.Server.MobileWeb)
+	}
+	if loaded.Server.StartAtLogin == nil || *loaded.Server.StartAtLogin {
+		t.Fatalf("expected loaded StartAtLogin=false, got %v", loaded.Server.StartAtLogin)
+	}
+
+	prev := Default()
+	next := Default()
+	next.Server.MobileWeb = MobileWebConfig{Enabled: true, ListenIP: "0.0.0.0", Port: 19090}
+	enabled := true
+	next.Server.StartAtLogin = &enabled
+	if fields := DiffRestartRequired(prev, next); len(fields) != 0 {
+		t.Fatalf("expected mobile_web and start_at_login to hot-reload without restart, got %v", fields)
+	}
+
+	badIP := Default()
+	badIP.Server.MobileWeb.ListenIP = "not-an-ip"
+	if err := badIP.Validate(); err == nil {
+		t.Fatal("expected invalid listen_ip error")
+	}
+
+	badPort := Default()
+	badPort.Server.MobileWeb.Port = 70000
+	if err := badPort.Validate(); err == nil {
+		t.Fatal("expected invalid port error")
+	}
+
+	conflict := Default()
+	conflict.Server.Listen = "127.0.0.1:17070"
+	conflict.Server.MobileWeb = MobileWebConfig{Enabled: true, ListenIP: "0.0.0.0", Port: 17070}
+	if err := conflict.Validate(); err == nil {
+		t.Fatal("expected conflict error with server.listen")
+	}
+}

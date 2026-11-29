@@ -1,17 +1,28 @@
-# Consult: Final Review of Character-Scoped Values Diff (Round 3)
+# Consult: Desktop Mobile Web Hosting & Boot Autostart Sync Review
 
 ## 1. Context & Relevant Files
-Inspect the current full uncommitted `git diff` after Round 2 polish fixes across:
-- `pkg/memory/values.go` (`ProcessOnce` live-ctx timeout vs shutdown cancel; `slices.Equal(nextValues, baseValues)` no-op check)
-- `pkg/runtime/context.go` (`BuildActorPrompt` budget check against `PromptCache.LastEmitted.Values` / `baseline.Values`)
-- `pkg/app/http_personas.go` (`handlePatchCharacter` initial_values seeding only when `len(updated.InitialValues) > 0` at rev 0)
-- `pkg/app/http_rooms.go` (`handlePatchRoom` `AssertValuesBudget` check on new/reactivated members)
-Plus earlier Round 1 changes in `pkg/domain/types.go`, `pkg/storage/...`, `pkg/app/app.go`, and `web/`.
+- Config schema & validation:
+  - `pkg/app/config/config.go`
+  - `pkg/app/config/config_test.go`
+- Core server & hot-reloadable Mobile Web listener:
+  - `pkg/app/mobile_web.go`
+  - `pkg/app/http.go`
+  - `pkg/app/app.go`
+  - `pkg/app/mobile_web_test.go`
+- Desktop autostart & tray sync:
+  - `desktop/main.go`
+  - `desktop/shell_test.go`
+- Frontend detection & Settings UI:
+  - `web/src/lib/mobile.ts`
+  - `web/src/client/types.ts`
+  - `web/src/features/settings/SettingsView.tsx`
+  - `web/src/features/settings/StorageAndToolsSection.tsx`
 
 ## 2. Specific Questions
-1. Did Round 2 cleanly resolve provider timeout retries, same-text no-op edits, cached prompt budget checks on resumed turns, empty `initial_values` PATCH at rev 0, and `handlePatchRoom` member budget validation?
-2. Are there ANY remaining blocking P1/P2 bugs left, or only acceptable low-risk edge cases?
+1. Are there any locking, race condition, or lifecycle issues between `App.StartAsync`, `App.Close`, `reconcileMobileWeb`, `SetStartAtLogin`, and `fsnotify` / `PUT /api/v1/config` hot-reload?
+2. Does `MobileHandler()` expose any unintended write/admin/config surface, or omit any route/UI behavior required for Rooms-only mobile usage?
+3. Are there any edge cases in `desktopAutostartSync` (`SyncFromConfig` / `SetManual` / tray tooltip updates / Wails thread safety) or `StorageAndToolsSection.tsx` (port editing, autosave stale UI, `start_at_login` UX)?
 
 ## 3. Output Rules (`docs/handoff/result.md`)
-- STRICTLY READ-ONLY: Do NOT modify any project files.
-- Concise bullets under (1) Risks / Flaws (with P1/P2/P3 severity and `file:line`), (2) Alternative Approaches (only if needed), and (3) Actionable Recommendations.
+- STRICTLY READ-ONLY: Do NOT edit code files.
+- Provide concise bullet points: (1) Risks/Flaws, (2) Alternative Approaches, (3) Actionable Recommendations.

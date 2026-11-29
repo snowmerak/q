@@ -135,13 +135,13 @@ export function ToolInvocationCard({
 }) {
   return (
     <Card className="mx-auto w-full max-w-2xl border-border/80 bg-card/70 px-3.5 py-2.5 text-xs">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 font-medium">
-          <Wrench className="h-3.5 w-3.5 text-primary" />
-          <span className="font-mono">{invocation.tool_name}</span>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 font-medium">
+          <Wrench className="h-3.5 w-3.5 shrink-0 text-primary" />
+          <span className="break-all font-mono">{invocation.tool_name}</span>
           <Badge variant="outline">{invocation.tool_source}</Badge>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <Badge
             variant={
               invocation.status === "failed" || invocation.status === "rejected"
@@ -195,10 +195,10 @@ export function ApprovalRequestCard({
 
   return (
     <Card className="mx-auto w-full max-w-2xl border-amber-500/50 bg-amber-500/8 p-4 text-xs space-y-2.5">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2 font-semibold text-sm">
-          <ShieldAlert className="h-4 w-4 text-amber-500" />
-          Approval Required: <code className="font-mono">{invocation.tool_name}</code>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 font-semibold text-sm">
+          <ShieldAlert className="h-4 w-4 shrink-0 text-amber-500" />
+          Approval Required: <code className="break-all font-mono">{invocation.tool_name}</code>
         </div>
         <Badge variant="outline">{invocation.gate_mode}</Badge>
       </div>
@@ -208,21 +208,23 @@ export function ApprovalRequestCard({
       <pre className="max-h-36 overflow-auto rounded-md border border-border bg-background p-2.5 font-mono text-[11px]">
         {invocation.args_json}
       </pre>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
         <Input
           placeholder="Optional note / rejection reason"
           value={reason}
           onChange={(e) => setReason(e.target.value)}
           className="h-8 text-xs"
         />
-        <Button size="sm" disabled={busy} onClick={() => void submit("approve")}>
-          <Check className="h-3.5 w-3.5" />
-          Approve
-        </Button>
-        <Button size="sm" variant="destructive" disabled={busy} onClick={() => void submit("reject")}>
-          <X className="h-3.5 w-3.5" />
-          Reject
-        </Button>
+        <div className="flex items-center justify-end gap-2 shrink-0">
+          <Button size="sm" disabled={busy} onClick={() => void submit("approve")}>
+            <Check className="h-3.5 w-3.5" />
+            Approve
+          </Button>
+          <Button size="sm" variant="destructive" disabled={busy} onClick={() => void submit("reject")}>
+            <X className="h-3.5 w-3.5" />
+            Reject
+          </Button>
+        </div>
       </div>
     </Card>
   );
@@ -326,7 +328,7 @@ export function LoomArtifactDrawer({
         {errMsg && <div className="text-xs text-destructive">{errMsg}</div>}
         {data && (
           <>
-            <ScrollArea className="h-[420px] rounded-md border border-border bg-muted/40 p-3">
+            <ScrollArea className="h-[55dvh] sm:h-[420px] rounded-md border border-border bg-muted/40 p-3">
               <pre className="whitespace-pre-wrap font-mono text-xs">{data.content}</pre>
             </ScrollArea>
             <div className="flex justify-between items-center text-xs">

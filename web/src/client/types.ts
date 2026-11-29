@@ -19,12 +19,37 @@ export interface APIErrorPayload {
   error: APIErrorDetail;
 }
 
+export interface MobileWebConfig {
+  enabled: boolean;
+  listen_ip: string;
+  port: number;
+}
+
+export interface MobileWebStatus {
+  enabled: boolean;
+  running: boolean;
+  listen_ip: string;
+  port: number;
+  bound_address?: string;
+  urls?: string[];
+  error?: string;
+}
+
+export interface DesktopStatus {
+  managed: boolean;
+  start_at_login: boolean;
+  autostart_error?: string;
+}
+
 export interface HealthStatus {
   status: "ready" | "degraded";
   rdb: "ready" | "degraded";
   search: "ready" | "degraded";
   blob: "ready" | "degraded";
   reason?: string;
+  ui_mode?: "mobile";
+  mobile_web?: MobileWebStatus;
+  desktop?: DesktopStatus;
 }
 
 export interface ModelCapabilities {
@@ -201,6 +226,8 @@ export interface ConfigView {
   server: {
     listen: string;
     open_browser: boolean;
+    start_at_login?: boolean;
+    mobile_web: MobileWebConfig;
     cors_origins?: string[];
   };
   storage: {
@@ -535,4 +562,31 @@ export interface SSEEvent {
   id?: string;
   event: string;
   data: unknown;
+}
+
+export interface FSDirectoryRoot {
+  label: string;
+  path: string;
+}
+
+export interface FSBreadcrumb {
+  label: string;
+  path: string;
+}
+
+export interface FSDirectoryEntry {
+  name: string;
+  path: string;
+  hidden: boolean;
+}
+
+export interface FSDirectoryListResponse {
+  current_path: string;
+  parent_path?: string;
+  separator: string;
+  restricted_to_allowed_roots: boolean;
+  roots: FSDirectoryRoot[];
+  breadcrumbs: FSBreadcrumb[];
+  entries: FSDirectoryEntry[];
+  truncated: boolean;
 }

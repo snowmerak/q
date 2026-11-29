@@ -40,6 +40,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/models", a.handleGetModels)
 	mux.HandleFunc("POST /api/v1/models/refresh", a.handleRefreshModels)
 	mux.HandleFunc("GET /api/v1/decisions/models", a.handleGetDecisionModels)
+	mux.HandleFunc("GET /api/v1/fs/directories", a.handleListDirectories)
 
 	// Personas & Characters
 	mux.HandleFunc("GET /api/v1/personas", a.handleListPersonas)
@@ -82,6 +83,44 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/storage/loom/gc", a.handleLoomGC)
 	mux.HandleFunc("POST /api/v1/storage/reindex", a.handleReindex)
 
+	return a.serveSPAOrAPI(mux, false)
+}
+
+// MobileHandler returns a Rooms-only HTTP handler for the external Mobile Web
+// listener. It forces mobile mode on the embedded SPA and excludes administrative,
+// configuration, character/persona mutation, and knowledge routes.
+func (a *App) MobileHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/health", a.handleMobileHealth)
+	mux.HandleFunc("GET /api/v1/models", a.handleGetModels)
+	mux.HandleFunc("GET /api/v1/decisions/models", a.handleGetDecisionModels)
+	mux.HandleFunc("GET /api/v1/fs/directories", a.handleListDirectories)
+
+	mux.HandleFunc("GET /api/v1/personas", a.handleListPersonas)
+	mux.HandleFunc("GET /api/v1/characters", a.handleListCharacters)
+	mux.HandleFunc("GET /api/v1/characters/{id}", a.handleGetCharacter)
+
+	mux.HandleFunc("GET /api/v1/rooms", a.handleListRooms)
+	mux.HandleFunc("POST /api/v1/rooms", a.handleCreateRoom)
+	mux.HandleFunc("GET /api/v1/rooms/{id}", a.handleGetRoom)
+	mux.HandleFunc("PATCH /api/v1/rooms/{id}", a.handlePatchRoom)
+	mux.HandleFunc("DELETE /api/v1/rooms/{id}", a.handleDeleteRoom)
+	mux.HandleFunc("GET /api/v1/rooms/{id}/messages", a.handleListMessages)
+	mux.HandleFunc("POST /api/v1/rooms/{id}/turns", a.handleSubmitTurn)
+	mux.HandleFunc("POST /api/v1/rooms/{id}/turns/{turnId}/retry", a.handleRetryTurn)
+	mux.HandleFunc("POST /api/v1/rooms/{id}/intercept", a.handleInterceptTurn)
+	mux.HandleFunc("GET /api/v1/rooms/{id}/stream", a.handleRoomStream)
+	mux.HandleFunc("GET /api/v1/rooms/{id}/memories", a.handleRoomMemories)
+
+	mux.HandleFunc("POST /api/v1/rooms/{id}/approvals/{invocationId}", a.handleResolveApproval)
+	mux.HandleFunc("POST /api/v1/rooms/{id}/questions/{questionId}", a.handleResolveQuestion)
+	mux.HandleFunc("GET /api/v1/media/{id}", a.handleGetMedia)
+	mux.HandleFunc("GET /api/v1/artifacts/{id}", a.handleGetArtifact)
+
+	return a.serveSPAOrAPI(mux, true)
+}
+
+func (a *App) serveSPAOrAPI(mux *http.ServeMux, forceMobile bool) http.Handler {
 	distFS, hasUI := web.DistFS()
 	var fileServer http.Handler
 	if hasUI {
@@ -113,8 +152,8 @@ func (a *App) Handler() http.Handler {
 			return
 		}
 		clean := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
-		if clean == "" {
-			serveEmbeddedIndex(w, distFS)
+		if clean == "" || (forceMobile && clean == "index.html") {
+			serveEmbeddedIndex(w, distFS, forceMobile)
 			return
 		}
 		if info, err := fs.Stat(distFS, clean); err == nil && !info.IsDir() {
@@ -130,15 +169,25 @@ func (a *App) Handler() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		serveEmbeddedIndex(w, distFS)
+		serveEmbeddedIndex(w, distFS, forceMobile)
 	})
 }
 
-func serveEmbeddedIndex(w http.ResponseWriter, distFS fs.FS) {
+func serveEmbeddedIndex(w http.ResponseWriter, distFS fs.FS, forceMobile bool) {
 	data, err := fs.ReadFile(distFS, "index.html")
 	if err != nil {
 		writeError(w, http.StatusNotFound, "not_found", "frontend index.html unavailable", false, nil)
 		return
+	}
+	if forceMobile {
+		const metaTag = `<meta name="q-ui-mode" content="mobile" />`
+		html := string(data)
+		if idx := strings.Index(strings.ToLower(html), "</head>"); idx >= 0 {
+			html = html[:idx] + "  " + metaTag + "\n  " + html[idx:]
+		} else {
+			html = metaTag + "\n" + html
+		}
+		data = []byte(html)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -146,16 +195,16 @@ func serveEmbeddedIndex(w http.ResponseWriter, distFS fs.FS) {
 	_, _ = w.Write(data)
 }
 
-func (a *App) handleHealth(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
+func (a *App) buildHealthPayload(ctx *http.Request) map[string]any {
+	c := ctx.Context()
 	rdbStatus := "ready"
-	if a.rdb == nil || a.rdb.Ping(ctx) != nil {
+	if a.rdb == nil || a.rdb.Ping(c) != nil {
 		rdbStatus = "degraded"
 	}
 	searchStatus := "ready"
 	if a.search == nil {
 		searchStatus = "degraded"
-	} else if _, _, err := a.search.Counts(ctx); err != nil {
+	} else if _, _, err := a.search.Counts(c); err != nil {
 		searchStatus = "degraded"
 	}
 	blobStatus := "ready"
@@ -180,6 +229,21 @@ func (a *App) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if degradedReason != "" {
 		resp["reason"] = degradedReason
 	}
+	return resp
+}
+
+func (a *App) handleHealth(w http.ResponseWriter, r *http.Request) {
+	resp := a.buildHealthPayload(r)
+	resp["mobile_web"] = a.MobileWebStatus()
+	if ds := a.DesktopStatus(); ds.Managed {
+		resp["desktop"] = ds
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (a *App) handleMobileHealth(w http.ResponseWriter, r *http.Request) {
+	resp := a.buildHealthPayload(r)
+	resp["ui_mode"] = "mobile"
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -198,15 +262,19 @@ func (a *App) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_input", err.Error(), false, nil)
 		return
 	}
+	a.applyMu.Lock()
 	prev := a.currentConfig()
 	if err := config.Save(a.configPath, next); err != nil {
+		a.applyMu.Unlock()
 		writeError(w, http.StatusInternalServerError, "internal", "failed to save config", true, nil)
 		return
 	}
 	if a.watcher != nil {
 		a.watcher.Update(next)
 	}
-	a.reloadProviders(r.Context(), next)
+	a.applyConfigChangeLocked(r.Context(), prev, next)
+	a.applyMu.Unlock()
+
 	restartFields := config.DiffRestartRequired(prev, next)
 	if restartFields == nil {
 		restartFields = []string{}

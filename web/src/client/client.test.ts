@@ -73,6 +73,36 @@ describe("QClient", () => {
     });
     expect(res.room.version).toBe(2);
   });
+
+  it("encodes path and show_hidden query params on listDirectories", async () => {
+    let seenUrl = "";
+    const client = new QClient({
+      fetchFn: async (input) => {
+        seenUrl = String(input);
+        return new Response(
+          JSON.stringify({
+            current_path: "/tmp/work",
+            parent_path: "/tmp",
+            separator: "/",
+            restricted_to_allowed_roots: false,
+            roots: [{ label: "Home", path: "/home/u" }],
+            breadcrumbs: [
+              { label: "/", path: "/" },
+              { label: "tmp", path: "/tmp" },
+              { label: "work", path: "/tmp/work" },
+            ],
+            entries: [{ name: ".git", path: "/tmp/work/.git", hidden: true }],
+            truncated: false,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      },
+    });
+    const res = await client.listDirectories({ path: "/tmp/work", show_hidden: true });
+    expect(seenUrl).toBe("/api/v1/fs/directories?path=%2Ftmp%2Fwork&show_hidden=1");
+    expect(res.current_path).toBe("/tmp/work");
+    expect(res.entries).toEqual([{ name: ".git", path: "/tmp/work/.git", hidden: true }]);
+  });
 });
 
 describe("parseSSEChunk", () => {

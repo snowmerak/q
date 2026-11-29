@@ -7,6 +7,7 @@ import type {
   CharacterPatch,
   ConfigView,
   DecisionModelInfo,
+  FSDirectoryListResponse,
   HealthStatus,
   KnowledgeDoc,
   KnowledgeHit,
@@ -334,5 +335,12 @@ export class QClient {
   }
   listSkills() {
     return this.request<{ items: SkillSummary[] }>("/api/v1/skills");
+  }
+  listDirectories(params?: { path?: string; show_hidden?: boolean }) {
+    const qs = new URLSearchParams();
+    if (params?.path?.trim()) qs.set("path", params.path.trim());
+    if (params?.show_hidden) qs.set("show_hidden", "1");
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.request<FSDirectoryListResponse>(`/api/v1/fs/directories${suffix}`);
   }
 }

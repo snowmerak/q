@@ -548,7 +548,12 @@ export function SettingsView({ client }: { client: QClient }) {
             </TabsContent>
 
             <TabsContent value="storage">
-              <StorageAndServerSection cfg={cfg} client={client} onChange={updateCfg} />
+              <StorageAndServerSection
+                cfg={cfg}
+                client={client}
+                health={health}
+                onChange={updateCfg}
+              />
             </TabsContent>
 
             <TabsContent value="json">

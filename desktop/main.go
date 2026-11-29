@@ -11,12 +11,14 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/snowmerak/q/v2/internal/fsutil"
 	"github.com/snowmerak/q/v2/pkg/app"
+	"github.com/snowmerak/q/v2/pkg/app/config"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
@@ -80,12 +82,15 @@ func run(args []string) int {
 	baseURL := formatLoopbackURL(addr)
 	iconBytes := appIconBytes()
 	var quitting atomic.Bool
+	var trayUIRunning atomic.Bool
 
 	wailsApp := application.New(application.Options{
 		Name:        "Q",
 		Description: "Character-chat-first AI platform",
 		Icon:        iconBytes,
 		OnShutdown: func() {
+			quitting.Store(true)
+			trayUIRunning.Store(false)
 			cancel()
 			shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancelShutdown()
@@ -113,6 +118,39 @@ func run(args []string) int {
 		mainWin.Focus()
 	}
 
+	var tray *application.SystemTray
+	var autoItem *application.MenuItem
+	var syncer *desktopAutostartSync
+
+	syncer = newDesktopAutostartSync(wailsApp.Autostart, func(enabled bool, autostartErr string) {
+		instance.SetDesktopStatus(app.DesktopStatus{
+			Managed:        true,
+			StartAtLogin:   enabled,
+			AutostartError: autostartErr,
+		})
+		if trayUIRunning.Load() {
+			application.InvokeAsync(func() {
+				if quitting.Load() || !trayUIRunning.Load() {
+					return
+				}
+				ds := instance.DesktopStatus()
+				if autoItem != nil {
+					autoItem.SetChecked(ds.StartAtLogin)
+				}
+				if tray != nil {
+					tray.SetTooltip(formatTrayTooltip(baseURL, instance.MobileWebStatus()))
+				}
+			})
+			return
+		}
+		if autoItem != nil {
+			autoItem.SetChecked(enabled)
+		}
+		if tray != nil {
+			tray.SetTooltip(formatTrayTooltip(baseURL, instance.MobileWebStatus()))
+		}
+	})
+
 	if !*noTray {
 		mainWin.RegisterHook(events.Common.WindowClosing, func(ev *application.WindowEvent) {
 			if shouldHideOnClose(*noTray, quitting.Load()) {
@@ -121,9 +159,9 @@ func run(args []string) int {
 			}
 		})
 
-		tray := wailsApp.SystemTray.New()
+		tray = wailsApp.SystemTray.New()
 		tray.SetIcon(iconBytes)
-		tray.SetTooltip("Q (" + baseURL + ")")
+		tray.SetTooltip(formatTrayTooltip(baseURL, instance.MobileWebStatus()))
 		tray.OnClick(showMainWindow)
 
 		menu := wailsApp.NewMenu()
@@ -134,21 +172,31 @@ func run(args []string) int {
 			_ = wailsApp.Browser.OpenURL(baseURL)
 		})
 		autostartEnabled, _ := wailsApp.Autostart.IsEnabled()
-		autoItem := menu.AddCheckbox("Start at Login", autostartEnabled)
+		autoItem = menu.AddCheckbox("Start at Login", autostartEnabled)
 		autoItem.OnClick(func(*application.Context) {
-			next, toggleErr := toggleAutostart(wailsApp.Autostart, autoItem.Checked())
+			want := autoItem.Checked()
+			actual, toggleErr := syncer.SetManual(want)
 			if toggleErr != nil {
 				_, _ = fmt.Fprintf(os.Stderr, "q-desktop: autostart toggle failed: %v\n", toggleErr)
 			}
-			autoItem.SetChecked(next)
+			if saveErr := instance.SetStartAtLogin(actual); saveErr != nil {
+				_, _ = fmt.Fprintf(os.Stderr, "q-desktop: persist start_at_login failed: %v\n", saveErr)
+			}
 		})
 		menu.AddSeparator()
 		menu.Add("Quit Q").OnClick(func(*application.Context) {
 			quitting.Store(true)
+			trayUIRunning.Store(false)
 			wailsApp.Quit()
 		})
 		tray.SetMenu(menu)
 	}
+
+	initCfg := instance.CurrentConfig()
+	syncer.SyncFromConfig(initCfg, initCfg, true)
+	instance.SetConfigChangeHook(func(prev, next config.Config) {
+		syncer.SyncFromConfig(prev, next, false)
+	})
 
 	go func() {
 		select {
@@ -157,14 +205,19 @@ func run(args []string) int {
 				_, _ = fmt.Fprintf(os.Stderr, "q-desktop: server exited unexpectedly: %v\n", serveErr)
 			}
 			quitting.Store(true)
+			trayUIRunning.Store(false)
 			wailsApp.Quit()
 		case <-rootCtx.Done():
 			quitting.Store(true)
+			trayUIRunning.Store(false)
 			wailsApp.Quit()
 		}
 	}()
 
-	if err := wailsApp.Run(); err != nil {
+	trayUIRunning.Store(true)
+	err = wailsApp.Run()
+	trayUIRunning.Store(false)
+	if err != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "q-desktop: GUI error: %v\n", err)
 		return 1
 	}
@@ -175,6 +228,100 @@ type autostartController interface {
 	IsEnabled() (bool, error)
 	EnableWithOptions(application.AutostartOptions) error
 	Disable() error
+}
+
+type desktopAutostartSync struct {
+	mu       sync.Mutex
+	mgr      autostartController
+	onUpdate func(enabled bool, autostartErr string)
+}
+
+func newDesktopAutostartSync(mgr autostartController, onUpdate func(enabled bool, autostartErr string)) *desktopAutostartSync {
+	return &desktopAutostartSync{mgr: mgr, onUpdate: onUpdate}
+}
+
+func (s *desktopAutostartSync) SyncFromConfig(prev, next config.Config, initial bool) (bool, error) {
+	var desired, shouldApply bool
+	switch {
+	case next.Server.StartAtLogin != nil:
+		desired = *next.Server.StartAtLogin
+		shouldApply = true
+	case initial:
+		if next.Server.MobileWeb.Enabled {
+			desired = true
+			shouldApply = true
+		}
+	default:
+		if prev.Server.MobileWeb.Enabled != next.Server.MobileWeb.Enabled || prev.Server.StartAtLogin != nil {
+			desired = next.Server.MobileWeb.Enabled
+			shouldApply = true
+		}
+	}
+
+	s.mu.Lock()
+	var actual bool
+	var outErr error
+	if s.mgr == nil {
+		outErr = errors.New("autostart manager is nil")
+	} else {
+		cur, isErr := s.mgr.IsEnabled()
+		actual = cur
+		if !shouldApply {
+			outErr = isErr
+		} else if isErr == nil && cur == desired {
+			actual = cur
+		} else {
+			actual, outErr = toggleAutostart(s.mgr, desired)
+			if outErr != nil && isErr == nil {
+				actual = cur
+			}
+		}
+	}
+	cb := s.onUpdate
+	errMsg := ""
+	if outErr != nil {
+		errMsg = outErr.Error()
+	}
+	if cb != nil {
+		cb(actual, errMsg)
+	}
+	s.mu.Unlock()
+	return actual, outErr
+}
+
+func (s *desktopAutostartSync) SetManual(want bool) (bool, error) {
+	s.mu.Lock()
+	actual, err := toggleAutostart(s.mgr, want)
+	if err != nil && s.mgr != nil {
+		if cur, curErr := s.mgr.IsEnabled(); curErr == nil {
+			actual = cur
+		}
+	}
+	cb := s.onUpdate
+	errMsg := ""
+	if err != nil {
+		errMsg = err.Error()
+	}
+	if cb != nil {
+		cb(actual, errMsg)
+	}
+	s.mu.Unlock()
+	return actual, err
+}
+
+func formatTrayTooltip(baseURL string, mw app.MobileWebStatus) string {
+	if mw.Running {
+		if len(mw.URLs) > 0 {
+			return fmt.Sprintf("Q (%s · Mobile: %s)", baseURL, mw.URLs[0])
+		}
+		if mw.BoundAddress != "" {
+			return fmt.Sprintf("Q (%s · Mobile: http://%s)", baseURL, mw.BoundAddress)
+		}
+	}
+	if mw.Enabled && mw.Error != "" {
+		return fmt.Sprintf("Q (%s · Mobile bind error)", baseURL)
+	}
+	return "Q (" + baseURL + ")"
 }
 
 func toggleAutostart(mgr autostartController, want bool) (bool, error) {

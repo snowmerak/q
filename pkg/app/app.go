@@ -143,6 +143,26 @@ type App struct {
 	listener  net.Listener
 	server    *http.Server
 	closeOnce sync.Once
+
+	applyMu sync.Mutex
+
+	desktopMu        sync.RWMutex
+	desktopStatus    DesktopStatus
+	configChangeHook func(prev, next config.Config)
+
+	mobileOpMu      sync.Mutex
+	mobileMu        sync.Mutex
+	mobileClosed    bool
+	mobileServing   bool
+	mobileGen       uint64
+	mobileDesired   config.MobileWebConfig
+	mobileAddr      string
+	mobileBoundAddr string
+	mobileRunning   bool
+	mobileErr       string
+	mobileListener  net.Listener
+	mobileServer    *http.Server
+	mobileSrvCancel context.CancelFunc
 }
 
 // Open initializes the single-instance q v2 engine using Options.
@@ -238,7 +258,7 @@ func Open(ctx context.Context, opts Options) (*App, error) {
 		if restartFields := config.DiffRestartRequired(prev, next); len(restartFields) > 0 {
 			a.logger.Warn("config reload contains fields requiring restart", "fields", restartFields)
 		}
-		a.reloadProviders(context.Background(), next)
+		a.applyConfigChange(context.Background(), prev, next)
 	}, func(err error) {
 		a.logger.Warn("config reload ignored invalid candidate", "error", err)
 	})
@@ -659,6 +679,16 @@ func (a *App) StartAsync(ctx context.Context) (string, <-chan error, error) {
 	a.server = srv
 	a.serverMu.Unlock()
 
+	a.mobileMu.Lock()
+	if a.mobileClosed {
+		a.mobileMu.Unlock()
+		_ = ln.Close()
+		return "", nil, errors.New("app: closed")
+	}
+	a.mobileServing = true
+	a.mobileMu.Unlock()
+	a.reconcileMobileWeb(a.currentConfig())
+
 	errCh := make(chan error, 1)
 	go func() {
 		serveErrCh := make(chan error, 1)
@@ -672,10 +702,12 @@ func (a *App) StartAsync(ctx context.Context) (string, <-chan error, error) {
 
 		select {
 		case err := <-serveErrCh:
+			a.shutdownMobileWeb(context.Background())
 			errCh <- err
 		case <-ctx.Done():
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
+			_ = a.shutdownMobileWeb(shutdownCtx)
 			_ = srv.Shutdown(shutdownCtx)
 			errCh <- <-serveErrCh
 		}
@@ -779,6 +811,7 @@ func (a *App) Close(ctx context.Context) error {
 		if srv != nil {
 			closeErr = errors.Join(closeErr, srv.Shutdown(ctx))
 		}
+		closeErr = errors.Join(closeErr, a.shutdownMobileWeb(ctx))
 		if a.engine != nil {
 			a.engine.Close()
 		}

@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
-import { Database, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Check, Copy, Database, Plus, RefreshCw, Smartphone, Trash2 } from "lucide-react";
 import type { QClient } from "@/client/api";
 import type {
   ApprovalMode,
   ConfigView,
+  HealthStatus,
   LoomGCResult,
   LoomStats,
   MCPServerConfig,
+  MobileWebConfig,
   ModelInfo,
 } from "@/client/types";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -625,17 +628,51 @@ export function ToolsAndMCPSection({
 export function StorageAndServerSection({
   cfg,
   client,
+  health,
   onChange,
 }: {
   cfg: ConfigView;
   client?: QClient;
+  health?: HealthStatus | null;
   onChange: (next: ConfigView) => void;
 }) {
   const { server, storage } = cfg;
+  const mobileWeb: MobileWebConfig = server.mobile_web ?? {
+    enabled: false,
+    listen_ip: "0.0.0.0",
+    port: 17071,
+  };
   const loomGC = storage.blob.loom_gc ?? {};
   const [loomStats, setLoomStats] = useState<LoomStats | null>(null);
   const [loomBusy, setLoomBusy] = useState(false);
   const [loomStatus, setLoomStatus] = useState("");
+  const [copiedUrl, setCopiedUrl] = useState<string>("");
+  const [portDraft, setPortDraft] = useState<string>(String(mobileWeb.port || 17071));
+
+  useEffect(() => {
+    setPortDraft(String(mobileWeb.port || 17071));
+  }, [mobileWeb.port]);
+
+  const updateMobileWeb = (patch: Partial<MobileWebConfig>) =>
+    onChange({
+      ...cfg,
+      server: {
+        ...server,
+        mobile_web: { ...mobileWeb, ...patch },
+      },
+    });
+
+  const handleCopyUrl = async (url: string) => {
+    try {
+      await navigator.clipboard?.writeText(url);
+      setCopiedUrl(url);
+      setTimeout(() => {
+        setCopiedUrl((cur) => (cur === url ? "" : cur));
+      }, 1800);
+    } catch {
+      // Clipboard API may be unavailable in non-secure contexts; URL remains selectable.
+    }
+  };
 
   const refreshLoomStats = useCallback(async () => {
     if (!client) return;
@@ -686,8 +723,253 @@ export function StorageAndServerSection({
       },
     });
 
+  const mwStatus = health?.mobile_web;
+  const desktopStatus = health?.desktop;
+  const effectiveStartAtLogin = server.start_at_login ?? mobileWeb.enabled;
+  const portDraftNum = Number(portDraft.trim());
+  const portInvalid =
+    portDraft.trim() === "" ||
+    !Number.isInteger(portDraftNum) ||
+    portDraftNum < 1 ||
+    portDraftNum > 65535;
+  const portDirty = portDraft.trim() !== String(mobileWeb.port || 17071);
+
+  const commitPortDraft = () => {
+    if (!portInvalid && portDirty) {
+      updateMobileWeb({ port: portDraftNum });
+    }
+  };
+
   return (
     <div className="space-y-5">
+      <Card>
+        <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <CardTitle className="flex items-center gap-2">
+              <Smartphone className="h-4 w-4 text-primary" />
+              Mobile Web Server (Rooms Only)
+            </CardTitle>
+            <CardDescription>
+              Host a dedicated Rooms-only web interface inside the desktop app or CLI server. Changes apply live without restart.
+            </CardDescription>
+          </div>
+          {mwStatus && (
+            <Badge
+              variant={
+                mwStatus.error
+                  ? "destructive"
+                  : mwStatus.running
+                    ? "default"
+                    : "outline"
+              }
+            >
+              {mwStatus.error ? "Bind Error" : mwStatus.running ? "Listening" : "Stopped"}
+            </Badge>
+          )}
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-border bg-muted/20 px-4 py-3">
+            <div className="space-y-0.5">
+              <Label htmlFor="mw-enabled" className="text-sm font-medium">
+                Enable Mobile Web Server
+              </Label>
+              <p className="text-xs text-muted-foreground">
+                Serves only Rooms chat, approvals, questions, and directory picker routes. Settings &amp; character editing remain blocked.
+              </p>
+            </div>
+            <Switch
+              id="mw-enabled"
+              checked={mobileWeb.enabled}
+              onCheckedChange={(checked) => updateMobileWeb({ enabled: checked })}
+            />
+          </div>
+
+          {(mobileWeb.enabled || mobileWeb.listen_ip === "0.0.0.0") && (
+            <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-foreground">
+              Anyone who can reach this IP and port can access Rooms, approve tool executions, and browse directories without login. Prefer <code>127.0.0.1</code>, a trusted LAN/Tailscale IP, and configure <code>tools.allowed_roots</code> under Tools &amp; MCP.
+            </div>
+          )}
+
+          <div className="grid gap-4 md:grid-cols-2">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="mw-listen-ip">Listen IP</Label>
+                <div className="flex items-center gap-1">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={mobileWeb.listen_ip === "0.0.0.0" ? "secondary" : "outline"}
+                    className="h-6 px-2 text-[11px]"
+                    onClick={() => updateMobileWeb({ listen_ip: "0.0.0.0" })}
+                  >
+                    0.0.0.0
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={mobileWeb.listen_ip === "127.0.0.1" ? "secondary" : "outline"}
+                    className="h-6 px-2 text-[11px]"
+                    onClick={() => updateMobileWeb({ listen_ip: "127.0.0.1" })}
+                  >
+                    127.0.0.1
+                  </Button>
+                </div>
+              </div>
+              <Input
+                id="mw-listen-ip"
+                className="font-mono text-xs"
+                value={mobileWeb.listen_ip}
+                onChange={(e) => updateMobileWeb({ listen_ip: e.target.value })}
+                placeholder="0.0.0.0"
+              />
+              <p className="text-[11px] text-muted-foreground">
+                Use <code>0.0.0.0</code> for phone/LAN/Tailscale access, or <code>127.0.0.1</code> for local testing.
+              </p>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="mw-port">Port</Label>
+              <div className="flex items-center gap-2">
+                <Input
+                  id="mw-port"
+                  type="number"
+                  min={1}
+                  max={65535}
+                  className="font-mono text-xs"
+                  value={portDraft}
+                  onChange={(e) => setPortDraft(e.target.value)}
+                  onBlur={commitPortDraft}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      commitPortDraft();
+                    }
+                  }}
+                  placeholder="17071"
+                />
+                {portDirty && !portInvalid && (
+                  <Button type="button" size="sm" variant="outline" onClick={commitPortDraft}>
+                    Apply
+                  </Button>
+                )}
+              </div>
+              {portInvalid ? (
+                <p className="text-[11px] text-destructive">Enter a valid port between 1 and 65535.</p>
+              ) : portDirty ? (
+                <p className="text-[11px] text-muted-foreground">
+                  Press Enter or click Apply to bind port <code>{portDraftNum}</code>.
+                </p>
+              ) : (
+                <p className="text-[11px] text-muted-foreground">Default port: <code>17071</code></p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-border bg-background px-4 py-3">
+            <div className="space-y-1 min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <Label htmlFor="srv-start-at-login" className="text-sm font-medium">
+                  Start Q Desktop at System Login
+                </Label>
+                {desktopStatus?.managed && (
+                  <Badge variant={desktopStatus.start_at_login ? "secondary" : "outline"} className="text-[10px]">
+                    {desktopStatus.start_at_login ? "OS Registered" : "OS Off"}
+                  </Badge>
+                )}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {server.start_at_login === undefined
+                  ? "Automatic mode: follows Mobile Web enabled state."
+                  : server.start_at_login
+                    ? "Explicitly enabled: desktop shell launches minimized to the system tray on boot."
+                    : "Explicitly disabled: desktop shell will not auto-start on boot."}
+              </p>
+              {desktopStatus?.autostart_error && (
+                <p className="text-xs text-destructive">
+                  Autostart registration error: {desktopStatus.autostart_error}
+                </p>
+              )}
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              {server.start_at_login !== undefined && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 px-2 text-xs"
+                  onClick={() =>
+                    onChange({
+                      ...cfg,
+                      server: { ...server, start_at_login: undefined },
+                    })
+                  }
+                >
+                  Auto
+                </Button>
+              )}
+              <Switch
+                id="srv-start-at-login"
+                checked={effectiveStartAtLogin}
+                onCheckedChange={(checked) =>
+                  onChange({
+                    ...cfg,
+                    server: { ...server, start_at_login: checked },
+                  })
+                }
+              />
+            </div>
+          </div>
+
+          {mwStatus?.error && (
+            <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+              Failed to bind Mobile Web listener: <code>{mwStatus.error}</code>
+            </div>
+          )}
+
+          {mwStatus?.running && (mwStatus.urls?.length ?? 0) > 0 && (
+            <div className="space-y-2 rounded-lg border border-border bg-muted/20 p-3">
+              <div className="flex items-center justify-between text-xs font-medium">
+                <span>Reachable Mobile Web URLs</span>
+                {mwStatus.bound_address && (
+                  <span className="font-mono text-[11px] text-muted-foreground">
+                    Bound: {mwStatus.bound_address}
+                  </span>
+                )}
+              </div>
+              <div className="space-y-1.5">
+                {mwStatus.urls?.map((url) => (
+                  <div
+                    key={url}
+                    className="flex items-center justify-between gap-2 rounded-md border border-border bg-background px-2.5 py-1.5"
+                  >
+                    <code className="truncate font-mono text-xs select-all">{url}</code>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 shrink-0 px-2 text-xs"
+                      onClick={() => void handleCopyUrl(url)}
+                    >
+                      {copiedUrl === url ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-emerald-500" />
+                          Copied
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" />
+                          Copy
+                        </>
+                      )}
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
       <Card>
         <CardHeader>
           <CardTitle>HTTP Server</CardTitle>

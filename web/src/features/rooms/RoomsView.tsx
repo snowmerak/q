@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
   AlertTriangle,
+  ArrowLeft,
   Bot,
   Brain,
+  ChevronRight,
+  FolderOpen,
   MessageSquarePlus,
   PanelRight,
   RotateCcw,
@@ -11,6 +14,7 @@ import {
   Square,
   Trash2,
   User,
+  X,
   Zap,
 } from "lucide-react";
 import type { QClient } from "@/client/api";
@@ -31,9 +35,9 @@ import type {
   ToolInvocation,
   UserQuestion,
 } from "@/client/types";
+import { ThemeSwitcher } from "@/components/theme-switcher";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -41,21 +45,22 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { DirectoryPickerDialog } from "@/components/ui/directory-picker-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ModelSelect } from "@/components/ui/model-select";
 import { ReasoningSelect, reconcileReasoningEffort } from "@/components/ui/reasoning-select";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Separator } from "@/components/ui/separator";
 import { Textarea } from "@/components/ui/textarea";
+import { RoomInspectorBody } from "@/features/rooms/RoomInspectorBody";
 import {
   ApprovalRequestCard,
   LoomArtifactDrawer,
   TurnActivityDisclosure,
   UserQuestionCard,
 } from "@/features/tools/ToolCards";
-import { groupTimelineActivity, mergeToolInvocations } from "./timelineActivity";
 import { cn } from "@/lib/utils";
+import { groupTimelineActivity, mergeToolInvocations } from "./timelineActivity";
 
 interface StreamingBubble {
   messageId: string;
@@ -71,9 +76,22 @@ interface ThinkingStream {
   content: string;
 }
 
-export function RoomsView({ client }: { client: QClient }) {
+export function RoomsView({
+  client,
+  mobile = false,
+  healthy = null,
+}: {
+  client: QClient;
+  mobile?: boolean;
+  healthy?: boolean | null;
+}) {
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
   const [selectedRoomId, setSelectedRoomId] = useState<string>("");
+  const [mobileView, setMobileView] = useState<"list" | "chat">("list");
+  const [mobileInspectorOpen, setMobileInspectorOpen] = useState<boolean>(false);
+  const [deleteConfirmRoom, setDeleteConfirmRoom] = useState<RoomSummary | null>(null);
+  const [dirPickerTarget, setDirPickerTarget] = useState<"create" | "edit" | null>(null);
+
   const [detail, setDetail] = useState<RoomDetail | null>(null);
   const [messages, setMessages] = useState<MessageBubble[]>([]);
   const [nextBeforeSeq, setNextBeforeSeq] = useState<number | undefined>();
@@ -103,6 +121,13 @@ export function RoomsView({ client }: { client: QClient }) {
   const [inspectedMemberId, setInspectedMemberId] = useState<string>("");
 
   const [editOpen, setEditOpen] = useState<boolean>(false);
+  const [editRoomTarget, setEditRoomTarget] = useState<{
+    id: string;
+    version: number;
+    mode: RoomMode;
+    directChatModel?: string;
+    directMemoryModel?: string;
+  } | null>(null);
   const [editTitle, setEditTitle] = useState<string>("");
   const [editWorkDir, setEditWorkDir] = useState<string>("");
   const [editApprovalOverride, setEditApprovalOverride] = useState<"" | ApprovalMode>("");
@@ -118,6 +143,8 @@ export function RoomsView({ client }: { client: QClient }) {
   const [editDecisionModel, setEditDecisionModel] = useState<string>("");
 
   const timelineEndRef = useRef<HTMLDivElement | null>(null);
+  const roomLoadSeqRef = useRef(0);
+  const editLoadSeqRef = useRef(0);
 
   const loadRooms = useCallback(async () => {
     try {
@@ -125,15 +152,23 @@ export function RoomsView({ client }: { client: QClient }) {
       setRooms(res.items);
       setSelectedRoomId((prev) => {
         if (prev && res.items.some((r) => r.room.id === prev)) return prev;
-        return res.items[0]?.room.id ?? "";
+        return mobile ? "" : (res.items[0]?.room.id ?? "");
       });
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to load rooms");
     }
-  }, [client]);
+  }, [client, mobile]);
+
+  useEffect(() => {
+    if (mobile && !selectedRoomId) {
+      setMobileView("list");
+      setMobileInspectorOpen(false);
+    }
+  }, [mobile, selectedRoomId]);
 
   const loadRoomState = useCallback(
     async (roomId: string) => {
+      const seq = ++roomLoadSeqRef.current;
       if (!roomId) {
         setDetail(null);
         setMessages([]);
@@ -150,6 +185,7 @@ export function RoomsView({ client }: { client: QClient }) {
           client.listMessages(roomId, { limit: 100 }),
           client.getRoomMemories(roomId),
         ]);
+        if (seq !== roomLoadSeqRef.current) return;
         setDetail(d);
         setMessages(m.items);
         setNextBeforeSeq(m.next_before_seq);
@@ -160,6 +196,7 @@ export function RoomsView({ client }: { client: QClient }) {
         setPendingApprovals(d.pending_approvals ?? []);
         setPendingQuestions(d.pending_questions ?? []);
       } catch (err) {
+        if (seq !== roomLoadSeqRef.current) return;
         setErrorMsg(err instanceof Error ? err.message : "Failed to load room");
       }
     },
@@ -176,6 +213,7 @@ export function RoomsView({ client }: { client: QClient }) {
     setActorPhase("");
     setToolInvocations([]);
     setInspectedMemberId("");
+    setMobileInspectorOpen(false);
     void loadRoomState(selectedRoomId);
   }, [selectedRoomId, loadRoomState]);
 
@@ -443,6 +481,9 @@ export function RoomsView({ client }: { client: QClient }) {
       setCreateOpen(false);
       await loadRooms();
       setSelectedRoomId(created.room.id);
+      if (mobile) {
+        setMobileView("chat");
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to create room");
     }
@@ -450,6 +491,8 @@ export function RoomsView({ client }: { client: QClient }) {
 
   const openEditDialog = async () => {
     if (!detail) return;
+    const snapDetail = detail;
+    const seq = ++editLoadSeqRef.current;
     setErrorMsg("");
     try {
       const [cRes, mRes, dRes] = await Promise.all([
@@ -457,22 +500,35 @@ export function RoomsView({ client }: { client: QClient }) {
         client.listModels(),
         client.listDecisionModels(),
       ]);
+      if (seq !== editLoadSeqRef.current) return;
+      const directPrefs =
+        snapDetail.room.mode === "direct"
+          ? snapDetail.members.find((m) => m.active)?.character_snapshot.model_prefs
+          : undefined;
       setCharacters(cRes.items);
       setModels(mRes.models);
       setDefaultRoles(mRes.default_roles ?? {});
       setDecisionModels(dRes.models);
-      setEditTitle(detail.room.title);
-      setEditWorkDir(detail.room.work_dir ?? "");
-      setEditApprovalOverride(detail.room.approval_mode_override ?? "");
-      setEditCharacterIds(detail.members.filter((m) => m.active).map((m) => m.character_id));
-      setEditMaxTurns(detail.room.max_turns_per_input || 3);
-      setEditChatModel(detail.room.model_overrides?.chat_model ?? "");
-      setEditChatReasoning(detail.room.model_overrides?.reasoning_effort ?? "");
-      setEditMemoryModel(detail.room.model_overrides?.memory_model ?? "");
-      setEditMemoryReasoning(detail.room.model_overrides?.memory_reasoning_effort ?? "");
-      setEditDecisionModel(detail.room.model_overrides?.decision_model ?? "");
+      setEditRoomTarget({
+        id: snapDetail.room.id,
+        version: snapDetail.room.version,
+        mode: snapDetail.room.mode,
+        directChatModel: directPrefs?.chat_model,
+        directMemoryModel: directPrefs?.memory_model,
+      });
+      setEditTitle(snapDetail.room.title);
+      setEditWorkDir(snapDetail.room.work_dir ?? "");
+      setEditApprovalOverride(snapDetail.room.approval_mode_override ?? "");
+      setEditCharacterIds(snapDetail.members.filter((m) => m.active).map((m) => m.character_id));
+      setEditMaxTurns(snapDetail.room.max_turns_per_input || 3);
+      setEditChatModel(snapDetail.room.model_overrides?.chat_model ?? "");
+      setEditChatReasoning(snapDetail.room.model_overrides?.reasoning_effort ?? "");
+      setEditMemoryModel(snapDetail.room.model_overrides?.memory_model ?? "");
+      setEditMemoryReasoning(snapDetail.room.model_overrides?.memory_reasoning_effort ?? "");
+      setEditDecisionModel(snapDetail.room.model_overrides?.decision_model ?? "");
       setEditOpen(true);
     } catch (err) {
+      if (seq !== editLoadSeqRef.current) return;
       setErrorMsg(err instanceof Error ? err.message : "Failed to load room settings");
     }
   };
@@ -484,8 +540,8 @@ export function RoomsView({ client }: { client: QClient }) {
   };
 
   const handleSaveRoomSettings = async () => {
-    if (!detail || !editTitle.trim()) return;
-    if (detail.room.mode === "group" && editCharacterIds.length === 0) {
+    if (!editRoomTarget || !editTitle.trim()) return;
+    if (editRoomTarget.mode === "group" && editCharacterIds.length === 0) {
       setErrorMsg("Group rooms require at least one active character.");
       return;
     }
@@ -505,13 +561,13 @@ export function RoomsView({ client }: { client: QClient }) {
         }
       : {};
     try {
-      await client.patchRoom(detail.room.id, {
-        expected_version: detail.room.version,
+      await client.patchRoom(editRoomTarget.id, {
+        expected_version: editRoomTarget.version,
         title: editTitle.trim(),
         work_dir: editWorkDir.trim(),
         ...(editApprovalOverride ? { approval_mode_override: editApprovalOverride } : {}),
         model_overrides: modelOverrides,
-        ...(detail.room.mode === "group"
+        ...(editRoomTarget.mode === "group"
           ? {
               character_ids: editCharacterIds,
               max_turns_per_input: Math.max(1, Math.min(20, editMaxTurns || 3)),
@@ -519,7 +575,10 @@ export function RoomsView({ client }: { client: QClient }) {
           : {}),
       });
       setEditOpen(false);
-      await Promise.all([loadRooms(), loadRoomState(detail.room.id)]);
+      await loadRooms();
+      if (selectedRoomId === editRoomTarget.id) {
+        await loadRoomState(editRoomTarget.id);
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to update room");
     }
@@ -528,8 +587,12 @@ export function RoomsView({ client }: { client: QClient }) {
   const handleDeleteRoom = async (roomId: string) => {
     try {
       await client.deleteRoom(roomId);
+      setDeleteConfirmRoom(null);
       if (selectedRoomId === roomId) {
         setSelectedRoomId("");
+        if (mobile) {
+          setMobileView("list");
+        }
       }
       await loadRooms();
     } catch (err) {
@@ -632,7 +695,11 @@ export function RoomsView({ client }: { client: QClient }) {
   };
 
   const onComposerKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing) return;
     if (e.key === "Enter" && !e.shiftKey) {
+      const isCoarse =
+        typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches;
+      if (isCoarse) return;
       e.preventDefault();
       void handleSendOrCutIn();
     }
@@ -659,6 +726,901 @@ export function RoomsView({ client }: { client: QClient }) {
     detail?.members.find((m) => m.character_id === inspectedMemberId) ??
     activeMembers[0] ??
     detail?.members[0];
+
+  const renderTimelineContent = () => (
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-3">
+      {nextBeforeSeq && (
+        <div className="flex justify-center pb-2">
+          <Button variant="outline" size="sm" onClick={() => void handleLoadOlder()}>
+            Load earlier messages
+          </Button>
+        </div>
+      )}
+
+      {messages.map((msg) => {
+        const isUser = msg.role === "user";
+        const msgActivity = timelineActivity.byMessageId[msg.id];
+        return (
+          <div
+            key={msg.id}
+            className={cn("flex w-full gap-2", mobile ? "gap-2" : "gap-2.5", isUser ? "justify-end" : "justify-start")}
+          >
+            {!isUser && !mobile && (
+              <div className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-secondary text-secondary-foreground">
+                <Bot className="h-4 w-4" />
+              </div>
+            )}
+            <div
+              className={cn(
+                "flex min-w-0 flex-col gap-1.5",
+                mobile ? "max-w-[88%]" : "max-w-[78%]",
+                isUser ? "items-end" : "items-start",
+              )}
+            >
+              {!isUser &&
+                msgActivity &&
+                (msgActivity.thinking || msgActivity.invocations.length > 0) && (
+                  <TurnActivityDisclosure
+                    thinking={msgActivity.thinking}
+                    invocations={msgActivity.invocations}
+                    onOpenArtifact={(id) => setOpenArtifactId(id)}
+                  />
+                )}
+              <div
+                className={cn(
+                  "w-full rounded-2xl px-3.5 py-2.5 text-sm shadow-xs sm:px-4",
+                  isUser
+                    ? "bg-primary text-primary-foreground rounded-br-sm"
+                    : "border border-border bg-card text-card-foreground rounded-bl-sm",
+                )}
+              >
+                <div
+                  className={cn(
+                    "mb-1 flex items-center gap-2 text-[11px]",
+                    isUser ? "text-primary-foreground/80" : "text-muted-foreground",
+                  )}
+                >
+                  <span className="font-medium">{msg.author_name}</span>
+                  <span>
+                    {new Date(msg.created_at).toLocaleTimeString([], {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}
+                  </span>
+                </div>
+                <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed">
+                  {msg.content}
+                </div>
+              </div>
+            </div>
+            {isUser && !mobile && (
+              <div className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
+                <User className="h-4 w-4" />
+              </div>
+            )}
+          </div>
+        );
+      })}
+
+      {(Boolean(liveThinking?.content.trim()) || timelineActivity.liveInvocations.length > 0) && (
+        <div className="flex w-full justify-start gap-2.5">
+          {!mobile && (
+            <div className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-secondary text-secondary-foreground">
+              <Bot className="h-4 w-4" />
+            </div>
+          )}
+          <div className={cn("flex-1", mobile ? "max-w-[88%]" : "max-w-[78%]")}>
+            <TurnActivityDisclosure
+              thinking={liveThinking?.content}
+              invocations={timelineActivity.liveInvocations}
+              isLive={activeTurn}
+              onOpenArtifact={(id) => setOpenArtifactId(id)}
+            />
+          </div>
+        </div>
+      )}
+
+      {pendingApprovals.map((inv) => (
+        <ApprovalRequestCard
+          key={inv.id}
+          invocation={inv}
+          onResolve={handleResolveApproval}
+        />
+      ))}
+
+      {pendingQuestions.map((q) => (
+        <UserQuestionCard key={q.id} question={q} onAnswer={handleAnswerQuestion} />
+      ))}
+
+      {streaming && (
+        <div className="flex w-full justify-start gap-2.5">
+          {!mobile && (
+            <div className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-secondary text-secondary-foreground">
+              <Bot className="h-4 w-4" />
+            </div>
+          )}
+          <div
+            className={cn(
+              "rounded-2xl rounded-bl-sm border border-primary/40 bg-card px-3.5 py-2.5 text-sm shadow-xs sm:px-4",
+              mobile ? "max-w-[88%]" : "max-w-[78%]",
+            )}
+          >
+            <div className="mb-1 flex items-center gap-2 text-[11px] text-muted-foreground">
+              <span className="font-medium">{streaming.actorName}</span>
+              <span>streaming…</span>
+            </div>
+            <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed">
+              {streaming.content}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {failedTurn && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/8 px-4 py-2.5 text-xs">
+          <div className="flex min-w-0 items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-destructive" />
+            <span className="break-words">
+              Turn {failedTurn.status}: {failedTurn.error_message || failedTurn.error_code}
+            </span>
+          </div>
+          <Button size="sm" variant="outline" onClick={() => void handleRetry(failedTurn.id)}>
+            <RotateCcw className="h-3.5 w-3.5" />
+            Retry
+          </Button>
+        </div>
+      )}
+      <div ref={timelineEndRef} />
+    </div>
+  );
+
+  const renderComposer = () => (
+    <div
+      className={cn(
+        "border-t border-border bg-card/50",
+        mobile
+          ? "px-3 pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))]"
+          : "px-5 py-3 bg-card/40",
+      )}
+    >
+      <div className="mx-auto flex max-w-3xl items-end gap-2">
+        <Textarea
+          value={composerText}
+          onChange={(e) => setComposerText(e.target.value)}
+          onKeyDown={onComposerKeyDown}
+          placeholder={
+            activeTurn
+              ? "Type to cut in mid-turn, or press Stop to cancel…"
+              : mobile
+                ? "Write a message…"
+                : "Write a message to chat… (Enter to send, Shift+Enter for newline)"
+          }
+          className={cn(
+            "bg-background",
+            mobile
+              ? "min-h-[44px] max-h-36 resize-none text-base"
+              : "min-h-[52px] max-h-40 resize-y",
+          )}
+        />
+        {activeTurn ? (
+          <div className="flex flex-col gap-1.5 shrink-0">
+            <Button
+              size="sm"
+              disabled={!composerText.trim() || busySubmit}
+              onClick={() => void handleSendOrCutIn()}
+            >
+              <Zap className="h-3.5 w-3.5" />
+              Cut-in
+            </Button>
+            <Button size="sm" variant="destructive" onClick={() => void handleStop()}>
+              <Square className="h-3.5 w-3.5" />
+              Stop
+            </Button>
+          </div>
+        ) : (
+          <Button
+            className="shrink-0"
+            disabled={!composerText.trim() || busySubmit}
+            onClick={() => void handleSendOrCutIn()}
+          >
+            <Send className="h-4 w-4" />
+            Send
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+
+  const renderErrorBanner = (marginClass = "mx-5 mt-3") =>
+    errorMsg ? (
+      <div
+        className={cn(
+          marginClass,
+          "flex items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2 text-xs text-destructive",
+        )}
+      >
+        <span className="min-w-0 break-words">{errorMsg}</span>
+        <button
+          type="button"
+          className="shrink-0 underline cursor-pointer"
+          onClick={() => setErrorMsg("")}
+        >
+          Dismiss
+        </button>
+      </div>
+    ) : null;
+
+  const renderDialogs = () => (
+    <>
+      {/* New Direct or Group Room Dialog */}
+      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Create Character Room</DialogTitle>
+            <DialogDescription>
+              Bind a user persona and one or more characters for a 1:1 or group chat session.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <Label>Room Mode</Label>
+              <div className="grid grid-cols-2 gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={newMode === "direct" ? "default" : "outline"}
+                  onClick={() => setNewMode("direct")}
+                >
+                  Direct (1:1)
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={newMode === "group" ? "default" : "outline"}
+                  onClick={() => setNewMode("group")}
+                >
+                  Group (Multi-Actor)
+                </Button>
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="room-title">Room Title</Label>
+              <Input
+                id="room-title"
+                value={newTitle}
+                onChange={(e) => setNewTitle(e.target.value)}
+                placeholder={newMode === "group" ? "Briefing Room" : "Late Night Cafe"}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="room-workdir">Working Directory (optional)</Label>
+              <div className="flex items-center gap-2">
+                <Input
+                  id="room-workdir"
+                  className="min-w-0 flex-1 font-mono text-xs"
+                  value={newWorkDir}
+                  onChange={(e) => setNewWorkDir(e.target.value)}
+                  placeholder="Optional default folder, e.g. C:\Users\...\project or ~/notes"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="shrink-0"
+                  onClick={() => setDirPickerTarget("create")}
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  Browse
+                </Button>
+                {newWorkDir.trim() && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="h-8 w-8 shrink-0"
+                    title="Clear working directory"
+                    aria-label="Clear working directory"
+                    onClick={() => setNewWorkDir("")}
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </Button>
+                )}
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="room-persona">User Persona</Label>
+              <select
+                id="room-persona"
+                className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+                value={newPersonaId}
+                onChange={(e) => setNewPersonaId(e.target.value)}
+              >
+                {personas.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {newMode === "direct" ? (
+              <div className="space-y-1.5">
+                <Label htmlFor="room-character">Character</Label>
+                <select
+                  id="room-character"
+                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+                  value={newCharacterId}
+                  onChange={(e) => setNewCharacterId(e.target.value)}
+                >
+                  {characters.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <>
+                <div className="space-y-1.5">
+                  <Label>Characters ({newCharacterIds.length} selected)</Label>
+                  <div className="max-h-36 overflow-y-auto rounded-md border border-input bg-background p-2 space-y-1.5">
+                    {characters.map((c) => {
+                      const checked = newCharacterIds.includes(c.id);
+                      return (
+                        <label
+                          key={c.id}
+                          className="flex items-center gap-2 text-sm cursor-pointer select-none"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleGroupCharacter(c.id)}
+                          />
+                          <span>{c.name}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="room-max-turns">Max Character Turns per Input</Label>
+                  <Input
+                    id="room-max-turns"
+                    type="number"
+                    min={1}
+                    max={20}
+                    value={newMaxTurns}
+                    onChange={(e) => setNewMaxTurns(Number(e.target.value) || 3)}
+                  />
+                </div>
+              </>
+            )}
+            {errorMsg && (
+              <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                {errorMsg}
+              </div>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="outline" onClick={() => setCreateOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                disabled={
+                  !newTitle.trim() ||
+                  !newPersonaId ||
+                  (newMode === "direct" ? !newCharacterId : newCharacterIds.length === 0)
+                }
+                onClick={() => void handleCreateRoom()}
+              >
+                Create Room
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Room Settings Dialog */}
+      <Dialog open={editOpen} onOpenChange={setEditOpen}>
+        <DialogContent className="sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>Room Settings</DialogTitle>
+            <DialogDescription>
+              Update title, working directory, approval policy, model &amp; reasoning effort overrides
+              {editRoomTarget?.mode === "group" ? ", and active group participants" : ""}.
+            </DialogDescription>
+          </DialogHeader>
+          {(() => {
+            const effectiveRoomChatModel =
+              editChatModel || editRoomTarget?.directChatModel || defaultRoles.chat_model || "";
+            const effectiveRoomMemoryModel =
+              editMemoryModel ||
+              editRoomTarget?.directMemoryModel ||
+              defaultRoles.memory_model ||
+              effectiveRoomChatModel;
+            const llmOptions = models.map((m) => ({
+              id: m.id,
+              label: m.owned_by ? `${m.id} (${m.owned_by})` : m.id,
+            }));
+            return (
+              <div className="space-y-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="edit-room-title">Room Title</Label>
+                  <Input
+                    id="edit-room-title"
+                    value={editTitle}
+                    onChange={(e) => setEditTitle(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="edit-room-workdir">Working Directory (optional)</Label>
+                  <div className="flex items-center gap-2">
+                    <Input
+                      id="edit-room-workdir"
+                      className="min-w-0 flex-1 font-mono text-xs"
+                      value={editWorkDir}
+                      onChange={(e) => setEditWorkDir(e.target.value)}
+                      placeholder="Optional default folder, e.g. C:\Users\...\project or ~/notes"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="shrink-0"
+                      onClick={() => setDirPickerTarget("edit")}
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" />
+                      Browse
+                    </Button>
+                    {editWorkDir.trim() && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8 shrink-0"
+                        title="Clear working directory"
+                        aria-label="Clear working directory"
+                        onClick={() => setEditWorkDir("")}
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="edit-room-approval">Approval Mode Override</Label>
+                  <select
+                    id="edit-room-approval"
+                    className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+                    value={editApprovalOverride}
+                    onChange={(e) => setEditApprovalOverride(e.target.value as "" | ApprovalMode)}
+                  >
+                    <option value="">Inherit Global / Character Policy</option>
+                    <option value="bypass">bypass</option>
+                    <option value="auto-detection">auto-detection</option>
+                    <option value="request">request</option>
+                  </select>
+                </div>
+                <div className="grid gap-3 md:grid-cols-2 pt-1">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="edit-room-chat-model">Chat Model Override</Label>
+                    <ModelSelect
+                      id="edit-room-chat-model"
+                      value={editChatModel}
+                      options={llmOptions}
+                      emptyLabel="Inherit Character / Global"
+                      customPlaceholder="provider/chat-model"
+                      onChange={(v) => {
+                        setEditChatModel(v);
+                        const nextEffChat =
+                          v || editRoomTarget?.directChatModel || defaultRoles.chat_model || "";
+                        setEditChatReasoning((cur) =>
+                          reconcileReasoningEffort(nextEffChat, cur, models),
+                        );
+                      }}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="edit-room-chat-effort">Chat Reasoning Effort</Label>
+                    <ReasoningSelect
+                      id="edit-room-chat-effort"
+                      modelId={effectiveRoomChatModel}
+                      models={models}
+                      value={editChatReasoning}
+                      emptyLabel="Inherit Character / Global"
+                      onChange={setEditChatReasoning}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="edit-room-mem-model">Memory Model Override</Label>
+                    <ModelSelect
+                      id="edit-room-mem-model"
+                      value={editMemoryModel}
+                      options={llmOptions}
+                      emptyLabel="Inherit Character / Global"
+                      customPlaceholder="provider/memory-model"
+                      onChange={(v) => {
+                        setEditMemoryModel(v);
+                        const nextEffMem =
+                          v ||
+                          editRoomTarget?.directMemoryModel ||
+                          defaultRoles.memory_model ||
+                          effectiveRoomChatModel;
+                        setEditMemoryReasoning((cur) =>
+                          reconcileReasoningEffort(nextEffMem, cur, models),
+                        );
+                      }}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="edit-room-mem-effort">Memory Reasoning Effort</Label>
+                    <ReasoningSelect
+                      id="edit-room-mem-effort"
+                      modelId={effectiveRoomMemoryModel}
+                      models={models}
+                      value={editMemoryReasoning}
+                      emptyLabel="Inherit Character / Global"
+                      onChange={setEditMemoryReasoning}
+                    />
+                  </div>
+                  <div className="space-y-1.5 md:col-span-2">
+                    <Label htmlFor="edit-room-dec-model">Decision Model Override</Label>
+                    <ModelSelect
+                      id="edit-room-dec-model"
+                      value={editDecisionModel}
+                      options={decisionModels.map((m) => ({
+                        id: m.id,
+                        label: m.label ? `${m.label} (${m.id})` : m.id,
+                      }))}
+                      emptyLabel="Inherit Character / Global"
+                      customPlaceholder="provider/decision-model"
+                      onChange={setEditDecisionModel}
+                    />
+                  </div>
+                </div>
+                {editRoomTarget?.mode === "group" && (
+                  <>
+                    <div className="space-y-1.5">
+                      <Label>Active Characters ({editCharacterIds.length} selected)</Label>
+                      <div className="max-h-36 overflow-y-auto rounded-md border border-input bg-background p-2 space-y-1.5">
+                        {characters.map((c) => {
+                          const checked = editCharacterIds.includes(c.id);
+                          return (
+                            <label
+                              key={c.id}
+                              className="flex items-center gap-2 text-sm cursor-pointer select-none"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggleEditCharacter(c.id)}
+                              />
+                              <span>{c.name}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="edit-room-max-turns">Max Character Turns per Input</Label>
+                      <Input
+                        id="edit-room-max-turns"
+                        type="number"
+                        min={1}
+                        max={20}
+                        value={editMaxTurns}
+                        onChange={(e) => setEditMaxTurns(Number(e.target.value) || 3)}
+                      />
+                    </div>
+                  </>
+                )}
+                {errorMsg && (
+                  <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                    {errorMsg}
+                  </div>
+                )}
+                <div className="flex justify-end gap-2 pt-2">
+                  <Button variant="outline" onClick={() => setEditOpen(false)}>
+                    Cancel
+                  </Button>
+                  <Button
+                    disabled={
+                      !editTitle.trim() ||
+                      (editRoomTarget?.mode === "group" && editCharacterIds.length === 0)
+                    }
+                    onClick={() => void handleSaveRoomSettings()}
+                  >
+                    Save Changes
+                  </Button>
+                </div>
+              </div>
+            );
+          })()}
+        </DialogContent>
+      </Dialog>
+
+      <DirectoryPickerDialog
+        open={dirPickerTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setDirPickerTarget(null);
+        }}
+        client={client}
+        initialPath={dirPickerTarget === "edit" ? editWorkDir : newWorkDir}
+        onSelect={(selectedPath) => {
+          if (dirPickerTarget === "edit") {
+            setEditWorkDir(selectedPath);
+          } else if (dirPickerTarget === "create") {
+            setNewWorkDir(selectedPath);
+          }
+          setDirPickerTarget(null);
+        }}
+      />
+
+      <LoomArtifactDrawer
+        client={client}
+        artifactId={openArtifactId}
+        onClose={() => setOpenArtifactId(null)}
+      />
+
+      {/* Mobile Actor State & Memory Dialog */}
+      {mobile && detail && primaryMember && (
+        <Dialog open={mobileInspectorOpen} onOpenChange={setMobileInspectorOpen}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2">
+                <Brain className="h-4 w-4 text-primary" />
+                Actor State &amp; Memory
+              </DialogTitle>
+              <DialogDescription>
+                Inspect affect, consolidated values, compressed memo, and room memories.
+              </DialogDescription>
+            </DialogHeader>
+            <RoomInspectorBody
+              detail={detail}
+              primaryMember={primaryMember}
+              memories={memories}
+              onSelectMember={setInspectedMemberId}
+            />
+          </DialogContent>
+        </Dialog>
+      )}
+
+      {/* Delete Room Confirmation Dialog */}
+      <Dialog
+        open={deleteConfirmRoom !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeleteConfirmRoom(null);
+        }}
+      >
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Delete Room</DialogTitle>
+            <DialogDescription>
+              Delete “{deleteConfirmRoom?.room.title}”? This removes the conversation timeline and
+              cannot be undone.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="outline" onClick={() => setDeleteConfirmRoom(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => deleteConfirmRoom && void handleDeleteRoom(deleteConfirmRoom.room.id)}
+            >
+              Delete
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+
+  if (mobile) {
+    const showListScreen = mobileView === "list" || !selectedRoomId;
+    return (
+      <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background">
+        {showListScreen ? (
+          <>
+            <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-4 py-3">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary text-sm font-bold text-primary-foreground shadow-xs">
+                  Q
+                </div>
+                <span className="truncate text-base font-semibold tracking-tight">Rooms</span>
+                <span
+                  title={
+                    healthy === null ? "Checking…" : healthy ? "System Ready" : "System Degraded"
+                  }
+                  className={cn(
+                    "h-2 w-2 shrink-0 rounded-full",
+                    healthy === null
+                      ? "bg-muted-foreground"
+                      : healthy
+                        ? "bg-emerald-500"
+                        : "bg-amber-500",
+                  )}
+                />
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <ThemeSwitcher className="h-8 w-8" />
+                <Button size="sm" onClick={() => void openCreateDialog()}>
+                  <MessageSquarePlus className="h-4 w-4" />
+                  New
+                </Button>
+              </div>
+            </header>
+
+            {renderErrorBanner("mx-3 mt-3")}
+
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">
+              {rooms.length === 0 ? (
+                <div className="flex h-full min-h-[280px] flex-col items-center justify-center gap-3 px-4 text-center">
+                  <Bot className="h-10 w-10 text-muted-foreground/60" />
+                  <div className="text-base font-medium">No rooms yet</div>
+                  <p className="max-w-xs text-xs text-muted-foreground">
+                    Create a room to chat with your configured characters on mobile.
+                  </p>
+                  <Button size="sm" onClick={() => void openCreateDialog()}>
+                    <MessageSquarePlus className="h-4 w-4" />
+                    Create Room
+                  </Button>
+                </div>
+              ) : (
+                <div className="space-y-2 pb-4">
+                  {rooms.map((item) => {
+                    const activeNames = item.members
+                      .filter((m) => m.active)
+                      .map((m) => m.character_snapshot.name);
+                    const charName =
+                      activeNames.length > 0
+                        ? activeNames.join(", ")
+                        : (item.members[0]?.character_snapshot.name ?? "No character");
+                    return (
+                      <div
+                        key={item.room.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => {
+                          setSelectedRoomId(item.room.id);
+                          setMobileView("chat");
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            setSelectedRoomId(item.room.id);
+                            setMobileView("chat");
+                          }
+                        }}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-border bg-card px-3.5 py-3 text-left transition-colors active:bg-accent/70 cursor-pointer"
+                      >
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex items-center gap-2">
+                            <span className="truncate text-sm font-semibold">{item.room.title}</span>
+                            <Badge variant="outline" className="shrink-0 text-[10px]">
+                              {item.room.mode}
+                            </Badge>
+                          </div>
+                          <div className="truncate text-xs text-muted-foreground">
+                            {charName} · {item.room.persona_snapshot.name}
+                          </div>
+                          {item.room.work_dir && (
+                            <div
+                              className="truncate font-mono text-[11px] text-muted-foreground/80"
+                              title={item.room.work_dir}
+                            >
+                              {item.room.work_dir}
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            title="Delete room"
+                            aria-label={`Delete ${item.room.title}`}
+                            className="rounded-md p-2 text-muted-foreground hover:bg-destructive/10 hover:text-destructive cursor-pointer"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setDeleteConfirmRoom(item);
+                            }}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                          <ChevronRight className="h-4 w-4 text-muted-foreground/70" />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </>
+        ) : (
+          <>
+            <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-card/60 px-2.5 py-2.5">
+              <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="h-9 w-9 shrink-0"
+                  aria-label="Back to rooms"
+                  onClick={() => setMobileView("list")}
+                >
+                  <ArrowLeft className="h-5 w-5" />
+                </Button>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <h2 className="truncate text-sm font-semibold">
+                      {detail?.room.title ?? "Loading…"}
+                    </h2>
+                    {(activeTurn || actorPhase) && (
+                      <Badge variant="default" className="shrink-0 animate-pulse text-[10px]">
+                        {actorPhase || "thinking"}
+                      </Badge>
+                    )}
+                  </div>
+                  {detail && (
+                    <div className="truncate text-[11px] text-muted-foreground">
+                      {activeMembers.length > 0
+                        ? activeMembers.map((m) => m.character_snapshot.name).join(", ")
+                        : (primaryMember?.character_snapshot.name ?? "—")}
+                      {detail.room.work_dir ? ` · ${detail.room.work_dir}` : ""}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  className="h-9 w-9"
+                  disabled={!detail || !primaryMember}
+                  onClick={() => setMobileInspectorOpen(true)}
+                  title="Actor State & Memory"
+                  aria-label="Actor State & Memory"
+                >
+                  <Brain className="h-4 w-4" />
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  className="h-9 w-9"
+                  disabled={!detail || activeTurn}
+                  onClick={() => void openEditDialog()}
+                  title={
+                    activeTurn
+                      ? "Finish or stop the active turn before editing room settings"
+                      : "Room settings"
+                  }
+                  aria-label="Room settings"
+                >
+                  <SlidersHorizontal className="h-4 w-4" />
+                </Button>
+              </div>
+            </header>
+
+            {renderErrorBanner("mx-3 mt-2.5")}
+
+            {!detail ? (
+              <div className="flex flex-1 items-center justify-center p-6 text-xs text-muted-foreground">
+                Loading room…
+              </div>
+            ) : (
+              <>
+                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3">
+                  {renderTimelineContent()}
+                </div>
+                {renderComposer()}
+              </>
+            )}
+          </>
+        )}
+
+        {renderDialogs()}
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-full min-h-0 flex-1 overflow-hidden">
@@ -747,7 +1709,11 @@ export function RoomsView({ client }: { client: QClient }) {
                       : (primaryMember?.character_snapshot.name ?? "—")}
                   </Badge>
                   {detail.room.work_dir && (
-                    <Badge variant="outline" className="font-mono text-[11px] max-w-xs truncate" title={detail.room.work_dir}>
+                    <Badge
+                      variant="outline"
+                      className="font-mono text-[11px] max-w-xs truncate"
+                      title={detail.room.work_dir}
+                    >
                       {detail.room.work_dir}
                     </Badge>
                   )}
@@ -767,7 +1733,11 @@ export function RoomsView({ client }: { client: QClient }) {
                   size="sm"
                   disabled={activeTurn}
                   onClick={() => void openEditDialog()}
-                  title={activeTurn ? "Finish or stop the active turn before editing room settings" : "Edit room settings"}
+                  title={
+                    activeTurn
+                      ? "Finish or stop the active turn before editing room settings"
+                      : "Edit room settings"
+                  }
                 >
                   <SlidersHorizontal className="h-4 w-4" />
                   Room Settings
@@ -783,193 +1753,11 @@ export function RoomsView({ client }: { client: QClient }) {
               </div>
             </header>
 
-            {errorMsg && (
-              <div className="mx-5 mt-3 flex items-center justify-between rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2 text-xs text-destructive">
-                <span>{errorMsg}</span>
-                <button
-                  type="button"
-                  className="underline cursor-pointer"
-                  onClick={() => setErrorMsg("")}
-                >
-                  Dismiss
-                </button>
-              </div>
-            )}
+            {renderErrorBanner("mx-5 mt-3")}
 
-            <ScrollArea className="flex-1 px-5 py-4">
-              <div className="mx-auto flex max-w-3xl flex-col gap-3">
-                {nextBeforeSeq && (
-                  <div className="flex justify-center pb-2">
-                    <Button variant="outline" size="sm" onClick={() => void handleLoadOlder()}>
-                      Load earlier messages
-                    </Button>
-                  </div>
-                )}
+            <ScrollArea className="flex-1 px-5 py-4">{renderTimelineContent()}</ScrollArea>
 
-                {messages.map((msg) => {
-                  const isUser = msg.role === "user";
-                  const msgActivity = timelineActivity.byMessageId[msg.id];
-                  return (
-                    <div
-                      key={msg.id}
-                      className={cn("flex w-full gap-2.5", isUser ? "justify-end" : "justify-start")}
-                    >
-                      {!isUser && (
-                        <div className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-secondary text-secondary-foreground">
-                          <Bot className="h-4 w-4" />
-                        </div>
-                      )}
-                      <div
-                        className={cn(
-                          "flex max-w-[78%] flex-col gap-1.5",
-                          isUser ? "items-end" : "items-start",
-                        )}
-                      >
-                        {!isUser &&
-                          msgActivity &&
-                          (msgActivity.thinking || msgActivity.invocations.length > 0) && (
-                            <TurnActivityDisclosure
-                              thinking={msgActivity.thinking}
-                              invocations={msgActivity.invocations}
-                              onOpenArtifact={(id) => setOpenArtifactId(id)}
-                            />
-                          )}
-                        <div
-                          className={cn(
-                            "w-full rounded-2xl px-4 py-2.5 text-sm shadow-xs",
-                            isUser
-                              ? "bg-primary text-primary-foreground rounded-br-sm"
-                              : "border border-border bg-card text-card-foreground rounded-bl-sm",
-                          )}
-                        >
-                          <div
-                            className={cn(
-                              "mb-1 flex items-center gap-2 text-[11px]",
-                              isUser ? "text-primary-foreground/80" : "text-muted-foreground",
-                            )}
-                          >
-                            <span className="font-medium">{msg.author_name}</span>
-                            <span>
-                              {new Date(msg.created_at).toLocaleTimeString([], {
-                                hour: "2-digit",
-                                minute: "2-digit",
-                              })}
-                            </span>
-                          </div>
-                          <div className="whitespace-pre-wrap leading-relaxed">{msg.content}</div>
-                        </div>
-                      </div>
-                      {isUser && (
-                        <div className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
-                          <User className="h-4 w-4" />
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-
-                {(Boolean(liveThinking?.content.trim()) ||
-                  timelineActivity.liveInvocations.length > 0) && (
-                  <div className="flex w-full justify-start gap-2.5">
-                    <div className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-secondary text-secondary-foreground">
-                      <Bot className="h-4 w-4" />
-                    </div>
-                    <div className="max-w-[78%] flex-1">
-                      <TurnActivityDisclosure
-                        thinking={liveThinking?.content}
-                        invocations={timelineActivity.liveInvocations}
-                        isLive={activeTurn}
-                        onOpenArtifact={(id) => setOpenArtifactId(id)}
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {pendingApprovals.map((inv) => (
-                  <ApprovalRequestCard
-                    key={inv.id}
-                    invocation={inv}
-                    onResolve={handleResolveApproval}
-                  />
-                ))}
-
-                {pendingQuestions.map((q) => (
-                  <UserQuestionCard key={q.id} question={q} onAnswer={handleAnswerQuestion} />
-                ))}
-
-                {streaming && (
-                  <div className="flex w-full justify-start gap-2.5">
-                    <div className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-secondary text-secondary-foreground">
-                      <Bot className="h-4 w-4" />
-                    </div>
-                    <div className="max-w-[78%] rounded-2xl rounded-bl-sm border border-primary/40 bg-card px-4 py-2.5 text-sm shadow-xs">
-                      <div className="mb-1 flex items-center gap-2 text-[11px] text-muted-foreground">
-                        <span className="font-medium">{streaming.actorName}</span>
-                        <span>streaming…</span>
-                      </div>
-                      <div className="whitespace-pre-wrap leading-relaxed">{streaming.content}</div>
-                    </div>
-                  </div>
-                )}
-
-                {failedTurn && (
-                  <div className="flex items-center justify-between rounded-lg border border-destructive/40 bg-destructive/8 px-4 py-2.5 text-xs">
-                    <div className="flex items-center gap-2">
-                      <AlertTriangle className="h-4 w-4 text-destructive" />
-                      <span>
-                        Turn {failedTurn.status}: {failedTurn.error_message || failedTurn.error_code}
-                      </span>
-                    </div>
-                    <Button size="sm" variant="outline" onClick={() => void handleRetry(failedTurn.id)}>
-                      <RotateCcw className="h-3.5 w-3.5" />
-                      Retry
-                    </Button>
-                  </div>
-                )}
-                <div ref={timelineEndRef} />
-              </div>
-            </ScrollArea>
-
-            {/* Composer */}
-            <div className="border-t border-border bg-card/40 px-5 py-3">
-              <div className="mx-auto flex max-w-3xl items-end gap-2">
-                <Textarea
-                  value={composerText}
-                  onChange={(e) => setComposerText(e.target.value)}
-                  onKeyDown={onComposerKeyDown}
-                  placeholder={
-                    activeTurn
-                      ? "Type to cut in mid-turn, or press Stop to cancel…"
-                      : "Write a message to chat… (Enter to send, Shift+Enter for newline)"
-                  }
-                  className="min-h-[52px] max-h-40 resize-y bg-background"
-                />
-                {activeTurn ? (
-                  <div className="flex flex-col gap-1.5">
-                    <Button
-                      size="sm"
-                      disabled={!composerText.trim() || busySubmit}
-                      onClick={() => void handleSendOrCutIn()}
-                    >
-                      <Zap className="h-3.5 w-3.5" />
-                      Cut-in
-                    </Button>
-                    <Button size="sm" variant="destructive" onClick={() => void handleStop()}>
-                      <Square className="h-3.5 w-3.5" />
-                      Stop
-                    </Button>
-                  </div>
-                ) : (
-                  <Button
-                    disabled={!composerText.trim() || busySubmit}
-                    onClick={() => void handleSendOrCutIn()}
-                  >
-                    <Send className="h-4 w-4" />
-                    Send
-                  </Button>
-                )}
-              </div>
-            </div>
+            {renderComposer()}
           </>
         )}
       </main>
@@ -981,463 +1769,18 @@ export function RoomsView({ client }: { client: QClient }) {
             <Brain className="h-4 w-4 text-primary" />
             <span className="text-sm font-semibold">Actor State &amp; Memory</span>
           </div>
-          {detail.members.length > 1 && (
-            <div className="flex flex-wrap gap-1 border-b border-border px-3 py-2 bg-muted/30">
-              {detail.members.map((m) => {
-                const selected = m.character_id === primaryMember.character_id;
-                return (
-                  <button
-                    key={m.character_id}
-                    type="button"
-                    onClick={() => setInspectedMemberId(m.character_id)}
-                    className={cn(
-                      "rounded-md px-2 py-1 text-xs font-medium transition-colors cursor-pointer",
-                      selected
-                        ? "bg-primary text-primary-foreground"
-                        : "bg-background text-muted-foreground hover:text-foreground border border-border",
-                    )}
-                  >
-                    {m.character_snapshot.name}
-                    {!m.active && " (off)"}
-                  </button>
-                );
-              })}
-            </div>
-          )}
           <ScrollArea className="flex-1 p-4">
-            <div className="space-y-5 text-xs">
-              <section className="space-y-2">
-                <div className="font-semibold text-foreground">Affect &amp; Relationship</div>
-                <Card className="p-3 space-y-1.5 bg-background">
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Self Valence</span>
-                    <span className="font-mono">{primaryMember.actor_state.self.valence}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Self Activation</span>
-                    <span className="font-mono">{primaryMember.actor_state.self.activation}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Stressed</span>
-                    <span>{primaryMember.actor_state.self.stressed ? "Yes" : "No"}</span>
-                  </div>
-                  {primaryMember.actor_state.relationships?.[detail.room.persona_id] && (
-                    <>
-                      <Separator className="my-1.5" />
-                      <div className="flex justify-between">
-                        <span className="text-muted-foreground">User Trust</span>
-                        <span className="font-mono">
-                          {primaryMember.actor_state.relationships[detail.room.persona_id].trust}
-                        </span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-muted-foreground">User Valence</span>
-                        <span className="font-mono">
-                          {primaryMember.actor_state.relationships[detail.room.persona_id].valence}
-                        </span>
-                      </div>
-                    </>
-                  )}
-                </Card>
-              </section>
-
-              <section className="space-y-2">
-                <div className="flex items-center justify-between font-semibold">
-                  <span>Values</span>
-                  <Badge variant="outline">rev {primaryMember.actor_state.values_revision}</Badge>
-                </div>
-                {(primaryMember.actor_state.values ?? []).length === 0 ? (
-                  <p className="text-muted-foreground">No consolidated values recorded yet.</p>
-                ) : (
-                  <ul className="space-y-1.5">
-                    {(primaryMember.actor_state.values ?? []).map((v) => (
-                      <li key={v.id} className="rounded-md border border-border bg-background p-2">
-                        {v.text}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
-
-              {primaryMember.actor_state.compressed_memo && (
-                <section className="space-y-2">
-                  <div className="font-semibold">Compressed Memo</div>
-                  <div className="rounded-md border border-border bg-background p-2.5 leading-relaxed text-muted-foreground">
-                    {primaryMember.actor_state.compressed_memo}
-                  </div>
-                </section>
-              )}
-
-              <section className="space-y-2">
-                <div className="font-semibold">
-                  Memories (
-                  {
-                    (memories?.memories ?? []).filter(
-                      (m) =>
-                        m.kind !== "value_history" &&
-                        (detail.members.length <= 1 || m.owner_id === primaryMember.character_id),
-                    ).length
-                  }
-                  )
-                </div>
-                <div className="space-y-1.5">
-                  {(memories?.memories ?? [])
-                    .filter(
-                      (m) =>
-                        m.kind !== "value_history" &&
-                        (detail.members.length <= 1 || m.owner_id === primaryMember.character_id),
-                    )
-                    .map((m) => (
-                      <div
-                        key={m.id}
-                        className="rounded-md border border-border bg-background p-2 space-y-1"
-                      >
-                        <div className="text-[10px] text-muted-foreground">
-                          {m.kind} · {new Date(m.occurred_at).toLocaleString()}
-                        </div>
-                        <div>{m.content}</div>
-                      </div>
-                    ))}
-                </div>
-              </section>
-            </div>
+            <RoomInspectorBody
+              detail={detail}
+              primaryMember={primaryMember}
+              memories={memories}
+              onSelectMember={setInspectedMemberId}
+            />
           </ScrollArea>
         </aside>
       )}
 
-      {/* New Direct or Group Room Dialog */}
-      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Create Character Room</DialogTitle>
-            <DialogDescription>
-              Bind a user persona and one or more characters for a 1:1 or group chat session.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3">
-            <div className="space-y-1.5">
-              <Label>Room Mode</Label>
-              <div className="grid grid-cols-2 gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={newMode === "direct" ? "default" : "outline"}
-                  onClick={() => setNewMode("direct")}
-                >
-                  Direct (1:1)
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={newMode === "group" ? "default" : "outline"}
-                  onClick={() => setNewMode("group")}
-                >
-                  Group (Multi-Actor)
-                </Button>
-              </div>
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="room-title">Room Title</Label>
-              <Input
-                id="room-title"
-                value={newTitle}
-                onChange={(e) => setNewTitle(e.target.value)}
-                placeholder={newMode === "group" ? "Briefing Room" : "Late Night Cafe"}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="room-workdir">Working Directory (optional)</Label>
-              <Input
-                id="room-workdir"
-                className="font-mono text-xs"
-                value={newWorkDir}
-                onChange={(e) => setNewWorkDir(e.target.value)}
-                placeholder="Optional default folder, e.g. C:\Users\...\project or ~/notes"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="room-persona">User Persona</Label>
-              <select
-                id="room-persona"
-                className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
-                value={newPersonaId}
-                onChange={(e) => setNewPersonaId(e.target.value)}
-              >
-                {personas.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            {newMode === "direct" ? (
-              <div className="space-y-1.5">
-                <Label htmlFor="room-character">Character</Label>
-                <select
-                  id="room-character"
-                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
-                  value={newCharacterId}
-                  onChange={(e) => setNewCharacterId(e.target.value)}
-                >
-                  {characters.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            ) : (
-              <>
-                <div className="space-y-1.5">
-                  <Label>Characters ({newCharacterIds.length} selected)</Label>
-                  <div className="max-h-36 overflow-y-auto rounded-md border border-input bg-background p-2 space-y-1.5">
-                    {characters.map((c) => {
-                      const checked = newCharacterIds.includes(c.id);
-                      return (
-                        <label
-                          key={c.id}
-                          className="flex items-center gap-2 text-sm cursor-pointer select-none"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => toggleGroupCharacter(c.id)}
-                          />
-                          <span>{c.name}</span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="room-max-turns">Max Character Turns per Input</Label>
-                  <Input
-                    id="room-max-turns"
-                    type="number"
-                    min={1}
-                    max={20}
-                    value={newMaxTurns}
-                    onChange={(e) => setNewMaxTurns(Number(e.target.value) || 3)}
-                  />
-                </div>
-              </>
-            )}
-            <div className="flex justify-end gap-2 pt-2">
-              <Button variant="outline" onClick={() => setCreateOpen(false)}>
-                Cancel
-              </Button>
-              <Button
-                disabled={
-                  !newTitle.trim() ||
-                  !newPersonaId ||
-                  (newMode === "direct" ? !newCharacterId : newCharacterIds.length === 0)
-                }
-                onClick={() => void handleCreateRoom()}
-              >
-                Create Room
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
-
-      {/* Room Settings Dialog */}
-      <Dialog open={editOpen} onOpenChange={setEditOpen}>
-        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-xl">
-          <DialogHeader>
-            <DialogTitle>Room Settings</DialogTitle>
-            <DialogDescription>
-              Update title, working directory, approval policy, model &amp; reasoning effort overrides{detail?.room.mode === "group" ? ", and active group participants" : ""}.
-            </DialogDescription>
-          </DialogHeader>
-          {(() => {
-            const directCharPrefs =
-              detail?.room.mode === "direct"
-                ? detail.members.find((m) => m.active)?.character_snapshot.model_prefs
-                : undefined;
-            const effectiveRoomChatModel =
-              editChatModel || directCharPrefs?.chat_model || defaultRoles.chat_model || "";
-            const effectiveRoomMemoryModel =
-              editMemoryModel ||
-              directCharPrefs?.memory_model ||
-              defaultRoles.memory_model ||
-              effectiveRoomChatModel;
-            const llmOptions = models.map((m) => ({
-              id: m.id,
-              label: m.owned_by ? `${m.id} (${m.owned_by})` : m.id,
-            }));
-            return (
-              <div className="space-y-3">
-                <div className="space-y-1.5">
-                  <Label htmlFor="edit-room-title">Room Title</Label>
-                  <Input
-                    id="edit-room-title"
-                    value={editTitle}
-                    onChange={(e) => setEditTitle(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="edit-room-workdir">Working Directory (optional)</Label>
-                  <Input
-                    id="edit-room-workdir"
-                    className="font-mono text-xs"
-                    value={editWorkDir}
-                    onChange={(e) => setEditWorkDir(e.target.value)}
-                    placeholder="Optional default folder, e.g. C:\Users\...\project or ~/notes"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="edit-room-approval">Approval Mode Override</Label>
-                  <select
-                    id="edit-room-approval"
-                    className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
-                    value={editApprovalOverride}
-                    onChange={(e) => setEditApprovalOverride(e.target.value as "" | ApprovalMode)}
-                  >
-                    <option value="">Inherit Global / Character Policy</option>
-                    <option value="bypass">bypass</option>
-                    <option value="auto-detection">auto-detection</option>
-                    <option value="request">request</option>
-                  </select>
-                </div>
-                <div className="grid gap-3 md:grid-cols-2 pt-1">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="edit-room-chat-model">Chat Model Override</Label>
-                    <ModelSelect
-                      id="edit-room-chat-model"
-                      value={editChatModel}
-                      options={llmOptions}
-                      emptyLabel="Inherit Character / Global"
-                      customPlaceholder="provider/chat-model"
-                      onChange={(v) => {
-                        setEditChatModel(v);
-                        const nextEffChat =
-                          v || directCharPrefs?.chat_model || defaultRoles.chat_model || "";
-                        setEditChatReasoning((cur) =>
-                          reconcileReasoningEffort(nextEffChat, cur, models),
-                        );
-                      }}
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="edit-room-chat-effort">Chat Reasoning Effort</Label>
-                    <ReasoningSelect
-                      id="edit-room-chat-effort"
-                      modelId={effectiveRoomChatModel}
-                      models={models}
-                      value={editChatReasoning}
-                      emptyLabel="Inherit Character / Global"
-                      onChange={setEditChatReasoning}
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="edit-room-mem-model">Memory Model Override</Label>
-                    <ModelSelect
-                      id="edit-room-mem-model"
-                      value={editMemoryModel}
-                      options={llmOptions}
-                      emptyLabel="Inherit Character / Global"
-                      customPlaceholder="provider/memory-model"
-                      onChange={(v) => {
-                        setEditMemoryModel(v);
-                        const nextEffMem =
-                          v ||
-                          directCharPrefs?.memory_model ||
-                          defaultRoles.memory_model ||
-                          effectiveRoomChatModel;
-                        setEditMemoryReasoning((cur) =>
-                          reconcileReasoningEffort(nextEffMem, cur, models),
-                        );
-                      }}
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="edit-room-mem-effort">Memory Reasoning Effort</Label>
-                    <ReasoningSelect
-                      id="edit-room-mem-effort"
-                      modelId={effectiveRoomMemoryModel}
-                      models={models}
-                      value={editMemoryReasoning}
-                      emptyLabel="Inherit Character / Global"
-                      onChange={setEditMemoryReasoning}
-                    />
-                  </div>
-                  <div className="space-y-1.5 md:col-span-2">
-                    <Label htmlFor="edit-room-dec-model">Decision Model Override</Label>
-                    <ModelSelect
-                      id="edit-room-dec-model"
-                      value={editDecisionModel}
-                      options={decisionModels.map((m) => ({
-                        id: m.id,
-                        label: m.label ? `${m.label} (${m.id})` : m.id,
-                      }))}
-                      emptyLabel="Inherit Character / Global"
-                      customPlaceholder="provider/decision-model"
-                      onChange={setEditDecisionModel}
-                    />
-                  </div>
-                </div>
-                {detail?.room.mode === "group" && (
-                  <>
-                    <div className="space-y-1.5">
-                      <Label>Active Characters ({editCharacterIds.length} selected)</Label>
-                      <div className="max-h-36 overflow-y-auto rounded-md border border-input bg-background p-2 space-y-1.5">
-                        {characters.map((c) => {
-                          const checked = editCharacterIds.includes(c.id);
-                          return (
-                            <label
-                              key={c.id}
-                              className="flex items-center gap-2 text-sm cursor-pointer select-none"
-                            >
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                onChange={() => toggleEditCharacter(c.id)}
-                              />
-                              <span>{c.name}</span>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label htmlFor="edit-room-max-turns">Max Character Turns per Input</Label>
-                      <Input
-                        id="edit-room-max-turns"
-                        type="number"
-                        min={1}
-                        max={20}
-                        value={editMaxTurns}
-                        onChange={(e) => setEditMaxTurns(Number(e.target.value) || 3)}
-                      />
-                    </div>
-                  </>
-                )}
-                <div className="flex justify-end gap-2 pt-2">
-                  <Button variant="outline" onClick={() => setEditOpen(false)}>
-                    Cancel
-                  </Button>
-                  <Button
-                    disabled={
-                      !editTitle.trim() ||
-                      (detail?.room.mode === "group" && editCharacterIds.length === 0)
-                    }
-                    onClick={() => void handleSaveRoomSettings()}
-                  >
-                    Save Changes
-                  </Button>
-                </div>
-              </div>
-            );
-          })()}
-        </DialogContent>
-      </Dialog>
-
-      <LoomArtifactDrawer
-        client={client}
-        artifactId={openArtifactId}
-        onClose={() => setOpenArtifactId(null)}
-      />
+      {renderDialogs()}
     </div>
   );
 }
