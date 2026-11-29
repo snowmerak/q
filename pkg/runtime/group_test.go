@@ -68,7 +68,6 @@ func TestGroupTurnParticipationWaitHandoffAndObservedByIsolation(t *testing.T) {
 	var (
 		mu              sync.Mutex
 		partCalls       int
-		handoffCalls    int
 		capturedPrompts = make(map[string]string)
 	)
 
@@ -87,10 +86,11 @@ func TestGroupTurnParticipationWaitHandoffAndObservedByIsolation(t *testing.T) {
 			switch {
 			case strings.Contains(raw, `"participation"`):
 				partCalls++
-				choice := "act"
-				// First candidate (Alice, faster) yields with "wait"; Bob acts; then Alice acts.
-				if partCalls == 1 {
-					choice = "wait"
+				// Turn 1: Alice waits (1), Bob acts (2), Alice acts (3), then both wait (4,5) -> Turn 1 completes.
+				// Turn 2 (Charlie alone): Charlie acts (6), then Charlie waits (7) -> Turn 2 completes.
+				choice := "wait"
+				if partCalls == 2 || partCalls == 3 || partCalls == 6 {
+					choice = "act"
 				}
 				probs := []map[string]any{
 					{"value": "act", "probability": 0.9},
@@ -107,19 +107,6 @@ func TestGroupTurnParticipationWaitHandoffAndObservedByIsolation(t *testing.T) {
 					"usage": map[string]any{"input_tokens": 5, "output_tokens": 1},
 					"answers": []map[string]any{
 						{"name": "participation", "type": "choice", "choice": choice, "confidence": 0.9, "probabilities": probs},
-					},
-				})
-			case strings.Contains(raw, `"handoff"`):
-				handoffCalls++
-				prob := 0.1
-				if handoffCalls >= 2 {
-					prob = 0.9
-				}
-				_ = json.NewEncoder(w).Encode(map[string]any{
-					"model": "dec-1",
-					"usage": map[string]any{"input_tokens": 5, "output_tokens": 1},
-					"answers": []map[string]any{
-						{"name": "handoff", "type": "predicate", "probability": prob},
 					},
 				})
 			default:
@@ -319,6 +306,7 @@ func TestGroupTurnMaxTurnsPerInputCap(t *testing.T) {
 		case "/v1/decisions":
 			body, _ := io.ReadAll(r.Body)
 			if strings.Contains(string(body), `"participation"`) {
+				// Always choose act -> loop must still stop at MaxTurnsPerInput.
 				_ = json.NewEncoder(w).Encode(map[string]any{
 					"model": "dec-1",
 					"usage": map[string]any{"input_tokens": 5, "output_tokens": 1},
@@ -327,17 +315,6 @@ func TestGroupTurnMaxTurnsPerInputCap(t *testing.T) {
 							"name": "participation", "type": "choice", "choice": "act", "confidence": 0.9,
 							"probabilities": []map[string]any{{"value": "act", "probability": 0.9}, {"value": "wait", "probability": 0.1}},
 						},
-					},
-				})
-				return
-			}
-			if strings.Contains(string(body), `"handoff"`) {
-				// Always say do NOT handoff -> loop must still stop at MaxTurnsPerInput.
-				_ = json.NewEncoder(w).Encode(map[string]any{
-					"model": "dec-1",
-					"usage": map[string]any{"input_tokens": 5, "output_tokens": 1},
-					"answers": []map[string]any{
-						{"name": "handoff", "type": "predicate", "probability": 0.05},
 					},
 				})
 				return
@@ -594,8 +571,8 @@ func TestGroupTurnAtomicCheckpointCommitAndOrphanRecovery(t *testing.T) {
 	})
 
 	t.Run("max_turns_2_orphan_recovery_after_step_1", func(t *testing.T) {
-		var handoffCalls atomic.Int32
-		handoffEntered := make(chan struct{})
+		var partCalls atomic.Int32
+		step2CheckEntered := make(chan struct{})
 		stepCount := atomic.Int32{}
 
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -608,21 +585,15 @@ func TestGroupTurnAtomicCheckpointCommitAndOrphanRecovery(t *testing.T) {
 				raw := string(body)
 				switch {
 				case strings.Contains(raw, `"participation"`):
-					_ = json.NewEncoder(w).Encode(map[string]any{
-						"model":   "dec-1",
-						"usage":   map[string]any{"input_tokens": 5, "output_tokens": 1},
-						"answers": []map[string]any{{"name": "participation", "type": "choice", "choice": "act", "confidence": 0.9, "probabilities": []map[string]any{{"value": "act", "probability": 0.9}, {"value": "wait", "probability": 0.1}}}},
-					})
-				case strings.Contains(raw, `"handoff"`):
-					if handoffCalls.Add(1) == 1 {
-						close(handoffEntered)
+					if partCalls.Add(1) == 2 {
+						close(step2CheckEntered)
 						<-r.Context().Done()
 						return
 					}
 					_ = json.NewEncoder(w).Encode(map[string]any{
 						"model":   "dec-1",
 						"usage":   map[string]any{"input_tokens": 5, "output_tokens": 1},
-						"answers": []map[string]any{{"name": "handoff", "type": "predicate", "probability": 0.05}},
+						"answers": []map[string]any{{"name": "participation", "type": "choice", "choice": "act", "confidence": 0.9, "probabilities": []map[string]any{{"value": "act", "probability": 0.9}, {"value": "wait", "probability": 0.1}}}},
 					})
 				default:
 					_ = json.NewEncoder(w).Encode(map[string]any{
@@ -703,12 +674,13 @@ func TestGroupTurnAtomicCheckpointCommitAndOrphanRecovery(t *testing.T) {
 		}
 		waitForEvent(t, ch1, "bubble.completed", 5*time.Second)
 		select {
-		case <-handoffEntered:
+		case <-step2CheckEntered:
 		case <-time.After(5 * time.Second):
-			t.Fatal("timed out waiting for handoff evaluation after step 1")
+			t.Fatal("timed out waiting for step 2 participation evaluation after step 1")
 		}
 
-		// Before step 2 runs, the DB turn row must ALREADY carry group_steps=1 atomically with bubble 1.
+		// Before step 2 generates, the DB turn row must ALREADY carry group_steps=1 atomically with bubble 1
+		// and be paused at group_reserved for candidate 2's participation check.
 		midTurn, err := rdb.Turns().Get(ctx, sub.Turn.ID)
 		if err != nil {
 			t.Fatal(err)
@@ -723,8 +695,8 @@ func TestGroupTurnAtomicCheckpointCommitAndOrphanRecovery(t *testing.T) {
 		if midCP["group_steps"] != float64(1) {
 			t.Fatalf("expected atomic DB checkpoint group_steps=1 right after bubble 1, got %v", midCP["group_steps"])
 		}
-		if actor, _ := midCP["actor_id"].(string); actor != "" {
-			t.Fatalf("expected cleared actor_id in DB checkpoint after bubble 1, got %q", actor)
+		if phase, _ := midCP["phase"].(string); phase != "group_reserved" {
+			t.Fatalf("expected phase=group_reserved before step 2 participation check, got %q", phase)
 		}
 
 		cancel1()
@@ -774,9 +746,9 @@ func TestGroupTurnAtomicCheckpointCommitAndOrphanRecovery(t *testing.T) {
 		}
 	})
 
-	t.Run("max_turns_2_orphan_recovery_honors_handoff_to_user", func(t *testing.T) {
-		var handoffCalls atomic.Int32
-		handoffEntered := make(chan struct{})
+	t.Run("max_turns_2_orphan_recovery_honors_all_wait_completion", func(t *testing.T) {
+		var partCalls atomic.Int32
+		step2CheckEntered := make(chan struct{})
 		stepCount := atomic.Int32{}
 
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -789,23 +761,21 @@ func TestGroupTurnAtomicCheckpointCommitAndOrphanRecovery(t *testing.T) {
 				raw := string(body)
 				switch {
 				case strings.Contains(raw, `"participation"`):
-					_ = json.NewEncoder(w).Encode(map[string]any{
-						"model":   "dec-1",
-						"usage":   map[string]any{"input_tokens": 5, "output_tokens": 1},
-						"answers": []map[string]any{{"name": "participation", "type": "choice", "choice": "act", "confidence": 0.9, "probabilities": []map[string]any{{"value": "act", "probability": 0.9}, {"value": "wait", "probability": 0.1}}}},
-					})
-				case strings.Contains(raw, `"handoff"`):
-					callN := handoffCalls.Add(1)
-					if callN == 1 {
-						close(handoffEntered)
+					callN := partCalls.Add(1)
+					if callN == 2 {
+						close(step2CheckEntered)
 						<-r.Context().Done()
 						return
 					}
-					// On retry recovery, decision evaluates handoff=true -> yield to user immediately.
+					choice, actProb, waitProb := "act", 0.9, 0.1
+					// After step 1 pauses and recovers, all members choose wait -> yield to user immediately.
+					if callN >= 3 {
+						choice, actProb, waitProb = "wait", 0.1, 0.9
+					}
 					_ = json.NewEncoder(w).Encode(map[string]any{
 						"model":   "dec-1",
 						"usage":   map[string]any{"input_tokens": 5, "output_tokens": 1},
-						"answers": []map[string]any{{"name": "handoff", "type": "predicate", "probability": 0.95}},
+						"answers": []map[string]any{{"name": "participation", "type": "choice", "choice": choice, "confidence": 0.9, "probabilities": []map[string]any{{"value": "act", "probability": actProb}, {"value": "wait", "probability": waitProb}}}},
 					})
 				default:
 					_ = json.NewEncoder(w).Encode(map[string]any{
@@ -886,9 +856,9 @@ func TestGroupTurnAtomicCheckpointCommitAndOrphanRecovery(t *testing.T) {
 		}
 		waitForEvent(t, ch1, "bubble.completed", 5*time.Second)
 		select {
-		case <-handoffEntered:
+		case <-step2CheckEntered:
 		case <-time.After(5 * time.Second):
-			t.Fatal("timed out waiting for handoff evaluation after step 1")
+			t.Fatal("timed out waiting for step 2 participation evaluation after step 1")
 		}
 
 		midTurn, err := rdb.Turns().Get(ctx, sub.Turn.ID)
@@ -922,7 +892,7 @@ func TestGroupTurnAtomicCheckpointCommitAndOrphanRecovery(t *testing.T) {
 		waitForEvent(t, ch2, "turn.completed", 5*time.Second)
 
 		if gotSteps := stepCount.Load(); gotSteps != 1 {
-			t.Fatalf("expected only 1 actor generation (recovery must honor handoff=true instead of speaking again), got %d", gotSteps)
+			t.Fatalf("expected only 1 actor generation (recovery must honor all-wait completion instead of speaking again), got %d", gotSteps)
 		}
 		msgs, _ := rdb.Messages().List(ctx, room.ID, 0, 20)
 		charCount := 0
@@ -932,7 +902,7 @@ func TestGroupTurnAtomicCheckpointCommitAndOrphanRecovery(t *testing.T) {
 			}
 		}
 		if charCount != 1 {
-			t.Fatalf("expected 1 character message after handoff=true on recovery, got %d", charCount)
+			t.Fatalf("expected 1 character message after all-wait completion on recovery, got %d", charCount)
 		}
 	})
 }
@@ -941,7 +911,7 @@ func TestGroupTurnRetryRejectsSupersededTurn(t *testing.T) {
 	testGroupTurnRetry(t, true)
 }
 
-func TestGroupTurnRetryBeyond500MessagesUsesCheckpointReplyForHandoff(t *testing.T) {
+func TestGroupTurnRetryBeyond500MessagesResumesParticipationAndCompletesOnAllWait(t *testing.T) {
 	testGroupTurnRetry(t, false)
 }
 
@@ -950,8 +920,9 @@ func testGroupTurnRetry(t *testing.T, superseded bool) {
 	const firstReply = "Turn1-Alpha"
 	const laterReply = "Turn2-Beta"
 	const fillerText = "Same-turn filler"
-	handoffEntered := make(chan struct{})
-	var retrying, retryHandoffSeen atomic.Bool
+	step2CheckEntered := make(chan struct{})
+	var step2CheckOnce sync.Once
+	var retrying, retryPartSeen atomic.Bool
 	var generations atomic.Int32
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -964,20 +935,11 @@ func testGroupTurnRetry(t *testing.T, superseded bool) {
 			raw := string(body)
 			switch {
 			case strings.Contains(raw, `"participation"`):
-				// Both characters wait after Turn 2's reply, letting it finish with one step.
-				choice, actProbability := "act", 0.9
-				if !retrying.Load() && strings.Contains(raw, laterReply) {
-					choice, actProbability = "wait", 0.1
-				}
-				_, _ = fmt.Fprintf(w, `{"model":"dec-1","usage":{"input_tokens":5,"output_tokens":1},"answers":[{"name":"participation","type":"choice","choice":%q,"confidence":0.9,"probabilities":[{"value":"act","probability":%.1f},{"value":"wait","probability":%.1f}]}]}`, choice, actProbability, 1-actProbability)
-			case strings.Contains(raw, `"handoff"`):
-				// The Decisions endpoint receives state as JSON encoded in the input string.
 				var req struct {
 					Input string `json:"input"`
 				}
 				var state struct {
-					LastActorName string `json:"last_actor_name"`
-					LastReply     string `json:"last_reply"`
+					StepsExecuted int `json:"steps_executed"`
 					Recent        []struct {
 						Content string `json:"content"`
 					} `json:"recent"`
@@ -988,35 +950,33 @@ func testGroupTurnRetry(t *testing.T, superseded bool) {
 					return
 				}
 				if err := json.Unmarshal([]byte(req.Input), &state); err != nil {
-					t.Errorf("decode handoff state: %v", err)
+					t.Errorf("decode participation state: %v", err)
 					http.Error(w, "invalid state", http.StatusBadRequest)
 					return
 				}
-				if !retrying.Load() && state.LastReply == firstReply {
-					close(handoffEntered)
+				if !retrying.Load() && state.StepsExecuted == 1 && !strings.Contains(raw, laterReply) && !superseded ||
+					(!retrying.Load() && state.StepsExecuted == 1 && superseded && generations.Load() == 1) {
+					step2CheckOnce.Do(func() { close(step2CheckEntered) })
 					<-r.Context().Done()
 					return
 				}
+				choice, actProbability := "act", 0.9
 				if retrying.Load() {
-					retryHandoffSeen.Store(true)
-					if state.LastActorName != "A" || state.LastReply != firstReply {
-						t.Errorf("retry handoff got actor %q and reply %q, want A and %q", state.LastActorName, state.LastReply, firstReply)
-					}
+					retryPartSeen.Store(true)
 					if strings.Contains(raw, laterReply) {
-						t.Errorf("retry handoff request contains later reply %q", laterReply)
+						t.Errorf("retry participation request contains later reply %q", laterReply)
 					}
 					for _, excerpt := range state.Recent {
 						if strings.Contains(excerpt.Content, fillerText) {
-							t.Errorf("retry handoff recent history contains filler %q", excerpt.Content)
+							t.Errorf("retry participation recent history contains filler %q", excerpt.Content)
 							break
 						}
 					}
+					choice, actProbability = "wait", 0.1
+				} else if strings.Contains(raw, laterReply) {
+					choice, actProbability = "wait", 0.1
 				}
-				probability := 0.05
-				if state.LastReply == firstReply {
-					probability = 0.95
-				}
-				_, _ = fmt.Fprintf(w, `{"model":"dec-1","usage":{"input_tokens":5,"output_tokens":1},"answers":[{"name":"handoff","type":"predicate","probability":%.2f}]}`, probability)
+				_, _ = fmt.Fprintf(w, `{"model":"dec-1","usage":{"input_tokens":5,"output_tokens":1},"answers":[{"name":"participation","type":"choice","choice":%q,"confidence":0.9,"probabilities":[{"value":"act","probability":%.1f},{"value":"wait","probability":%.1f}]}]}`, choice, actProbability, 1-actProbability)
 			default:
 				_, _ = io.WriteString(w, `{"model":"dec-1","usage":{"input_tokens":5,"output_tokens":1},"answers":[]}`)
 			}
@@ -1118,26 +1078,20 @@ func testGroupTurnRetry(t *testing.T, superseded bool) {
 		t.Fatal(err)
 	}
 	select {
-	case <-handoffEntered:
+	case <-step2CheckEntered:
 	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for Turn 1's handoff")
+		t.Fatal("timed out waiting for Turn 1's post-step-1 participation check")
 	}
 	orphan := getTurn(first.Turn.ID)
 	var cp struct {
-		Phase         string `json:"phase"`
-		GroupSteps    int    `json:"group_steps"`
-		LastActorID   string `json:"last_actor_id"`
-		LastActorName string `json:"last_actor_name"`
-		LastReply     string `json:"last_reply"`
+		Phase      string `json:"phase"`
+		GroupSteps int    `json:"group_steps"`
 	}
 	if err := json.Unmarshal([]byte(orphan.CheckpointJSON), &cp); err != nil {
 		t.Fatal(err)
 	}
-	if orphan.Status != domain.TurnStatusRunning || cp.Phase != "group_step_committed" || cp.GroupSteps != 1 {
-		t.Fatalf("expected running Turn 1 with one committed step, got status=%s checkpoint=%+v", orphan.Status, cp)
-	}
-	if cp.LastActorID != a.ID || cp.LastActorName != a.Name || cp.LastReply != firstReply {
-		t.Fatalf("checkpoint has actor %q (%q) and reply %q, want %q (%q) and %q", cp.LastActorName, cp.LastActorID, cp.LastReply, a.Name, a.ID, firstReply)
+	if orphan.Status != domain.TurnStatusRunning || cp.Phase != "group_reserved" || cp.GroupSteps != 1 {
+		t.Fatalf("expected running Turn 1 at group_reserved with one committed step, got status=%s checkpoint=%+v", orphan.Status, cp)
 	}
 	eng1.Close()
 	// Restore the running checkpoint that an ungraceful exit would leave behind.
@@ -1210,8 +1164,8 @@ func testGroupTurnRetry(t *testing.T, superseded bool) {
 		t.Fatal(err)
 	}
 	waitForEvent(t, ch, "turn.completed", 5*time.Second)
-	if status := getTurn(orphan.ID).Status; status != domain.TurnStatusCompleted || !retryHandoffSeen.Load() {
-		t.Fatalf("retry status=%s handoff evaluated=%t", status, retryHandoffSeen.Load())
+	if status := getTurn(orphan.ID).Status; status != domain.TurnStatusCompleted || !retryPartSeen.Load() {
+		t.Fatalf("retry status=%s participation evaluated=%t", status, retryPartSeen.Load())
 	}
 
 	msgs, err := rdb.Messages().List(ctx, room.ID, 0, 20+fillerCount)
@@ -1233,7 +1187,8 @@ func TestGroupDecisionsIncludeParticipants(t *testing.T) {
 	var (
 		mu               sync.Mutex
 		partParticipants [][]string
-		handParticipants [][]string
+		sawWaitedMembers bool
+		partCalls        int
 	)
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1251,7 +1206,8 @@ func TestGroupDecisionsIncludeParticipants(t *testing.T) {
 				Input string `json:"input"`
 			}
 			var state struct {
-				Participants []string `json:"participants"`
+				Participants  []string `json:"participants"`
+				WaitedMembers []string `json:"waited_members"`
 			}
 			if err := json.Unmarshal(body, &req); err != nil {
 				t.Errorf("decode decision request: %v", err)
@@ -1266,8 +1222,17 @@ func TestGroupDecisionsIncludeParticipants(t *testing.T) {
 			switch {
 			case strings.Contains(raw, `"participation"`):
 				mu.Lock()
+				partCalls++
+				callN := partCalls
 				partParticipants = append(partParticipants, state.Participants)
+				if len(state.WaitedMembers) > 0 {
+					sawWaitedMembers = true
+				}
 				mu.Unlock()
+				choice, actProb, waitProb := "act", 0.9, 0.1
+				if callN >= 2 {
+					choice, actProb, waitProb = "wait", 0.1, 0.9
+				}
 				_ = json.NewEncoder(w).Encode(map[string]any{
 					"model": "dec-1",
 					"usage": map[string]any{"input_tokens": 5, "output_tokens": 1},
@@ -1275,30 +1240,29 @@ func TestGroupDecisionsIncludeParticipants(t *testing.T) {
 						{
 							"name":       "participation",
 							"type":       "choice",
-							"choice":     "act",
+							"choice":     choice,
 							"confidence": 0.9,
 							"probabilities": []map[string]any{
-								{"value": "act", "probability": 0.9},
-								{"value": "wait", "probability": 0.1},
+								{"value": "act", "probability": actProb},
+								{"value": "wait", "probability": waitProb},
 							},
 						},
-					},
-				})
-			case strings.Contains(raw, `"handoff"`):
-				mu.Lock()
-				handParticipants = append(handParticipants, state.Participants)
-				mu.Unlock()
-				_ = json.NewEncoder(w).Encode(map[string]any{
-					"model": "dec-1",
-					"usage": map[string]any{"input_tokens": 5, "output_tokens": 1},
-					"answers": []map[string]any{
-						{"name": "handoff", "type": "predicate", "probability": 0.95},
 					},
 				})
 			default:
 				_, _ = io.WriteString(w, `{"model":"dec-1","usage":{"input_tokens":5,"output_tokens":1},"answers":[]}`)
 			}
 		case "/v1/chat/completions":
+			bodyBytes, _ := io.ReadAll(io.LimitReader(io.NopCloser(strings.NewReader(string(body))), 1<<20))
+			var chatReq struct {
+				Stream bool `json:"stream"`
+			}
+			_ = json.Unmarshal(bodyBytes, &chatReq)
+			if !chatReq.Stream {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"choices":[{"index":0,"message":{"role":"assistant","content":"[]"}}]}`)
+				return
+			}
 			w.Header().Set("Content-Type", "text/event-stream")
 			fl, _ := w.(http.Flusher)
 			chunk, _ := json.Marshal(map[string]any{
@@ -1406,14 +1370,381 @@ func TestGroupDecisionsIncludeParticipants(t *testing.T) {
 			t.Errorf("participation[%d] participants = %v, want %v", i, got, want)
 		}
 	}
-	if len(handParticipants) == 0 {
-		t.Fatal("expected handoff decision check to be called")
+	if !sawWaitedMembers {
+		t.Error("expected waited_members to be sent on subsequent participation checks")
 	}
-	for i, got := range handParticipants {
-		sorted := slices.Clone(got)
-		slices.Sort(sorted)
-		if !slices.Equal(sorted, want) {
-			t.Errorf("handoff[%d] participants = %v, want %v", i, got, want)
+}
+
+func TestGroupTurnEndsOnlyWhenAllIncludingLastSpeakerWait(t *testing.T) {
+	type partObservation struct {
+		actorName     string
+		waitedMembers []string
+	}
+	var (
+		mu           sync.Mutex
+		partCalls    int
+		observations []partObservation
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		switch r.URL.Path {
+		case "/v1/models":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]any{{"id": "chat-1", "context_length": 32768}},
+			})
+		case "/v1/decisions":
+			w.Header().Set("Content-Type", "application/json")
+			raw := string(body)
+			if strings.Contains(raw, `"participation"`) {
+				var req struct {
+					Input string `json:"input"`
+				}
+				var state struct {
+					ActorName     string   `json:"actor_name"`
+					WaitedMembers []string `json:"waited_members"`
+				}
+				_ = json.Unmarshal(body, &req)
+				_ = json.Unmarshal([]byte(req.Input), &state)
+				mu.Lock()
+				partCalls++
+				callN := partCalls
+				observations = append(observations, partObservation{
+					actorName:     state.ActorName,
+					waitedMembers: slices.Clone(state.WaitedMembers),
+				})
+				mu.Unlock()
+				choice, actProb, waitProb := "wait", 0.1, 0.9
+				if callN == 1 {
+					choice, actProb, waitProb = "act", 0.9, 0.1
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"model": "dec-1",
+					"usage": map[string]any{"input_tokens": 5, "output_tokens": 1},
+					"answers": []map[string]any{
+						{
+							"name":       "participation",
+							"type":       "choice",
+							"choice":     choice,
+							"confidence": 0.9,
+							"probabilities": []map[string]any{
+								{"value": "act", "probability": actProb},
+								{"value": "wait", "probability": waitProb},
+							},
+						},
+					},
+				})
+				return
+			}
+			_, _ = io.WriteString(w, `{"model":"dec-1","usage":{"input_tokens":5,"output_tokens":1},"answers":[]}`)
+		case "/v1/chat/completions":
+			var chatReq struct {
+				Stream bool `json:"stream"`
+			}
+			_ = json.Unmarshal(body, &chatReq)
+			if !chatReq.Stream {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"choices":[{"index":0,"message":{"role":"assistant","content":"[]"}}]}`)
+				return
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			fl, _ := w.(http.Flusher)
+			_, _ = w.Write([]byte("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"First speaker reply.\"}}]}\n\n"))
+			_, _ = w.Write([]byte("data: [DONE]\n\n"))
+			if fl != nil {
+				fl.Flush()
+			}
+		default:
+			w.WriteHeader(http.StatusNotFound)
 		}
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	rdb, err := sqlite.Open(t.Context(), filepath.Join(dir, "q.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rdb.Close() }()
+	idx, err := blevehnsw.Open(filepath.Join(dir, "index"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = idx.Close() }()
+
+	cfg := config.Default()
+	cfg.LLM.Providers = []gateway.ProviderConfig{{
+		ID:      "mock",
+		Type:    "openai-compatible",
+		Enabled: true,
+		BaseURL: srv.URL + "/v1",
+	}}
+	cfg.LLM.Roles.ChatModel = "mock/chat-1"
+	cfg.LLM.Roles.MemoryModel = ""
+	cfg.Decisions = decisions.Config{
+		Providers:      []decisions.ProviderConfig{{ID: "d", Protocol: "openai", BaseURL: srv.URL + "/v1"}},
+		Models:         []decisions.ModelConfig{{ID: "d/dec-1", ProviderID: "d", Model: "dec-1"}},
+		DefaultModelID: "d/dec-1",
+	}
+
+	gw, err := gateway.NewContext(t.Context(), cfg.GatewayConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = gw.Close() }()
+	decReg, err := decisions.NewRegistry(cfg.Decisions, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := t.Context()
+	persona, _ := rdb.Personas().Create(ctx, domain.Persona{Name: "User"})
+	alice, _ := rdb.Characters().Create(ctx, domain.Character{Name: "Alice"})
+	bob, _ := rdb.Characters().Create(ctx, domain.Character{Name: "Bob"})
+	carol, _ := rdb.Characters().Create(ctx, domain.Character{Name: "Carol"})
+
+	room, err := rdb.Rooms().Create(ctx, domain.Room{
+		Title:            "AllWaitRoom",
+		Mode:             domain.RoomModeGroup,
+		PersonaID:        persona.ID,
+		PersonaSnapshot:  persona,
+		MaxTurnsPerInput: 5,
+	}, []domain.RoomMember{
+		{CharacterID: alice.ID, CharacterSnapshot: alice, BaseSpeed: 50, Active: true},
+		{CharacterID: bob.ID, CharacterSnapshot: bob, BaseSpeed: 50, Active: true},
+		{CharacterID: carol.ID, CharacterSnapshot: carol, BaseSpeed: 50, Active: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	eng := runtime.NewEngine(rdb, idx, staticProviders{snap: runtime.ProviderSnapshot{
+		Config:    cfg,
+		Gateway:   gw,
+		Decisions: decReg,
+	}}, nil)
+	defer eng.Close()
+
+	eventsCh, cancel := eng.Events().Subscribe(room.ID, 0)
+	defer cancel()
+
+	if _, err := eng.SubmitTurn(ctx, room.ID, runtime.SubmitTurnRequest{
+		RequestID: "req-all-wait-after-speaker",
+		Text:      "Anyone want to chime in?",
+	}); err != nil {
+		t.Fatalf("SubmitTurn: %v", err)
+	}
+	waitForEvent(t, eventsCh, "turn.completed", 5*time.Second)
+
+	msgs, err := rdb.Messages().List(ctx, room.ID, 0, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var charCount, sysCount int
+	for _, m := range msgs {
+		switch m.Role {
+		case domain.MessageRoleCharacter:
+			charCount++
+		case domain.MessageRoleSystem:
+			sysCount++
+		}
+	}
+	if charCount != 1 {
+		t.Fatalf("expected 1 character message, got %d", charCount)
+	}
+	if sysCount != 0 {
+		t.Fatalf("expected 0 system silence messages when a character spoke, got %d", sysCount)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	// 1st call: firstSpeaker acts; 2nd, 3rd, 4th calls: the other 2 + firstSpeaker all wait.
+	if len(observations) != 4 {
+		t.Fatalf("expected 4 participation checks (1 act + 3 all-wait including last speaker), got %d: %+v", len(observations), observations)
+	}
+	firstSpeaker := observations[0].actorName
+	lastChecked := observations[3]
+	if lastChecked.actorName != firstSpeaker {
+		t.Fatalf("expected last speaker %q to be asked last after others waited, got %q (all=%+v)", firstSpeaker, lastChecked.actorName, observations)
+	}
+	if len(lastChecked.waitedMembers) != 2 {
+		t.Fatalf("expected %q to see the other 2 waited members before choosing wait, got %v", firstSpeaker, lastChecked.waitedMembers)
+	}
+}
+
+func TestGroupTurnAllWaitZeroRepliesEmitsSilenceNarration(t *testing.T) {
+	var (
+		mu        sync.Mutex
+		partCalls int
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		switch r.URL.Path {
+		case "/v1/models":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]any{{"id": "chat-1", "context_length": 32768}},
+			})
+		case "/v1/decisions":
+			w.Header().Set("Content-Type", "application/json")
+			if strings.Contains(string(body), `"participation"`) {
+				mu.Lock()
+				partCalls++
+				mu.Unlock()
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"model": "dec-1",
+					"usage": map[string]any{"input_tokens": 5, "output_tokens": 1},
+					"answers": []map[string]any{
+						{
+							"name":       "participation",
+							"type":       "choice",
+							"choice":     "wait",
+							"confidence": 0.9,
+							"probabilities": []map[string]any{
+								{"value": "act", "probability": 0.1},
+								{"value": "wait", "probability": 0.9},
+							},
+						},
+					},
+				})
+				return
+			}
+			_, _ = io.WriteString(w, `{"model":"dec-1","usage":{"input_tokens":5,"output_tokens":1},"answers":[]}`)
+		case "/v1/chat/completions":
+			t.Error("did not expect chat completion call when all members chose wait")
+			w.WriteHeader(http.StatusInternalServerError)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	rdb, err := sqlite.Open(t.Context(), filepath.Join(dir, "q.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rdb.Close() }()
+	idx, err := blevehnsw.Open(filepath.Join(dir, "index"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = idx.Close() }()
+
+	cfg := config.Default()
+	cfg.LLM.Providers = []gateway.ProviderConfig{{
+		ID:      "mock",
+		Type:    "openai-compatible",
+		Enabled: true,
+		BaseURL: srv.URL + "/v1",
+	}}
+	cfg.LLM.Roles.ChatModel = "mock/chat-1"
+	cfg.LLM.Roles.MemoryModel = ""
+	cfg.Decisions = decisions.Config{
+		Providers:      []decisions.ProviderConfig{{ID: "d", Protocol: "openai", BaseURL: srv.URL + "/v1"}},
+		Models:         []decisions.ModelConfig{{ID: "d/dec-1", ProviderID: "d", Model: "dec-1"}},
+		DefaultModelID: "d/dec-1",
+	}
+
+	gw, err := gateway.NewContext(t.Context(), cfg.GatewayConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = gw.Close() }()
+	decReg, err := decisions.NewRegistry(cfg.Decisions, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := t.Context()
+	persona, _ := rdb.Personas().Create(ctx, domain.Persona{Name: "User"})
+	alice, _ := rdb.Characters().Create(ctx, domain.Character{Name: "Alice"})
+	bob, _ := rdb.Characters().Create(ctx, domain.Character{Name: "Bob"})
+	carol, _ := rdb.Characters().Create(ctx, domain.Character{Name: "Carol"})
+
+	room, err := rdb.Rooms().Create(ctx, domain.Room{
+		Title:            "SilenceRoom",
+		Mode:             domain.RoomModeGroup,
+		PersonaID:        persona.ID,
+		PersonaSnapshot:  persona,
+		MaxTurnsPerInput: 3,
+	}, []domain.RoomMember{
+		{CharacterID: alice.ID, CharacterSnapshot: alice, BaseSpeed: 50, Active: true},
+		{CharacterID: bob.ID, CharacterSnapshot: bob, BaseSpeed: 50, Active: true},
+		{CharacterID: carol.ID, CharacterSnapshot: carol, BaseSpeed: 50, Active: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	eng := runtime.NewEngine(rdb, idx, staticProviders{snap: runtime.ProviderSnapshot{
+		Config:    cfg,
+		Gateway:   gw,
+		Decisions: decReg,
+	}}, nil)
+	defer eng.Close()
+
+	eventsCh, cancel := eng.Events().Subscribe(room.ID, 0)
+	defer cancel()
+
+	if _, err := eng.SubmitTurn(ctx, room.ID, runtime.SubmitTurnRequest{
+		RequestID: "req-silence",
+		Text:      "...",
+	}); err != nil {
+		t.Fatalf("SubmitTurn: %v", err)
+	}
+
+	var sawSilenceBubble bool
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case ev := <-eventsCh:
+			if ev.Type == "bubble.completed" {
+				if payload, ok := ev.Data.(map[string]any); ok {
+					if msg, ok := payload["message"].(domain.Message); ok && msg.Role == domain.MessageRoleSystem {
+						sawSilenceBubble = true
+					}
+				}
+			}
+			if ev.Type == "turn.completed" {
+				goto done
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for turn.completed")
+		}
+	}
+done:
+	if !sawSilenceBubble {
+		t.Fatal("expected bubble.completed event for silence narration")
+	}
+
+	mu.Lock()
+	gotCalls := partCalls
+	mu.Unlock()
+	if gotCalls != 3 {
+		t.Fatalf("expected 3 participation checks (one per active member), got %d", gotCalls)
+	}
+
+	msgs, err := rdb.Messages().List(ctx, room.ID, 0, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(msgs) != 2 {
+		t.Fatalf("expected 2 messages (user + system narration), got %d: %+v", len(msgs), msgs)
+	}
+	silenceMsg := msgs[1]
+	if silenceMsg.Role != domain.MessageRoleSystem {
+		t.Fatalf("expected system narration role, got %s", silenceMsg.Role)
+	}
+	if !slices.Contains(runtime.GroupSilenceNarrations(), silenceMsg.Content) {
+		t.Errorf("silence narration %q not in preset GroupSilenceNarrations()", silenceMsg.Content)
+	}
+	if silenceMsg.MetadataJSON != `{"kind":"group_silence"}` {
+		t.Errorf("silence narration metadata = %q, want {\"kind\":\"group_silence\"}", silenceMsg.MetadataJSON)
+	}
+	if len(silenceMsg.ObservedBy) != 0 {
+		t.Errorf("expected empty ObservedBy on silence narration, got %v", silenceMsg.ObservedBy)
 	}
 }

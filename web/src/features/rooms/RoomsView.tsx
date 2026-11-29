@@ -738,6 +738,15 @@ export function RoomsView({
       )}
 
       {messages.map((msg) => {
+        if (msg.role === "system") {
+          return (
+            <div key={msg.id} className="my-1 flex w-full justify-center px-4">
+              <p className="max-w-[85%] whitespace-pre-wrap break-words text-center text-xs italic leading-relaxed text-muted-foreground/85">
+                {msg.content}
+              </p>
+            </div>
+          );
+        }
         const isUser = msg.role === "user";
         const msgActivity = timelineActivity.byMessageId[msg.id];
         return (

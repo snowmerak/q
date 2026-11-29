@@ -4,16 +4,40 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"math/rand/v2"
 	"strings"
 
 	sdk "github.com/snowmerak/decisions"
 	"github.com/snowmerak/q/v2/pkg/domain"
 	llmprovider "github.com/snowmerak/q/v2/pkg/llm"
-	"github.com/snowmerak/q/v2/pkg/llm/decisions"
 	"github.com/snowmerak/q/v2/pkg/memory"
+	"github.com/snowmerak/q/v2/pkg/storage"
 )
 
 const defaultGroupMaxTurns = 3
+
+var groupSilenceNarrations = []string{
+	"잠시 정적이 흘렀다. 아무도 선뜻 입을 열지 않았다.",
+	"대화방에 짧은 침묵이 내려앉았다.",
+	"누군가 말을 꺼낼 법도 했지만, 잠시 아무런 대답도 들려오지 않았다.",
+	"서로 눈치만 보는 듯, 한동안 조용한 공기가 감돌았다.",
+	"메시지 위로 잠깐의 공백만 남았다. 아무도 말을 보태지 않았다.",
+	"모두 각자의 생각에 잠긴 듯, 별다른 반응 없이 시간이 흘렀다.",
+	"말줄임표처럼 짧은 정적이 이어졌다.",
+	"아무도 나서지 않아 대화방은 잠시 고요해졌다.",
+}
+
+// GroupSilenceNarrations returns a copy of the preset narrations shown when
+// all active group participants choose to wait without speaking.
+func GroupSilenceNarrations() []string {
+	out := make([]string, len(groupSilenceNarrations))
+	copy(out, groupSilenceNarrations)
+	return out
+}
+
+func pickGroupSilenceNarration() string {
+	return groupSilenceNarrations[rand.IntN(len(groupSilenceNarrations))]
+}
 
 // EffectiveSpeed computes a group participant's current turn-acquisition speed
 // from its base speed, affect state, consecutive-turn damping, and name mentions.
@@ -173,6 +197,25 @@ func activeParticipantNames(members []domain.RoomMember) []string {
 	return names
 }
 
+func waitedMemberNames(members []domain.RoomMember, waitedIDs []string) []string {
+	if len(waitedIDs) == 0 {
+		return nil
+	}
+	nameByID := make(map[string]string, len(members))
+	for _, m := range members {
+		if name := strings.TrimSpace(m.CharacterSnapshot.Name); name != "" {
+			nameByID[m.CharacterID] = name
+		}
+	}
+	names := make([]string, 0, len(waitedIDs))
+	for _, id := range waitedIDs {
+		if name, ok := nameByID[id]; ok {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
 func (e *Engine) evaluateParticipation(
 	ctx context.Context,
 	dec memory.DecisionEvaluator,
@@ -180,88 +223,52 @@ func (e *Engine) evaluateParticipation(
 	room domain.Room,
 	member domain.RoomMember,
 	participants []string,
+	waited []string,
+	stepsExecuted int,
+	activeCount int,
 	messages []domain.Message,
 ) bool {
 	if dec == nil || strings.TrimSpace(modelID) == "" {
-		return true
+		return stepsExecuted < activeCount
+	}
+	state := map[string]any{
+		"room_title":     room.Title,
+		"actor_id":       member.CharacterID,
+		"actor_name":     member.CharacterSnapshot.Name,
+		"personality":    member.CharacterSnapshot.Personality,
+		"user_name":      room.PersonaSnapshot.Name,
+		"participants":   participants,
+		"steps_executed": stepsExecuted,
+		"recent":         recentVisibleExcerpts(messages, member.CharacterID, 8),
+	}
+	if len(waited) > 0 {
+		state["waited_members"] = waited
 	}
 	resp, err := dec.Evaluate(ctx, modelID, sdk.Input{
-		State: map[string]any{
-			"room_title":   room.Title,
-			"actor_id":     member.CharacterID,
-			"actor_name":   member.CharacterSnapshot.Name,
-			"personality":  member.CharacterSnapshot.Personality,
-			"user_name":    room.PersonaSnapshot.Name,
-			"participants": participants,
-			"recent":       recentVisibleExcerpts(messages, member.CharacterID, 8),
-		},
+		State: state,
 	}, sdk.Questions{
 		"participation": sdk.ChoicesQuestion{
-			Instructions: "Decide whether " + member.CharacterSnapshot.Name + " should speak or act right now in this group chat, or wait and yield the floor to others.",
+			Instructions: "Decide whether " + member.CharacterSnapshot.Name + " should speak or act right now in this group chat, or wait (stay quiet / yield the floor).",
 			Choices: []sdk.Choice{
 				{Value: "act", Description: "Speak or perform an action in response to the conversation."},
-				{Value: "wait", Description: "Stay quiet or let another character respond first."},
+				{Value: "wait", Description: "Stay quiet, let another character respond, or yield the floor back to the user when no further reply is needed."},
 			},
 		},
 	})
 	if err != nil {
 		if ctx.Err() == nil {
-			e.logger.Warn("group participation check failed; defaulting to act", "room_id", room.ID, "actor_id", member.CharacterID, "error", err)
+			e.logger.Warn("group participation check failed; using step fallback", "room_id", room.ID, "actor_id", member.CharacterID, "error", err)
 		}
-		return true
+		return stepsExecuted == 0
 	}
 	if resp == nil {
-		return true
+		return stepsExecuted == 0
 	}
 	ans, ok := resp.Answers["participation"].(sdk.ChoiceAnswer)
 	if !ok {
-		return true
+		return stepsExecuted == 0
 	}
 	return ans.Choice != "wait"
-}
-
-func (e *Engine) evaluateUserTurn(
-	ctx context.Context,
-	dec memory.DecisionEvaluator,
-	modelID string,
-	room domain.Room,
-	activeCount int,
-	participants []string,
-	messages []domain.Message,
-	lastActorName string,
-	lastReply string,
-	stepsExecuted int,
-) bool {
-	if dec == nil || strings.TrimSpace(modelID) == "" {
-		return stepsExecuted >= activeCount
-	}
-	resp, err := dec.Evaluate(ctx, modelID, sdk.Input{
-		State: map[string]any{
-			"room_title":      room.Title,
-			"user_name":       room.PersonaSnapshot.Name,
-			"last_actor_name": lastActorName,
-			"last_reply":      lastReply,
-			"steps_executed":  stepsExecuted,
-			"active_members":  activeCount,
-			"participants":    participants,
-			"recent":          recentVisibleExcerpts(messages, "", 8),
-		},
-	}, sdk.Questions{
-		"handoff": sdk.NoulQuestion{
-			Instructions: "Decide whether control should now hand off back to the user so they can reply, rather than having another character speak immediately.",
-		},
-	})
-	if err != nil {
-		if ctx.Err() == nil {
-			e.logger.Warn("group user_turn check failed; handing off to user", "room_id", room.ID, "error", err)
-		}
-		return true
-	}
-	positive, err := decisions.Positive(resp, "handoff")
-	if err != nil {
-		return true
-	}
-	return positive
 }
 
 func (e *Engine) saveCheckpoint(ctx context.Context, turn *domain.Turn, cp turnCheckpoint) {
@@ -279,6 +286,52 @@ func (e *Engine) finishCompleted(ctx context.Context, roomID string, turn *domai
 	if err := e.rdb.Turns().Update(ctx, *turn); err != nil {
 		return err
 	}
+	donePayload := map[string]any{
+		"turn_id": turn.ID,
+		"status":  string(domain.TurnStatusCompleted),
+	}
+	if usage != nil {
+		donePayload["usage"] = usage
+	}
+	e.hub.FinishTurn(roomID, turn.ID)
+	e.events.Publish(roomID, "turn.completed", donePayload)
+	return nil
+}
+
+func (e *Engine) finishGroupSilence(ctx context.Context, roomID string, turn *domain.Turn, usage *llmprovider.Usage) error {
+	nowMS := domain.NowMS()
+	narration := pickGroupSilenceNarration()
+	var committedMsg domain.Message
+	nextTurn := *turn
+	nextTurn.Status = domain.TurnStatusCompleted
+	nextTurn.CompletedAt = &nowMS
+	nextTurn.ErrorCode = ""
+	nextTurn.ErrorMessage = ""
+
+	if err := e.rdb.Tx(ctx, func(tx storage.RDBTx) error {
+		msg, err := tx.Messages().Append(ctx, domain.Message{
+			ID:           domain.NewID(),
+			RoomID:       roomID,
+			TurnID:       turn.ID,
+			Role:         domain.MessageRoleSystem,
+			Content:      narration,
+			MetadataJSON: `{"kind":"group_silence"}`,
+			CreatedAt:    nowMS,
+		})
+		if err != nil {
+			return err
+		}
+		committedMsg = msg
+		return tx.Turns().Update(ctx, nextTurn)
+	}); err != nil {
+		return err
+	}
+
+	*turn = nextTurn
+	e.events.Publish(roomID, "bubble.completed", map[string]any{
+		"turn_id": turn.ID,
+		"message": committedMsg,
+	})
 	donePayload := map[string]any{
 		"turn_id": turn.ID,
 		"status":  string(domain.TurnStatusCompleted),
@@ -359,51 +412,6 @@ func (e *Engine) executeGroupTurn(roomID string, turn domain.Turn, specCtx conte
 					return false
 				}
 				if cp.Phase == "group_step_committed" {
-					lastCharIdx := -1
-					for i := len(allMsgs) - 1; i >= 0; i-- {
-						if allMsgs[i].Role == domain.MessageRoleCharacter && allMsgs[i].TurnID == turn.ID {
-							lastCharIdx = i
-							break
-						}
-					}
-					lastActorID, lastActorName, lastReply := cp.LastActorID, cp.LastActorName, cp.LastReply
-					var msgsForHandoff []domain.Message
-					if lastCharIdx >= 0 {
-						lastActorID = allMsgs[lastCharIdx].AuthorID
-						lastActorName = allMsgs[lastCharIdx].AuthorName
-						lastReply = allMsgs[lastCharIdx].Content
-						msgsForHandoff = allMsgs[:lastCharIdx+1]
-					}
-					lastChar := activeMembers[0].CharacterSnapshot
-					for _, m := range members {
-						if m.CharacterID == lastActorID {
-							lastChar = m.CharacterSnapshot
-							break
-						}
-					}
-					var modelLookup memory.ModelLookup
-					if snap.Gateway != nil {
-						modelLookup = snap.Gateway
-					}
-					decModel := ResolveModels(baseCtx, snap.Config, room, lastChar, modelLookup).DecisionModel
-					var decEval memory.DecisionEvaluator
-					if snap.Decisions != nil {
-						decEval = snap.Decisions
-					}
-					handoff := e.evaluateUserTurn(specCtx, decEval, decModel, room, len(activeMembers), participants, msgsForHandoff, lastActorName, lastReply, cp.GroupSteps)
-					if interrupted, nextCtx := e.handlePostCancel(baseCtx, roomID, &turn, room, members); interrupted == interceptStop {
-						return false
-					} else if interrupted == interceptCutIn {
-						specCtx = nextCtx
-						cp = reloadCheckpoint(turn.CheckpointJSON)
-						return true
-					}
-					if handoff {
-						if err := e.finishCompleted(baseCtx, roomID, &turn, lastUsage); err != nil {
-							e.finishFailed(baseCtx, roomID, &turn, "internal", err.Error(), true)
-						}
-						return false
-					}
 					cp.Phase = "group_continue"
 					cp.LastActorID = ""
 					cp.LastActorName = ""
@@ -411,7 +419,13 @@ func (e *Engine) executeGroupTurn(roomID string, turn domain.Turn, specCtx conte
 				}
 				chosen, nextGauges := ReserveActor(activeMembers, cp.GroupGauges, cp.GroupWaited, allMsgs)
 				if chosen == nil {
-					if err := e.finishCompleted(baseCtx, roomID, &turn, lastUsage); err != nil {
+					var err error
+					if cp.GroupSteps == 0 {
+						err = e.finishGroupSilence(baseCtx, roomID, &turn, lastUsage)
+					} else {
+						err = e.finishCompleted(baseCtx, roomID, &turn, lastUsage)
+					}
+					if err != nil {
 						e.finishFailed(baseCtx, roomID, &turn, "internal", err.Error(), true)
 					}
 					return false
@@ -431,7 +445,8 @@ func (e *Engine) executeGroupTurn(roomID string, turn domain.Turn, specCtx conte
 				if snap.Decisions != nil {
 					decEval = snap.Decisions
 				}
-				if !e.evaluateParticipation(specCtx, decEval, models.DecisionModel, room, *member, participants, allMsgs) {
+				waitedNames := waitedMemberNames(activeMembers, cp.GroupWaited)
+				if !e.evaluateParticipation(specCtx, decEval, models.DecisionModel, room, *member, participants, waitedNames, cp.GroupSteps, len(activeMembers), allMsgs) {
 					if interrupted, nextCtx := e.handlePostCancel(baseCtx, roomID, &turn, room, members); interrupted == interceptStop {
 						return false
 					} else if interrupted == interceptCutIn {
