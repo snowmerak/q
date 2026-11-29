@@ -99,10 +99,8 @@ export function groupTimelineActivity(
   for (const inv of deduped) {
     const key = `${inv.turn_id}\0${inv.actor_id}`;
     const candidates = charMessagesByTurnActor.get(key);
-    if (candidates && candidates.length > 0) {
-      const target =
-        candidates.find((m) => m.created_at >= inv.created_at) ??
-        candidates[candidates.length - 1];
+    const target = candidates?.find((m) => m.created_at >= inv.created_at);
+    if (target) {
       if (!compactedMessageIds.has(target.id)) {
         if (!byMessageId[target.id]) {
           byMessageId[target.id] = { thinking: "", invocations: [] };
@@ -116,7 +114,7 @@ export function groupTimelineActivity(
       liveInvocations.push(inv);
       continue;
     }
-    if (compactedTurnActors.has(key)) {
+    if (compactedTurnActors.has(key) && inv.created_at <= maxCompactedCreatedAt) {
       continue;
     }
     if (maxCompactedCreatedAt > 0 && inv.created_at <= maxCompactedCreatedAt) {

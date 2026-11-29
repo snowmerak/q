@@ -698,14 +698,15 @@ func (a *App) loadRoomDetail(ctx context.Context, roomID string) (roomDetailResp
 	if turns == nil {
 		turns = []domain.Turn{}
 	}
+	openTurns, err := a.rdb.Turns().ListOpenByRoom(ctx, roomID)
+	if err != nil {
+		return roomDetailResponse{}, err
+	}
 
 	pendingApprovals := make([]domain.ToolInvocation, 0)
 	pendingQuestions := make([]domain.UserQuestion, 0)
 	activeToolInvocations := make([]domain.ToolInvocation, 0)
-	for _, t := range turns {
-		if t.Status != domain.TurnStatusAwaitingApproval && t.Status != domain.TurnStatusAwaitingUser && t.Status != domain.TurnStatusRunning {
-			continue
-		}
+	for _, t := range openTurns {
 		invs, _ := a.rdb.Tools().ListInvocationsByTurn(ctx, t.ID)
 		activeToolInvocations = append(activeToolInvocations, invs...)
 		for _, inv := range invs {

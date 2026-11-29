@@ -937,9 +937,19 @@ func TestGroupTurnAtomicCheckpointCommitAndOrphanRecovery(t *testing.T) {
 	})
 }
 
-func TestGroupTurnRetryAfterLaterCompletedTurnUsesOwnReplyForHandoff(t *testing.T) {
+func TestGroupTurnRetryRejectsSupersededTurn(t *testing.T) {
+	testGroupTurnRetry(t, true)
+}
+
+func TestGroupTurnRetryBeyond500MessagesUsesCheckpointReplyForHandoff(t *testing.T) {
+	testGroupTurnRetry(t, false)
+}
+
+func testGroupTurnRetry(t *testing.T, superseded bool) {
+	t.Helper()
 	const firstReply = "Turn1-Alpha"
 	const laterReply = "Turn2-Beta"
+	const fillerText = "Same-turn filler"
 	handoffEntered := make(chan struct{})
 	var retrying, retryHandoffSeen atomic.Bool
 	var generations atomic.Int32
@@ -968,6 +978,9 @@ func TestGroupTurnRetryAfterLaterCompletedTurnUsesOwnReplyForHandoff(t *testing.
 				var state struct {
 					LastActorName string `json:"last_actor_name"`
 					LastReply     string `json:"last_reply"`
+					Recent        []struct {
+						Content string `json:"content"`
+					} `json:"recent"`
 				}
 				if err := json.Unmarshal(body, &req); err != nil {
 					t.Errorf("decode decision request: %v", err)
@@ -991,6 +1004,12 @@ func TestGroupTurnRetryAfterLaterCompletedTurnUsesOwnReplyForHandoff(t *testing.
 					}
 					if strings.Contains(raw, laterReply) {
 						t.Errorf("retry handoff request contains later reply %q", laterReply)
+					}
+					for _, excerpt := range state.Recent {
+						if strings.Contains(excerpt.Content, fillerText) {
+							t.Errorf("retry handoff recent history contains filler %q", excerpt.Content)
+							break
+						}
 					}
 				}
 				probability := 0.05
@@ -1105,14 +1124,20 @@ func TestGroupTurnRetryAfterLaterCompletedTurnUsesOwnReplyForHandoff(t *testing.
 	}
 	orphan := getTurn(first.Turn.ID)
 	var cp struct {
-		Phase      string `json:"phase"`
-		GroupSteps int    `json:"group_steps"`
+		Phase         string `json:"phase"`
+		GroupSteps    int    `json:"group_steps"`
+		LastActorID   string `json:"last_actor_id"`
+		LastActorName string `json:"last_actor_name"`
+		LastReply     string `json:"last_reply"`
 	}
 	if err := json.Unmarshal([]byte(orphan.CheckpointJSON), &cp); err != nil {
 		t.Fatal(err)
 	}
 	if orphan.Status != domain.TurnStatusRunning || cp.Phase != "group_step_committed" || cp.GroupSteps != 1 {
 		t.Fatalf("expected running Turn 1 with one committed step, got status=%s checkpoint=%+v", orphan.Status, cp)
+	}
+	if cp.LastActorID != a.ID || cp.LastActorName != a.Name || cp.LastReply != firstReply {
+		t.Fatalf("checkpoint has actor %q (%q) and reply %q, want %q (%q) and %q", cp.LastActorName, cp.LastActorID, cp.LastReply, a.Name, a.ID, firstReply)
 	}
 	eng1.Close()
 	// Restore the running checkpoint that an ungraceful exit would leave behind.
@@ -1130,13 +1155,54 @@ func TestGroupTurnRetryAfterLaterCompletedTurnUsesOwnReplyForHandoff(t *testing.
 	}
 	ch, unsubscribe := eng2.Events().Subscribe(room.ID, 0)
 	defer unsubscribe()
-	later, err := eng2.SubmitTurn(ctx, room.ID, runtime.SubmitTurnRequest{RequestID: "turn-2", Text: "B"})
+	if superseded {
+		later, err := eng2.SubmitTurn(ctx, room.ID, runtime.SubmitTurnRequest{RequestID: "turn-2", Text: "B"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitForEvent(t, ch, "turn.completed", 5*time.Second)
+		if status := getTurn(later.Turn.ID).Status; status != domain.TurnStatusCompleted {
+			t.Fatalf("expected completed Turn 2, got %s", status)
+		}
+		before, err := rdb.Messages().List(ctx, room.ID, 0, 20)
+		if err != nil || len(before) == 0 {
+			t.Fatalf("expected committed messages before retry, got %d (err=%v)", len(before), err)
+		}
+		if _, err := eng2.RetryTurn(ctx, room.ID, orphan.ID); !errors.Is(err, runtime.ErrTurnNotRetryable) {
+			t.Fatalf("retry of superseded group turn returned %v, want ErrTurnNotRetryable", err)
+		}
+		eng2.Close()
+		after, err := rdb.Messages().List(ctx, room.ID, 0, 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, msg := range after {
+			if msg.TurnID == orphan.ID && msg.Seq > before[len(before)-1].Seq {
+				t.Errorf("rejected retry appended message %q under Turn 1", msg.ID)
+			}
+		}
+		return
+	}
+
+	const fillerCount = 510
+	for i := range fillerCount {
+		if _, err := rdb.Messages().Append(ctx, domain.Message{
+			RoomID:  room.ID,
+			TurnID:  orphan.ID,
+			Role:    domain.MessageRoleSystem,
+			Content: fmt.Sprintf("%s %d", fillerText, i+1),
+		}); err != nil {
+			t.Fatalf("append same-turn filler %d: %v", i+1, err)
+		}
+	}
+	recent, err := rdb.Messages().List(ctx, room.ID, 0, 500)
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitForEvent(t, ch, "turn.completed", 5*time.Second)
-	if status := getTurn(later.Turn.ID).Status; status != domain.TurnStatusCompleted {
-		t.Fatalf("expected completed Turn 2, got %s", status)
+	if len(recent) != 500 || slices.ContainsFunc(recent, func(msg domain.Message) bool {
+		return msg.Role != domain.MessageRoleSystem
+	}) {
+		t.Fatal("expected only filler in the 500-message window")
 	}
 
 	retrying.Store(true)
@@ -1148,20 +1214,17 @@ func TestGroupTurnRetryAfterLaterCompletedTurnUsesOwnReplyForHandoff(t *testing.
 		t.Fatalf("retry status=%s handoff evaluated=%t", status, retryHandoffSeen.Load())
 	}
 
-	msgs, err := rdb.Messages().List(ctx, room.ID, 0, 20)
+	msgs, err := rdb.Messages().List(ctx, room.ID, 0, 20+fillerCount)
 	if err != nil {
 		t.Fatal(err)
 	}
-	replies := make(map[string][]string)
+	var replies []string
 	for _, msg := range msgs {
-		if msg.Role == domain.MessageRoleCharacter {
-			replies[msg.TurnID] = append(replies[msg.TurnID], msg.Content)
+		if msg.TurnID == orphan.ID && msg.Role == domain.MessageRoleCharacter {
+			replies = append(replies, msg.Content)
 		}
 	}
-	if !slices.Equal(replies[orphan.ID], []string{firstReply}) {
-		t.Errorf("Turn 1 replies = %q, want only %q", replies[orphan.ID], firstReply)
-	}
-	if !slices.Equal(replies[later.Turn.ID], []string{laterReply}) {
-		t.Errorf("Turn 2 replies = %q, want only %q", replies[later.Turn.ID], laterReply)
+	if !slices.Equal(replies, []string{firstReply}) {
+		t.Errorf("Turn 1 replies = %q, want only %q", replies, firstReply)
 	}
 }

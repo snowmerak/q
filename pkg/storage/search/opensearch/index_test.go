@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"math"
 	"net/http"
@@ -598,6 +599,82 @@ func TestResetAndRebuildBlocksConcurrentWritesUntilSwap(t *testing.T) {
 		if !slices.ContainsFunc(hits, func(hit storage.SearchHit) bool { return hit.ID == id }) {
 			t.Errorf("missing document %q after swap: %+v", id, hits)
 		}
+	}
+}
+
+func TestWriteBlockedOnRebuildReturnsImmediatelyOnContextCancel(t *testing.T) {
+	mock := newControllableMockOpenSearchServer()
+	t.Cleanup(mock.srv.Close)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	defer cancel()
+
+	idx, err := opensearch.Open(ctx, opensearch.Config{Endpoint: mock.srv.URL, IndexPrefix: "q_rebuild_cancel"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldDoc := storage.SearchDocument{ID: "old", EntityType: "memory", Text: "old lantern"}
+	if err := idx.Upsert(ctx, oldDoc); err != nil {
+		t.Fatal(err)
+	}
+
+	docsCh := make(chan storage.SearchDocument)
+	rebuildDone := make(chan error, 1)
+	workers.Go(func() { rebuildDone <- idx.ResetAndRebuild(ctx, docsCh) })
+	select {
+	case docsCh <- storage.SearchDocument{ID: "rebuilt", EntityType: "memory", Text: "new lantern"}:
+		// The rebuild holds the write lock while waiting for the stream to close.
+	case err := <-rebuildDone:
+		t.Fatalf("rebuild ended before receiving documents: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+
+	freshDoc := storage.SearchDocument{ID: "fresh", EntityType: "memory", Text: "fresh lantern"}
+	for _, op := range []struct {
+		name string
+		run  func(context.Context) error
+	}{
+		{"Upsert", func(ctx context.Context) error { return idx.Upsert(ctx, freshDoc) }},
+		{"Delete", func(ctx context.Context) error { return idx.Delete(ctx, oldDoc.EntityType, oldDoc.ID) }},
+	} {
+		t.Run(op.name, func(t *testing.T) {
+			writeDone := make(chan error, 1)
+			workers.Go(func() {
+				writeCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+				defer cancel()
+				writeDone <- op.run(writeCtx)
+			})
+			select {
+			case err := <-writeDone:
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Errorf("expected context.DeadlineExceeded, got %v", err)
+				}
+			case <-time.After(500 * time.Millisecond):
+				t.Error("write remained blocked on the rebuild after its deadline")
+			}
+		})
+	}
+	select {
+	case err := <-rebuildDone:
+		t.Fatalf("rebuild ended before the document stream closed: %v", err)
+	default:
+	}
+	close(docsCh)
+	if err := <-rebuildDone; err != nil {
+		t.Fatalf("ResetAndRebuild: %v", err)
+	}
+	if err := idx.Upsert(ctx, freshDoc); err != nil {
+		t.Fatalf("upsert after rebuild: %v", err)
+	}
+	mock.mu.Lock()
+	targets := slices.Clone(mock.aliases["q_rebuild_cancel_records"])
+	_, freshInGen2 := mock.indices["q_rebuild_cancel_records_2"][freshDoc.EntityType+":"+freshDoc.ID]
+	mock.mu.Unlock()
+	if !slices.Equal(targets, []string{"q_rebuild_cancel_records_2"}) || !freshInGen2 {
+		t.Fatalf("expected fresh document in gen 2, got alias targets %v and document present=%t", targets, freshInGen2)
 	}
 }
 

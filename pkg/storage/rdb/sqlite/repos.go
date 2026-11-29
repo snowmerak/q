@@ -625,10 +625,22 @@ func (r *turnRepo) ListByRoom(ctx context.Context, roomID string, limit int) ([]
 	if limit <= 0 {
 		limit = 50
 	}
-	rows, err := r.db.QueryContext(ctx,
+	return r.listTurns(ctx,
 		`SELECT id, room_id, request_id, input_hash, status, checkpoint_json, error_code, error_message, created_at, updated_at, completed_at
-		 FROM turns WHERE room_id = ? ORDER BY created_at DESC LIMIT ?`, roomID, limit,
+		 FROM turns WHERE room_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?`, roomID, limit,
 	)
+}
+
+func (r *turnRepo) ListOpenByRoom(ctx context.Context, roomID string) ([]domain.Turn, error) {
+	return r.listTurns(ctx,
+		`SELECT id, room_id, request_id, input_hash, status, checkpoint_json, error_code, error_message, created_at, updated_at, completed_at
+		 FROM turns WHERE room_id = ? AND status IN ('running', 'awaiting_approval', 'awaiting_user')
+		 ORDER BY created_at DESC, rowid DESC`, roomID,
+	)
+}
+
+func (r *turnRepo) listTurns(ctx context.Context, query string, args ...any) ([]domain.Turn, error) {
+	rows, err := r.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

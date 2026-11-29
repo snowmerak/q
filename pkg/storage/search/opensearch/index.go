@@ -42,11 +42,106 @@ type Index struct {
 	bearerToken string
 	client      *http.Client
 
-	writeMu     sync.RWMutex // Serializes alias changes with writes.
+	writeMu     ctxRWMutex // Serializes alias changes with writes.
 	mu          sync.Mutex
 	gen         int64
 	vectorModel string
 	vectorDim   int
+}
+
+// ctxRWMutex lets callers cancel lock acquisition and gives waiting writers priority over new readers.
+type ctxRWMutex struct {
+	mu             sync.Mutex
+	readers        int
+	writerActive   bool
+	writersWaiting int
+	changed        chan struct{}
+}
+
+// waitLocked releases mu while waiting and reacquires it before returning.
+func (l *ctxRWMutex) waitLocked(ctx context.Context) error {
+	if l.changed == nil {
+		l.changed = make(chan struct{})
+	}
+	ch := l.changed
+	l.mu.Unlock()
+	select {
+	case <-ch:
+		l.mu.Lock()
+		return nil
+	case <-ctx.Done():
+		l.mu.Lock()
+		return ctx.Err()
+	}
+}
+
+func (l *ctxRWMutex) notifyLocked() {
+	if l.changed != nil {
+		close(l.changed)
+		l.changed = nil
+	}
+}
+
+func (l *ctxRWMutex) RLock(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for l.writerActive || l.writersWaiting > 0 {
+		if err := l.waitLocked(ctx); err != nil {
+			return err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	l.readers++
+	return nil
+}
+
+func (l *ctxRWMutex) RUnlock() {
+	l.mu.Lock()
+	l.readers--
+	if l.readers == 0 {
+		l.notifyLocked()
+	}
+	l.mu.Unlock()
+}
+
+func (l *ctxRWMutex) Lock(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.writersWaiting++
+	for l.writerActive || l.readers > 0 {
+		if err := l.waitLocked(ctx); err != nil {
+			l.writersWaiting--
+			if l.writersWaiting == 0 && !l.writerActive {
+				l.notifyLocked()
+			}
+			return err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		l.writersWaiting--
+		if l.writersWaiting == 0 && !l.writerActive {
+			l.notifyLocked()
+		}
+		return err
+	}
+	l.writersWaiting--
+	l.writerActive = true
+	return nil
+}
+
+func (l *ctxRWMutex) Unlock() {
+	l.mu.Lock()
+	l.writerActive = false
+	l.notifyLocked()
+	l.mu.Unlock()
 }
 
 // Open initializes the OpenSearch SearchIndex, creating the initial backing index
@@ -249,7 +344,9 @@ func (i *Index) ConfigureVector(ctx context.Context, model string, dim int) erro
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	i.writeMu.Lock()
+	if err := i.writeMu.Lock(ctx); err != nil {
+		return err
+	}
 	defer i.writeMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err
@@ -306,7 +403,9 @@ func (i *Index) UpsertBatch(ctx context.Context, docs []storage.SearchDocument) 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	i.writeMu.RLock()
+	if err := i.writeMu.RLock(ctx); err != nil {
+		return err
+	}
 	defer i.writeMu.RUnlock()
 	if err := ctx.Err(); err != nil {
 		return err
@@ -374,7 +473,9 @@ func (i *Index) Delete(ctx context.Context, entityType, id string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	i.writeMu.RLock()
+	if err := i.writeMu.RLock(ctx); err != nil {
+		return err
+	}
 	defer i.writeMu.RUnlock()
 	if err := ctx.Err(); err != nil {
 		return err
@@ -561,7 +662,9 @@ func (i *Index) ResetAndRebuild(ctx context.Context, docs <-chan storage.SearchD
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	i.writeMu.Lock()
+	if err := i.writeMu.Lock(ctx); err != nil {
+		return err
+	}
 	defer i.writeMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err

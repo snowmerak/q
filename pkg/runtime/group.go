@@ -348,8 +348,8 @@ func (e *Engine) executeGroupTurn(roomID string, turn domain.Turn, specCtx conte
 							break
 						}
 					}
-					var lastActorID, lastActorName, lastReply string
-					msgsForHandoff := allMsgs
+					lastActorID, lastActorName, lastReply := cp.LastActorID, cp.LastActorName, cp.LastReply
+					var msgsForHandoff []domain.Message
 					if lastCharIdx >= 0 {
 						lastActorID = allMsgs[lastCharIdx].AuthorID
 						lastActorName = allMsgs[lastCharIdx].AuthorName
@@ -387,6 +387,9 @@ func (e *Engine) executeGroupTurn(roomID string, turn domain.Turn, specCtx conte
 						return false
 					}
 					cp.Phase = "group_continue"
+					cp.LastActorID = ""
+					cp.LastActorName = ""
+					cp.LastReply = ""
 				}
 				chosen, nextGauges := ReserveActor(activeMembers, cp.GroupGauges, cp.GroupWaited, allMsgs)
 				if chosen == nil {

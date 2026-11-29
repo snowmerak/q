@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -992,6 +993,93 @@ func TestMessagesToolInvocationsAndCompactionFiltering(t *testing.T) {
 	var meta2 map[string]any
 	if err := json.Unmarshal([]byte(afterCompact.Items[3].MetadataJSON), &meta2); err != nil || meta2["thinking"] != "turn 2 thought" {
 		t.Fatalf("expected uncompacted turn 2 thinking preserved, got %q", afterCompact.Items[3].MetadataJSON)
+	}
+}
+
+func TestRoomDetailReturnsPendingApprovalsAndQuestionsBeyond20Turns(t *testing.T) {
+	ctx := t.Context()
+	a, err := app.Open(ctx, app.Options{DataDir: t.TempDir(), ListenOverride: "127.0.0.1:0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = a.Close(context.Background()) }()
+
+	rdb := a.RDB()
+	persona, err := rdb.Personas().Create(ctx, domain.Persona{Name: "Alex"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	character, err := rdb.Characters().Create(ctx, domain.Character{Name: "Hana"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	room, err := rdb.Rooms().Create(ctx, domain.Room{
+		Title: "Pending interactions", Mode: domain.RoomModeDirect, PersonaID: persona.ID, PersonaSnapshot: persona,
+	}, []domain.RoomMember{{CharacterID: character.ID, CharacterSnapshot: character, Active: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedTurn := func(requestID string, status domain.TurnStatus, createdAt int64) domain.Turn {
+		t.Helper()
+		turn, _, err := rdb.Turns().CreateOrGetIdempotent(ctx, domain.Turn{
+			RoomID: room.ID, RequestID: requestID, InputHash: requestID, Status: status, CreatedAt: createdAt,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return turn
+	}
+	approvalTurn := seedTurn("approval", domain.TurnStatusAwaitingApproval, 1)
+	invocation := domain.ToolInvocation{
+		ID: "pending-invocation", TurnID: approvalTurn.ID, RoomID: room.ID, ActorID: character.ID,
+		CallID: "call-1", ToolName: "read_file", ToolSource: domain.ToolSourceBuiltin,
+		GateMode: domain.ApprovalRequest, Status: domain.ToolStatusPendingApproval,
+	}
+	if err := rdb.Tools().CreateInvocation(ctx, invocation); err != nil {
+		t.Fatal(err)
+	}
+	questionTurn := seedTurn("question", domain.TurnStatusAwaitingUser, 2)
+	question := domain.UserQuestion{
+		ID: "pending-question", TurnID: questionTurn.ID, RoomID: room.ID, ActorID: character.ID,
+		Prompt: "What should we do next?", AllowFreeform: true, Status: domain.QuestionStatusPending,
+	}
+	if err := rdb.Tools().CreateQuestion(ctx, question); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 25 {
+		seedTurn(fmt.Sprintf("completed-%d", i), domain.TurnStatusCompleted, int64(i+3))
+	}
+
+	rec := httptest.NewRecorder()
+	a.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/rooms/"+room.ID, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET room returned %d, body=%s", rec.Code, rec.Body.String())
+	}
+	var detail struct {
+		Turns                 []domain.Turn           `json:"turns"`
+		PendingApprovals      []domain.ToolInvocation `json:"pending_approvals"`
+		PendingQuestions      []domain.UserQuestion   `json:"pending_questions"`
+		ActiveToolInvocations []domain.ToolInvocation `json:"active_tool_invocations"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil {
+		t.Fatal(err)
+	}
+	if len(detail.Turns) != 20 {
+		t.Fatalf("got %d recent turns, want 20", len(detail.Turns))
+	}
+	for _, turn := range detail.Turns {
+		if turn.Status != domain.TurnStatusCompleted {
+			t.Errorf("unexpected turn %q with status %s in recent turns", turn.ID, turn.Status)
+		}
+	}
+	if len(detail.PendingApprovals) != 1 || detail.PendingApprovals[0].ID != invocation.ID {
+		t.Errorf("pending approvals = %+v, want %q", detail.PendingApprovals, invocation.ID)
+	}
+	if len(detail.PendingQuestions) != 1 || detail.PendingQuestions[0].ID != question.ID {
+		t.Errorf("pending questions = %+v, want %q", detail.PendingQuestions, question.ID)
+	}
+	if len(detail.ActiveToolInvocations) != 1 || detail.ActiveToolInvocations[0].ID != invocation.ID {
+		t.Errorf("active tool invocations = %+v, want %q", detail.ActiveToolInvocations, invocation.ID)
 	}
 }
 

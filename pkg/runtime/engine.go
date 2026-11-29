@@ -79,6 +79,9 @@ type turnCheckpoint struct {
 	GroupGauges         map[string]float64     `json:"group_gauges,omitempty"`
 	GroupWaited         []string               `json:"group_waited,omitempty"`
 	GroupSteps          int                    `json:"group_steps,omitempty"`
+	LastActorID         string                 `json:"last_actor_id,omitempty"`
+	LastActorName       string                 `json:"last_actor_name,omitempty"`
+	LastReply           string                 `json:"last_reply,omitempty"`
 }
 
 // Engine executes direct and group character turns, broadcasts SSE events, and
@@ -336,7 +339,7 @@ func (e *Engine) RecoverOrphanTurns(ctx context.Context) error {
 		return err
 	}
 	for _, rm := range rooms {
-		turns, err := e.rdb.Turns().ListByRoom(ctx, rm.ID, 50)
+		turns, err := e.rdb.Turns().ListOpenByRoom(ctx, rm.ID)
 		if err != nil {
 			return err
 		}
@@ -403,7 +406,8 @@ func (e *Engine) fenceInterruptedToolsTx(ctx context.Context, tx storage.RDBTx, 
 	return nil
 }
 
-// RetryTurn resumes a failed, cancelled, or orphaned running turn from its saved checkpoint.
+// RetryTurn resumes the room's latest turn from its saved checkpoint if the turn
+// failed, was cancelled, or is still running after being orphaned.
 func (e *Engine) RetryTurn(ctx context.Context, roomID, turnID string) (domain.Turn, error) {
 	if _, err := e.rdb.Rooms().Get(ctx, roomID); err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
@@ -439,6 +443,13 @@ func (e *Engine) RetryTurn(ctx context.Context, roomID, turnID string) (domain.T
 	}
 
 	err = e.rdb.Tx(ctx, func(tx storage.RDBTx) error {
+		latest, err := tx.Turns().ListByRoom(ctx, roomID, 1)
+		if err != nil {
+			return err
+		}
+		if len(latest) > 0 && latest[0].ID != turn.ID {
+			return fmt.Errorf("%w: only the latest turn in a room can be retried", ErrTurnNotRetryable)
+		}
 		if isOrphanRunning {
 			if err := e.fenceInterruptedToolsTx(ctx, tx, &turn); err != nil {
 				return err
@@ -949,6 +960,9 @@ func (e *Engine) executeActorStep(
 					nextCP.ActorID = ""
 					nextCP.GroupSteps++
 					nextCP.Phase = "group_step_committed"
+					nextCP.LastActorID = member.CharacterID
+					nextCP.LastActorName = member.CharacterSnapshot.Name
+					nextCP.LastReply = replyText
 					cpBytes, _ := json.Marshal(nextCP)
 					nextTurn.CheckpointJSON = string(cpBytes)
 					shouldComplete = nextCP.GroupSteps >= groupMaxTurns

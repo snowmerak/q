@@ -117,6 +117,23 @@ describe("timelineActivity", () => {
     expect(activity.byMessageId["mB"].invocations.map((i) => i.id)).toEqual(["iB"]);
   });
 
+  it.each([
+    { state: "active", activeTurnId: "t1", compactedThroughSeq: 0, attached: ["inv1"] },
+    { state: "failed", activeTurnId: undefined, compactedThroughSeq: 0, attached: ["inv1"] },
+    { state: "failed after compaction", activeTurnId: undefined, compactedThroughSeq: 2, attached: [] },
+  ])("keeps tool calls after an actor's last bubble live ($state)", ({ activeTurnId, compactedThroughSeq, attached }) => {
+    const members = [makeMember("char-a", compactedThroughSeq)];
+    const message = makeMessage({ id: "m1", seq: 2, turn_id: "t1", created_at: 200 });
+    const invs = [
+      makeInvocation({ id: "inv1", turn_id: "t1", actor_id: "char-a", created_at: 150 }),
+      makeInvocation({ id: "inv2", turn_id: "t1", actor_id: "char-a", created_at: 300 }),
+    ];
+
+    const activity = groupTimelineActivity([message], members, invs, activeTurnId);
+    expect(activity.byMessageId["m1"]?.invocations.map((i) => i.id) ?? []).toEqual(attached);
+    expect(activity.liveInvocations.map((i) => i.id)).toEqual(["inv2"]);
+  });
+
   it("keeps live unattached tool calls for the active turn while dropping stale pre-compaction ones", () => {
     const members = [makeMember("char-a", 2)];
     const msgs = [

@@ -83,6 +83,7 @@ type TurnRepo interface {
 	Get(ctx context.Context, id string) (domain.Turn, error)
 	Update(ctx context.Context, t domain.Turn) error
 	ListByRoom(ctx context.Context, roomID string, limit int) ([]domain.Turn, error)
+	ListOpenByRoom(ctx context.Context, roomID string) ([]domain.Turn, error)
 }
 
 type MessageRepo interface {

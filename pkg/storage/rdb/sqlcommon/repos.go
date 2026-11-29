@@ -683,8 +683,22 @@ func (r turnRepo) ListByRoom(ctx context.Context, roomID string, limit int) ([]d
 	if limit <= 0 {
 		limit = 50
 	}
-	q := r.d.Rebind(`SELECT id, room_id, request_id, input_hash, status, error_code, error_message, checkpoint_json, created_at, updated_at, completed_at FROM turns WHERE room_id = ? ORDER BY created_at DESC LIMIT ?`)
-	rows, err := r.q.QueryContext(ctx, q, roomID, limit)
+	return r.listTurns(ctx,
+		`SELECT id, room_id, request_id, input_hash, status, error_code, error_message, checkpoint_json, created_at, updated_at, completed_at
+		 FROM turns WHERE room_id = ? ORDER BY created_at DESC, id DESC LIMIT ?`, roomID, limit,
+	)
+}
+
+func (r turnRepo) ListOpenByRoom(ctx context.Context, roomID string) ([]domain.Turn, error) {
+	return r.listTurns(ctx,
+		`SELECT id, room_id, request_id, input_hash, status, error_code, error_message, checkpoint_json, created_at, updated_at, completed_at
+		 FROM turns WHERE room_id = ? AND status IN ('running', 'awaiting_approval', 'awaiting_user')
+		 ORDER BY created_at DESC, id DESC`, roomID,
+	)
+}
+
+func (r turnRepo) listTurns(ctx context.Context, query string, args ...any) ([]domain.Turn, error) {
+	rows, err := r.q.QueryContext(ctx, r.d.Rebind(query), args...)
 	if err != nil {
 		return nil, r.mapErr(err)
 	}
