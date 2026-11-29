@@ -54,11 +54,10 @@ const LLM_PRESETS: Array<{ label: string; build: (n: number) => ProviderConfig }
     label: "Google AI Studio",
     build: () => ({
       id: "google",
-      type: "openai-compatible",
-      kind: "generic",
+      type: "gemini",
       prefix: "google",
       enabled: true,
-      base_url: "https://generativelanguage.googleapis.com/v1beta/openai",
+      base_url: "https://generativelanguage.googleapis.com/v1beta",
       api_key_env: "GEMINI_API_KEY",
     }),
   },
@@ -325,6 +324,7 @@ export function ProvidersSection({
                       <option value="openai-compatible">openai-compatible</option>
                       <option value="openrouter">openrouter</option>
                       <option value="anthropic">anthropic</option>
+                      <option value="gemini">gemini</option>
                       <option value="grok">grok</option>
                       <option value="codex">codex</option>
                       <option value="chatgpt">chatgpt</option>

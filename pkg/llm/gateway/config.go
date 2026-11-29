@@ -195,7 +195,7 @@ func (p ProviderConfig) validate() error {
 		return fmt.Errorf("provider %q prefix %q contains '/'", p.ID, prefix)
 	}
 	switch p.Type {
-	case "anthropic", "claude", "codex", "codex-app-server", "grok", "xai", "openrouter", "openai-compatible", "chatgpt":
+	case "anthropic", "claude", "gemini", "codex", "codex-app-server", "grok", "xai", "openrouter", "openai-compatible", "chatgpt":
 	default:
 		return fmt.Errorf("provider %q has unsupported type %q", p.ID, p.Type)
 	}
@@ -217,7 +217,7 @@ func (p ProviderConfig) validate() error {
 	if p.Type == "chatgpt" && (p.APIKey != "" || p.APIKeyEnv != "" || p.BaseURL != "") {
 		return fmt.Errorf("provider %q ChatGPT authentication uses its local account store, not base_url or api_key", p.ID)
 	}
-	if (p.Type == "grok" || p.Type == "xai") && p.APIKey == "" && p.APIKeyEnv == "" {
+	if (p.Type == "grok" || p.Type == "xai" || p.Type == "gemini") && p.APIKey == "" && p.APIKeyEnv == "" {
 		return fmt.Errorf("provider %q requires api_key or api_key_env", p.ID)
 	}
 	if p.Type == "codex" || p.Type == "codex-app-server" {
@@ -304,6 +304,8 @@ func canonicalProviderKind(kind string) (string, bool) {
 		return "grok", true
 	case "anthropic", "claude":
 		return "anthropic", true
+	case "gemini":
+		return "gemini", true
 	case "codex", "codex-app-server":
 		return "codex", true
 	case "chatgpt":

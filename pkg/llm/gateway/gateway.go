@@ -17,6 +17,7 @@ import (
 	"github.com/snowmerak/q/v2/pkg/llm/providers/anthropic"
 	"github.com/snowmerak/q/v2/pkg/llm/providers/chatgpt"
 	"github.com/snowmerak/q/v2/pkg/llm/providers/codex"
+	"github.com/snowmerak/q/v2/pkg/llm/providers/gemini"
 	"github.com/snowmerak/q/v2/pkg/llm/providers/openai"
 )
 
@@ -137,6 +138,9 @@ func NewContext(ctx context.Context, config Config) (*Gateway, error) {
 			forwardHeaders:                 headerSet(append(defaultRequestHeaders, providerConfig.ForwardHeaders...)),
 			forwardResponseHeaders:         headerSet(append(defaultResponseHeaders, providerConfig.ForwardResponseHeaders...)),
 		}
+		for index, model := range route.models {
+			route.models[index] = route.normalizeStaticModelID(model)
+		}
 		gateway.routes[prefix] = route
 		gateway.order = append(gateway.order, route)
 	}
@@ -194,7 +198,7 @@ func buildProvider(config ProviderConfig) (llmprovider.Provider, error) {
 	switch config.Type {
 	case "chatgpt":
 		return chatgpt.New(chatgpt.Options{Directory: config.ChatGPT.Directory, AppID: config.ChatGPT.AppID, AppName: config.ChatGPT.AppName})
-	case "anthropic", "claude":
+	case "anthropic", "claude", "gemini":
 		apiKey := config.APIKey
 		if config.APIKeyEnv != "" {
 			apiKey = os.Getenv(config.APIKeyEnv)
@@ -204,6 +208,19 @@ func buildProvider(config ProviderConfig) (llmprovider.Provider, error) {
 		}
 		if apiKey == "" {
 			return nil, fmt.Errorf("gateway: provider %q requires api_key or api_key_env", config.ID)
+		}
+		if config.Type == "gemini" {
+			options := []gemini.Option{gemini.WithAPIKey(apiKey)}
+			if config.BaseURL != "" {
+				options = append(options, gemini.WithBaseURL(config.BaseURL))
+			}
+			for key, value := range config.Headers {
+				options = append(options, gemini.WithHeader(key, value))
+			}
+			for key, value := range config.Body {
+				options = append(options, gemini.WithBodyField(key, value))
+			}
+			return gemini.New(options...), nil
 		}
 		options := []anthropic.Option{anthropic.WithAPIKey(apiKey)}
 		if config.BaseURL != "" {
@@ -369,7 +386,7 @@ func (g *Gateway) WaitForAuthentication(ctx context.Context) error {
 
 // Model returns the OpenAI-compatible model object for a prefixed model ID.
 func (g *Gateway) Model(ctx context.Context, id string) (llmprovider.Model, error) {
-	prefix, _, found := strings.Cut(id, "/")
+	prefix, backendModel, found := strings.Cut(id, "/")
 	if !found || prefix == "" {
 		return llmprovider.Model{}, fmt.Errorf("gateway: model %q must use a configured provider prefix", id)
 	}
@@ -377,9 +394,10 @@ func (g *Gateway) Model(ctx context.Context, id string) (llmprovider.Model, erro
 	if route == nil {
 		return llmprovider.Model{}, fmt.Errorf("gateway: model %q uses unknown provider prefix %q", id, prefix)
 	}
+	canonicalID := prefix + "/" + route.normalizeStaticModelID(backendModel)
 	models := route.modelsFromCache()
 	for _, model := range models {
-		if model.ID == id {
+		if model.ID == canonicalID {
 			return model, nil
 		}
 	}
@@ -408,7 +426,7 @@ func (g *Gateway) discoverRouteModels(ctx context.Context, route *route) ([]llmp
 	if canList {
 		if listed, err := lister.ListModels(ctx); err == nil {
 			for _, model := range listed {
-				metadata[model.ID] = model
+				metadata[route.normalizeStaticModelID(model.ID)] = model
 			}
 		}
 	}
@@ -461,6 +479,8 @@ func effectiveProviderKind(config ProviderConfig) string {
 		return "grok"
 	case "anthropic", "claude":
 		return "anthropic"
+	case "gemini":
+		return "gemini"
 	case "codex", "codex-app-server":
 		return "codex"
 	case "chatgpt":
@@ -575,6 +595,9 @@ func cloneModels(source []llmprovider.Model) []llmprovider.Model {
 func applyModelOverrides(route *route, models []llmprovider.Model) {
 	for index := range models {
 		override, ok := route.modelMetadata[models[index].ID]
+		if !ok && route.providerKind == "gemini" && len(route.models) > 0 {
+			override, ok = route.modelMetadata["models/"+models[index].ID]
+		}
 		if !ok {
 			continue
 		}
@@ -656,10 +679,18 @@ func (g *Gateway) resolve(model string) (*route, string, error) {
 	if route == nil {
 		return nil, "", fmt.Errorf("model %q uses unknown provider prefix %q", model, prefix)
 	}
-	if len(route.models) > 0 && !contains(route.models, backendModel) {
+	normalizedModel := route.normalizeStaticModelID(backendModel)
+	if len(route.models) > 0 && !contains(route.models, normalizedModel) {
 		return nil, "", fmt.Errorf("model %q is not enabled for provider %q", backendModel, route.id)
 	}
-	return route, backendModel, nil
+	return route, normalizedModel, nil
+}
+
+func (r *route) normalizeStaticModelID(id string) string {
+	if r.providerKind == "gemini" && len(r.models) > 0 {
+		return strings.TrimPrefix(id, "models/")
+	}
+	return id
 }
 
 func (g *Gateway) Close() error {

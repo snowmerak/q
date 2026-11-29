@@ -425,7 +425,7 @@ func TestXAIModelsIncludeKnownReasoningCapabilities(t *testing.T) {
 }
 
 func TestProviderKindValidation(t *testing.T) {
-	for _, kind := range []string{"", "generic", "openai", "openai-compatible", "openrouter", "grok", "xai", "anthropic", "claude", "codex", "codex-app-server"} {
+	for _, kind := range []string{"", "generic", "openai", "openai-compatible", "openrouter", "grok", "xai", "anthropic", "claude", "gemini", "codex", "codex-app-server"} {
 		provider := ProviderConfig{ID: "custom", Type: "openai-compatible", Kind: kind, Enabled: true, BaseURL: "https://gateway.example/v1"}
 		if err := provider.validate(); err != nil {
 			t.Fatalf("kind %q: %v", kind, err)
@@ -434,6 +434,213 @@ func TestProviderKindValidation(t *testing.T) {
 	provider := ProviderConfig{ID: "custom", Type: "openai-compatible", Kind: "unknown", Enabled: true, BaseURL: "https://gateway.example/v1"}
 	if err := provider.validate(); err == nil {
 		t.Fatal("unsupported provider kind was accepted")
+	}
+}
+
+func TestGeminiGatewayRoutes(t *testing.T) {
+	t.Setenv("TEST_GATEWAY_GEMINI_KEY", "gateway-key")
+	for _, test := range []struct {
+		name            string
+		body            map[string]any
+		requestOverride string
+		wantThresholds  map[string]string
+	}{
+		{name: "default", wantThresholds: map[string]string{
+			"HARM_CATEGORY_HARASSMENT": "OFF", "HARM_CATEGORY_HATE_SPEECH": "OFF",
+			"HARM_CATEGORY_SEXUALLY_EXPLICIT": "OFF", "HARM_CATEGORY_DANGEROUS_CONTENT": "OFF",
+		}},
+		{name: "configured", body: map[string]any{"safetySettings": []any{
+			map[string]any{"category": "HARM_CATEGORY_HARASSMENT", "threshold": "BLOCK_ONLY_HIGH"},
+		}}, wantThresholds: map[string]string{"HARM_CATEGORY_HARASSMENT": "BLOCK_ONLY_HIGH"}},
+		{name: "request override", body: map[string]any{"safetySettings": []any{}},
+			requestOverride: `,"safetySettings":[{"category":"HARM_CATEGORY_HARASSMENT","threshold":"BLOCK_LOW_AND_ABOVE"}]`,
+			wantThresholds:  map[string]string{"HARM_CATEGORY_HARASSMENT": "BLOCK_LOW_AND_ABOVE"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var discoveryCalls atomic.Int32
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("X-Goog-Api-Key") != "gateway-key" || r.Header.Get("X-Configured") != "configured" || r.Header.Get("Authorization") != "" {
+					t.Errorf("upstream headers = %v", r.Header)
+				}
+				switch r.URL.Path {
+				case "/v1beta/models":
+					discoveryCalls.Add(1)
+					if r.Method != http.MethodGet || r.URL.Query().Get("pageSize") != "1000" {
+						t.Errorf("discovery request = %s %s", r.Method, r.URL)
+					}
+					_, _ = io.WriteString(w, `{"models":[{"name":"models/backend","supportedGenerationMethods":["generateContent"],"inputTokenLimit":123,"outputTokenLimit":45,"thinking":true},{"name":"models/embed","supportedGenerationMethods":["embedContent"]},{"name":"models/hidden","supportedGenerationMethods":["countTokens"]}]}`)
+				case "/v1beta/models/backend:generateContent", "/v1beta/models/backend:streamGenerateContent":
+					if r.Method != http.MethodPost || r.Header.Get("X-Forwarded-Test") != "caller" {
+						t.Errorf("chat request = %s %s, headers = %v", r.Method, r.URL, r.Header)
+					}
+					var body struct {
+						SafetySettings   []struct{ Category, Threshold string }
+						GenerationConfig struct {
+							ThinkingConfig struct{ ThinkingBudget int }
+						}
+						Reasoning json.RawMessage
+					}
+					if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+						t.Error(err)
+					}
+					if len(body.SafetySettings) != len(test.wantThresholds) {
+						t.Errorf("safetySettings = %#v", body.SafetySettings)
+					}
+					for _, setting := range body.SafetySettings {
+						if setting.Threshold == "" || setting.Threshold != test.wantThresholds[setting.Category] {
+							t.Errorf("unexpected safety setting %#v", setting)
+						}
+					}
+					if body.Reasoning != nil || body.GenerationConfig.ThinkingConfig.ThinkingBudget != 960 {
+						t.Errorf("reasoning did not reach native thinkingConfig: %#v", body)
+					}
+					w.Header().Set("Request-Id", "gemini-request")
+					const completion = `{"responseId":"response","candidates":[{"content":{"parts":[{"text":"hello"}]},"finishReason":"STOP"}]}`
+					if r.URL.Query().Get("alt") == "sse" {
+						w.Header().Set("Content-Type", "text/event-stream")
+						_, _ = io.WriteString(w, "data: "+completion+"\n\ndata: [DONE]\n\n")
+						return
+					}
+					_, _ = io.WriteString(w, completion)
+				case "/v1beta/models/embed:batchEmbedContents":
+					_, _ = io.WriteString(w, `{"embeddings":[{"values":[0.5]},{"values":[1]}]}`)
+				default:
+					t.Errorf("unexpected upstream URL %s", r.URL)
+					http.NotFound(w, r)
+				}
+			}))
+			defer upstream.Close()
+			gateway, err := New(Config{Providers: []ProviderConfig{{
+				ID: "google", Prefix: "gem", Type: "gemini", BaseURL: upstream.URL + "/v1beta", Enabled: true,
+				APIKeyEnv: "TEST_GATEWAY_GEMINI_KEY", Headers: map[string]string{"X-Configured": "configured"}, Body: test.body,
+				ForwardHeaders: []string{"X-Forwarded-Test", "X-Goog-Api-Key", "Authorization"},
+			}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer gateway.Close()
+			if gateway.routes["gem"].providerKind != "gemini" {
+				t.Errorf("effective provider kind = %q", gateway.routes["gem"].providerKind)
+			}
+			models, err := gateway.Models(t.Context())
+			if err != nil || len(models) != 2 || models[0].ID != "gem/backend" || models[1].ID != "gem/embed" || models[0].ContextLength != 123 || models[0].MaxOutputTokens != 45 || models[0].Capabilities == nil || models[0].Capabilities.Reasoning == nil || models[0].Capabilities.Reasoning.DefaultEffort != "medium" || discoveryCalls.Load() != 1 {
+				t.Fatalf("discovery calls = %d, models = %#v, err = %v", discoveryCalls.Load(), models, err)
+			}
+			post := func(path, body string) *httptest.ResponseRecorder {
+				t.Helper()
+				r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+				r.Header.Set("X-Forwarded-Test", "caller")
+				r.Header.Set("X-Goog-Api-Key", "ignored")
+				r.Header.Set("Authorization", "ignored")
+				w := httptest.NewRecorder()
+				gateway.Handler().ServeHTTP(w, r)
+				if w.Code != http.StatusOK {
+					t.Fatalf("%s status = %d, body = %s", path, w.Code, w.Body)
+				}
+				return w
+			}
+			const chatPath = "/v1/chat/completions"
+			baseChat := `{"model":"gem/models/backend","messages":[{"role":"user","content":"hi"}],"reasoning":{"max_tokens":960}` + test.requestOverride
+			chat := post(chatPath, baseChat+"}")
+			var completion llmprovider.ChatResponse
+			if err := json.Unmarshal(chat.Body.Bytes(), &completion); err != nil || completion.Model != "gem/models/backend" || completion.Object != "chat.completion" || len(completion.Choices) != 1 || completion.Choices[0].Message.Content != "hello" || chat.Header().Get("Request-Id") != "gemini-request" {
+				t.Fatalf("chat response = %s, err = %v", chat.Body, err)
+			}
+			stream := post(chatPath, baseChat+`,"stream":true}`)
+			if stream.Header().Get("Content-Type") != "text/event-stream" || stream.Header().Get("Request-Id") != "gemini-request" || !strings.Contains(stream.Body.String(), `"model":"gem/models/backend"`) || !strings.Contains(stream.Body.String(), `"content":"hello"`) || !strings.HasSuffix(stream.Body.String(), "data: [DONE]\n\n") {
+				t.Fatalf("stream headers = %v, body = %s", stream.Header(), stream.Body)
+			}
+			embed := post("/v1/embeddings", `{"model":"gem/embed","input":["one","two"]}`)
+			var embeddings llmprovider.EmbeddingResponse
+			if err := json.Unmarshal(embed.Body.Bytes(), &embeddings); err != nil || embeddings.Model != "gem/embed" || embeddings.Object != "list" || len(embeddings.Data) != 2 || embeddings.Data[1].Index != 1 || embeddings.Data[1].Object != "embedding" {
+				t.Fatalf("embedding response = %s, err = %v", embed.Body, err)
+			}
+		})
+	}
+}
+
+func TestGeminiGatewayNormalizesStaticModels(t *testing.T) {
+	const model = "gemini-2.5-flash"
+	const externalModel = "gem/" + model
+	const legacyModel = "gem/models/" + model
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1beta/models":
+			_, _ = io.WriteString(w, `{"models":[{"name":"models/`+model+`","supportedGenerationMethods":["generateContent"],"thinking":true,"inputTokenLimit":123}]}`)
+		case "/v1beta/models/" + model + ":generateContent":
+			_, _ = io.WriteString(w, `{"candidates":[{"content":{"parts":[{"text":"hello"}]},"finishReason":"STOP"}]}`)
+		default:
+			t.Errorf("unexpected upstream URL %s", r.URL)
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+	configuredModels := []string{"models/" + model}
+	gw, err := New(Config{Providers: []ProviderConfig{{
+		ID: "google", Type: "gemini", Prefix: "gem", Enabled: true, APIKey: "test-key", BaseURL: upstream.URL + "/v1beta",
+		Models: configuredModels, ModelMetadata: map[string]llmprovider.ModelMetadata{"models/" + model: {MaxOutputTokens: 45}},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gw.Close()
+	if configuredModels[0] != "models/"+model {
+		t.Fatalf("gateway mutated configured models: %v", configuredModels)
+	}
+	handler := gw.Handler()
+	get := func(path string, target any) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if err := json.Unmarshal(w.Body.Bytes(), target); w.Code != http.StatusOK || err != nil {
+			t.Fatalf("GET %s = %d %s, decode error = %v", path, w.Code, w.Body, err)
+		}
+	}
+	var list struct{ Data []llmprovider.Model }
+	get("/v1/models", &list)
+	if len(list.Data) != 1 || list.Data[0].ID != externalModel || list.Data[0].ContextLength != 123 || list.Data[0].MaxOutputTokens != 45 ||
+		list.Data[0].Capabilities == nil || list.Data[0].Capabilities.Reasoning == nil {
+		t.Fatalf("models = %#v", list.Data)
+	}
+	for _, id := range []string{externalModel, legacyModel} {
+		var detail llmprovider.Model
+		get("/v1/models/"+id, &detail)
+		if detail.ID != externalModel {
+			t.Errorf("GET %s model = %q, want %q", id, detail.ID, externalModel)
+		}
+	}
+	for _, test := range []struct {
+		id   string
+		code int
+	}{
+		{externalModel, http.StatusOK},
+		{legacyModel, http.StatusOK},
+		{"gem/models/disallowed", http.StatusBadRequest},
+	} {
+		body := strings.NewReader(`{"model":"` + test.id + `","messages":[{"role":"user","content":"hi"}]}`)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", body))
+		if w.Code != test.code {
+			t.Errorf("chat for %s = %d %s, want %d", test.id, w.Code, w.Body, test.code)
+		}
+	}
+}
+
+func TestGeminiGatewayRequiresConfiguredKey(t *testing.T) {
+	t.Setenv("GEMINI_API_KEY", "should-not-be-used-by-gateway")
+	t.Setenv("TEST_EMPTY_GATEWAY_GEMINI_KEY", "")
+	config := ProviderConfig{ID: "gemini", Type: "gemini", Kind: "gemini", Enabled: true}
+	if err := config.validate(); err == nil || !strings.Contains(err.Error(), "requires api_key or api_key_env") {
+		t.Fatalf("missing key validation = %v", err)
+	}
+	config.APIKey = "configured"
+	if err := config.validate(); err != nil {
+		t.Fatalf("explicit key validation = %v", err)
+	}
+	config.APIKey = ""
+	config.APIKeyEnv = "TEST_EMPTY_GATEWAY_GEMINI_KEY"
+	if _, err := buildProvider(config); err == nil || !strings.Contains(err.Error(), "TEST_EMPTY_GATEWAY_GEMINI_KEY is empty") {
+		t.Fatalf("empty environment key error = %v", err)
 	}
 }
 
