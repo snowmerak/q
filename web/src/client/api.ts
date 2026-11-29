@@ -266,6 +266,9 @@ export class QClient {
       `/api/v1/rooms/${encodeURIComponent(roomId)}/memories`,
     );
   }
+  mediaUrl(artifactId: string): string {
+    return `${this.baseUrl}/api/v1/media/${encodeURIComponent(artifactId)}`;
+  }
   async uploadMedia(file: File) {
     const form = new FormData();
     form.append("file", file);

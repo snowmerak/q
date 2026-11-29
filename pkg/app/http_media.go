@@ -112,6 +112,8 @@ func (a *App) handleGetMedia(w http.ResponseWriter, r *http.Request) {
 	if art.MediaType != "" {
 		w.Header().Set("Content-Type", art.MediaType)
 	}
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.Copy(w, rc)
 }

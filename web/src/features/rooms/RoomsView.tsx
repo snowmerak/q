@@ -38,6 +38,7 @@ import type {
 import { ThemeSwitcher } from "@/components/theme-switcher";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { CharacterAvatar } from "@/components/ui/character-avatar";
 import {
   Dialog,
   DialogContent,
@@ -48,6 +49,7 @@ import {
 import { DirectoryPickerDialog } from "@/components/ui/directory-picker-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { MarkdownContent } from "@/components/ui/markdown-content";
 import { ModelSelect } from "@/components/ui/model-select";
 import { ReasoningSelect, reconcileReasoningEffort } from "@/components/ui/reasoning-select";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -59,6 +61,7 @@ import {
   TurnActivityDisclosure,
   UserQuestionCard,
 } from "@/features/tools/ToolCards";
+import { createRequestId } from "@/lib/requestId";
 import { cn } from "@/lib/utils";
 import { groupTimelineActivity, mergeToolInvocations } from "./timelineActivity";
 
@@ -630,7 +633,7 @@ export function RoomsView({
         await client.interceptTurn(selectedRoomId, trimmed);
       } else {
         await client.submitTurn(selectedRoomId, {
-          request_id: crypto.randomUUID(),
+          request_id: createRequestId(),
           text: trimmed,
         });
       }
@@ -722,6 +725,15 @@ export function RoomsView({
       ? latestTurn
       : null;
   const activeMembers = detail?.members.filter((m) => m.active) ?? [];
+  const avatarByCharacterId = new Map(
+    detail?.members.map((m) => [m.character_id, m.character_snapshot.avatar_artifact_id]),
+  );
+  const getMediaUrl = (id: string) => client.mediaUrl(id);
+  const liveActivityActorId = liveThinking?.actorId ?? timelineActivity.liveInvocations[0]?.actor_id;
+  const liveActivityActorName =
+    liveThinking?.actorName ??
+    detail?.members.find((m) => m.character_id === liveActivityActorId)?.character_snapshot.name ??
+    "Character";
   const primaryMember =
     detail?.members.find((m) => m.character_id === inspectedMemberId) ??
     activeMembers[0] ??
@@ -754,15 +766,19 @@ export function RoomsView({
             key={msg.id}
             className={cn("flex w-full gap-2", mobile ? "gap-2" : "gap-2.5", isUser ? "justify-end" : "justify-start")}
           >
-            {!isUser && !mobile && (
-              <div className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-secondary text-secondary-foreground">
-                <Bot className="h-4 w-4" />
-              </div>
+            {!isUser && (
+              <CharacterAvatar
+                name={msg.author_name}
+                avatarArtifactId={avatarByCharacterId.get(msg.author_id)}
+                mediaUrl={getMediaUrl}
+                size={mobile ? "sm" : "md"}
+                className="mt-1"
+              />
             )}
             <div
               className={cn(
                 "flex min-w-0 flex-col gap-1.5",
-                mobile ? "max-w-[88%]" : "max-w-[78%]",
+                mobile ? "max-w-[84%]" : "max-w-[78%]",
                 isUser ? "items-end" : "items-start",
               )}
             >
@@ -797,9 +813,7 @@ export function RoomsView({
                     })}
                   </span>
                 </div>
-                <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed">
-                  {msg.content}
-                </div>
+                <MarkdownContent content={msg.content} tone={isUser ? "inverted" : "default"} />
               </div>
             </div>
             {isUser && !mobile && (
@@ -813,12 +827,16 @@ export function RoomsView({
 
       {(Boolean(liveThinking?.content.trim()) || timelineActivity.liveInvocations.length > 0) && (
         <div className="flex w-full justify-start gap-2.5">
-          {!mobile && (
-            <div className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-secondary text-secondary-foreground">
-              <Bot className="h-4 w-4" />
-            </div>
-          )}
-          <div className={cn("flex-1", mobile ? "max-w-[88%]" : "max-w-[78%]")}>
+          <CharacterAvatar
+            name={liveActivityActorName}
+            avatarArtifactId={
+              liveActivityActorId ? avatarByCharacterId.get(liveActivityActorId) : undefined
+            }
+            mediaUrl={getMediaUrl}
+            size={mobile ? "sm" : "md"}
+            className="mt-1"
+          />
+          <div className={cn("min-w-0 flex-1", mobile ? "max-w-[84%]" : "max-w-[78%]")}>
             <TurnActivityDisclosure
               thinking={liveThinking?.content}
               invocations={timelineActivity.liveInvocations}
@@ -843,24 +861,24 @@ export function RoomsView({
 
       {streaming && (
         <div className="flex w-full justify-start gap-2.5">
-          {!mobile && (
-            <div className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-secondary text-secondary-foreground">
-              <Bot className="h-4 w-4" />
-            </div>
-          )}
+          <CharacterAvatar
+            name={streaming.actorName}
+            avatarArtifactId={avatarByCharacterId.get(streaming.actorId)}
+            mediaUrl={getMediaUrl}
+            size={mobile ? "sm" : "md"}
+            className="mt-1"
+          />
           <div
             className={cn(
-              "rounded-2xl rounded-bl-sm border border-primary/40 bg-card px-3.5 py-2.5 text-sm shadow-xs sm:px-4",
-              mobile ? "max-w-[88%]" : "max-w-[78%]",
+              "min-w-0 rounded-2xl rounded-bl-sm border border-primary/40 bg-card px-3.5 py-2.5 text-sm shadow-xs sm:px-4",
+              mobile ? "max-w-[84%]" : "max-w-[78%]",
             )}
           >
             <div className="mb-1 flex items-center gap-2 text-[11px] text-muted-foreground">
               <span className="font-medium">{streaming.actorName}</span>
               <span>streaming…</span>
             </div>
-            <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed">
-              {streaming.content}
-            </div>
+            <MarkdownContent content={streaming.content} tone="default" />
           </div>
         </div>
       )}
@@ -1387,6 +1405,7 @@ export function RoomsView({
               primaryMember={primaryMember}
               memories={memories}
               onSelectMember={setInspectedMemberId}
+              mediaUrl={getMediaUrl}
             />
           </DialogContent>
         </Dialog>
@@ -1476,13 +1495,12 @@ export function RoomsView({
               ) : (
                 <div className="space-y-2 pb-4">
                   {rooms.map((item) => {
-                    const activeNames = item.members
-                      .filter((m) => m.active)
-                      .map((m) => m.character_snapshot.name);
+                    const active = item.members.filter((m) => m.active);
+                    const primary = (active[0] ?? item.members[0])?.character_snapshot;
                     const charName =
-                      activeNames.length > 0
-                        ? activeNames.join(", ")
-                        : (item.members[0]?.character_snapshot.name ?? "No character");
+                      active.length > 0
+                        ? active.map((m) => m.character_snapshot.name).join(", ")
+                        : (primary?.name ?? "No character");
                     return (
                       <div
                         key={item.room.id}
@@ -1501,6 +1519,12 @@ export function RoomsView({
                         }}
                         className="flex items-center justify-between gap-2 rounded-xl border border-border bg-card px-3.5 py-3 text-left transition-colors active:bg-accent/70 cursor-pointer"
                       >
+                        <CharacterAvatar
+                          name={primary?.name ?? "Character"}
+                          avatarArtifactId={primary?.avatar_artifact_id}
+                          mediaUrl={getMediaUrl}
+                          size="sm"
+                        />
                         <div className="min-w-0 flex-1 space-y-1">
                           <div className="flex items-center gap-2">
                             <span className="truncate text-sm font-semibold">{item.room.title}</span>
@@ -1651,24 +1675,29 @@ export function RoomsView({
             <div className="space-y-1">
               {rooms.map((item) => {
                 const selected = item.room.id === selectedRoomId;
-                const activeNames = item.members
-                  .filter((m) => m.active)
-                  .map((m) => m.character_snapshot.name);
+                const active = item.members.filter((m) => m.active);
+                const primary = (active[0] ?? item.members[0])?.character_snapshot;
                 const charName =
-                  activeNames.length > 0
-                    ? activeNames.join(", ")
-                    : (item.members[0]?.character_snapshot.name ?? "No character");
+                  active.length > 0
+                    ? active.map((m) => m.character_snapshot.name).join(", ")
+                    : (primary?.name ?? "No character");
                 return (
                   <div
                     key={item.room.id}
                     className={cn(
-                      "group flex items-center justify-between rounded-lg px-3 py-2.5 text-sm transition-colors cursor-pointer",
+                      "group flex items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-sm transition-colors cursor-pointer",
                       selected
                         ? "bg-primary/12 text-foreground font-medium"
                         : "hover:bg-accent/70 text-muted-foreground hover:text-foreground",
                     )}
                     onClick={() => setSelectedRoomId(item.room.id)}
                   >
+                    <CharacterAvatar
+                      name={primary?.name ?? "Character"}
+                      avatarArtifactId={primary?.avatar_artifact_id}
+                      mediaUrl={getMediaUrl}
+                      size="sm"
+                    />
                     <div className="min-w-0 flex-1">
                       <div className="truncate">{item.room.title}</div>
                       <div className="truncate text-xs text-muted-foreground">
@@ -1764,7 +1793,9 @@ export function RoomsView({
 
             {renderErrorBanner("mx-5 mt-3")}
 
-            <ScrollArea className="flex-1 px-5 py-4">{renderTimelineContent()}</ScrollArea>
+            <ScrollArea className="flex-1 px-5 py-4 [&_[data-radix-scroll-area-viewport]>div]:block!">
+              {renderTimelineContent()}
+            </ScrollArea>
 
             {renderComposer()}
           </>
@@ -1784,6 +1815,7 @@ export function RoomsView({
               primaryMember={primaryMember}
               memories={memories}
               onSelectMember={setInspectedMemberId}
+              mediaUrl={getMediaUrl}
             />
           </ScrollArea>
         </aside>

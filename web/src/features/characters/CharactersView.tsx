@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 import { Plus, Save, Trash2 } from "lucide-react";
 import type { QClient } from "@/client/api";
 import { QAPIError } from "@/client/api";
@@ -14,6 +14,7 @@ import type {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { CharacterAvatar } from "@/components/ui/character-avatar";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ModelSelect } from "@/components/ui/model-select";
@@ -46,6 +47,11 @@ export function CharactersView({ client }: { client: QClient }) {
 
   // Character form
   const [charName, setCharName] = useState("");
+  const [charAvatarArtifactId, setCharAvatarArtifactId] = useState("");
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [savingCharacter, setSavingCharacter] = useState(false);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
+  const characterSelection = useRef(0);
   const [personality, setPersonality] = useState("");
   const [background, setBackground] = useState("");
   const [appearance, setAppearance] = useState("");
@@ -104,7 +110,9 @@ export function CharactersView({ client }: { client: QClient }) {
   }, [loadAll]);
 
   const selectCharacter = (c: Character | null) => {
+    characterSelection.current++;
     setBanner("");
+    setCharAvatarArtifactId(c?.avatar_artifact_id ?? "");
     if (!c) {
       setSelectedCharId("__new__");
       setCharName("");
@@ -157,6 +165,35 @@ export function CharactersView({ client }: { client: QClient }) {
     setPersonaVersion(p.version);
   };
 
+  const handleAvatarFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const input = e.target;
+    const file = input.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith("image/") || file.type === "image/svg+xml") {
+      setBanner("Choose an image file other than SVG.");
+      input.value = "";
+      return;
+    }
+
+    const selection = characterSelection.current;
+    setUploadingAvatar(true);
+    setBanner("");
+    try {
+      const res = await client.uploadMedia(file);
+      if (characterSelection.current === selection) {
+        setCharAvatarArtifactId(res.artifact_id);
+        setBanner("Profile photo uploaded. Save character to apply.");
+      }
+    } catch (err) {
+      if (characterSelection.current === selection) {
+        setBanner(err instanceof Error ? err.message : "Failed to upload profile photo.");
+      }
+    } finally {
+      setUploadingAvatar(false);
+      input.value = "";
+    }
+  };
+
   const saveCharacter = async () => {
     if (!charName.trim()) {
       setBanner("Character name is required.");
@@ -184,6 +221,7 @@ export function CharactersView({ client }: { client: QClient }) {
     };
     const payload = {
       name: charName.trim(),
+      avatar_artifact_id: charAvatarArtifactId,
       personality,
       background,
       appearance,
@@ -195,6 +233,7 @@ export function CharactersView({ client }: { client: QClient }) {
           : {},
       ...(approvalOverride ? { approval_policy_override: approvalOverride } : {}),
     };
+    setSavingCharacter(true);
     try {
       if (selectedCharId === "__new__") {
         const created = await client.createCharacter(payload);
@@ -211,6 +250,8 @@ export function CharactersView({ client }: { client: QClient }) {
       setBanner("Saved character.");
     } catch (err) {
       setBanner(err instanceof QAPIError ? `${err.code}: ${err.message}` : "Failed to save character");
+    } finally {
+      setSavingCharacter(false);
     }
   };
 
@@ -274,6 +315,8 @@ export function CharactersView({ client }: { client: QClient }) {
   };
 
   const selectedChar = characters.find((character) => character.id === selectedCharId);
+  const getMediaUrl = (id: string) => client.mediaUrl(id);
+  const photoControlsDisabled = uploadingAvatar || savingCharacter;
 
   return (
     <div className="flex-1 overflow-auto p-6">
@@ -312,15 +355,23 @@ export function CharactersView({ client }: { client: QClient }) {
                       <div
                         key={c.id}
                         className={cn(
-                          "rounded-md px-3 py-2 text-sm cursor-pointer transition-colors",
+                          "flex items-center gap-2 rounded-md px-3 py-2 text-sm cursor-pointer transition-colors",
                           selectedCharId === c.id
                             ? "bg-primary/12 font-medium text-foreground"
                             : "hover:bg-accent text-muted-foreground",
                         )}
                         onClick={() => selectCharacter(c)}
                       >
-                        <div className="truncate">{c.name}</div>
-                        <div className="text-[11px] text-muted-foreground">v{c.version}</div>
+                        <CharacterAvatar
+                          name={c.name}
+                          avatarArtifactId={c.avatar_artifact_id}
+                          mediaUrl={getMediaUrl}
+                          size="sm"
+                        />
+                        <div className="min-w-0">
+                          <div className="truncate">{c.name}</div>
+                          <div className="text-[11px] text-muted-foreground">v{c.version}</div>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -338,13 +389,70 @@ export function CharactersView({ client }: { client: QClient }) {
                     </CardDescription>
                   </div>
                   {selectedCharId !== "__new__" && (
-                    <Button size="sm" variant="destructive" onClick={() => void deleteCharacter()}>
+                    <Button
+                      size="sm"
+                      variant="destructive"
+                      disabled={photoControlsDisabled}
+                      onClick={() => void deleteCharacter()}
+                    >
                       <Trash2 className="h-4 w-4" />
                       Delete
                     </Button>
                   )}
                 </CardHeader>
                 <CardContent className="space-y-4">
+                  <div className="space-y-1.5">
+                    <div className="text-sm font-medium">Profile Photo</div>
+                    <div className="flex items-center gap-3">
+                      <CharacterAvatar
+                        name={charName || "Character"}
+                        avatarArtifactId={charAvatarArtifactId}
+                        mediaUrl={getMediaUrl}
+                        size="lg"
+                      />
+                      <div className="space-y-1.5">
+                        <input
+                          ref={avatarInputRef}
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/gif"
+                          hidden
+                          onChange={(e) => void handleAvatarFileChange(e)}
+                        />
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={photoControlsDisabled}
+                            onClick={() => avatarInputRef.current?.click()}
+                          >
+                            {uploadingAvatar
+                              ? "Uploading…"
+                              : charAvatarArtifactId
+                                ? "Change Photo"
+                                : "Upload Photo"}
+                          </Button>
+                          {charAvatarArtifactId && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              disabled={photoControlsDisabled}
+                              onClick={() => {
+                                setCharAvatarArtifactId("");
+                                setBanner("");
+                              }}
+                            >
+                              Remove
+                            </Button>
+                          )}
+                        </div>
+                        {charAvatarArtifactId !== (selectedChar?.avatar_artifact_id ?? "") && (
+                          <p className="text-xs text-muted-foreground">Save to apply photo changes.</p>
+                        )}
+                      </div>
+                    </div>
+                  </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="char-name">Name</Label>
                     <Input
@@ -521,7 +629,7 @@ export function CharactersView({ client }: { client: QClient }) {
                     </div>
                   </div>
                   <div className="flex justify-end">
-                    <Button onClick={() => void saveCharacter()}>
+                    <Button disabled={photoControlsDisabled} onClick={() => void saveCharacter()}>
                       <Save className="h-4 w-4" />
                       {selectedCharId === "__new__" ? "Create Character" : "Save Changes"}
                     </Button>

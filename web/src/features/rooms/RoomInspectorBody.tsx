@@ -1,6 +1,7 @@
 import type { RoomDetail, RoomMember, RoomMemoriesResponse } from "@/client/types";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
+import { CharacterAvatar } from "@/components/ui/character-avatar";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 
@@ -9,11 +10,13 @@ export function RoomInspectorBody({
   primaryMember,
   memories,
   onSelectMember,
+  mediaUrl,
 }: {
   detail: RoomDetail;
   primaryMember: RoomMember;
   memories: RoomMemoriesResponse | null;
   onSelectMember: (characterId: string) => void;
+  mediaUrl?: (artifactId: string) => string;
 }) {
   const filteredMemories = (memories?.memories ?? []).filter(
     (m) =>
@@ -23,7 +26,7 @@ export function RoomInspectorBody({
 
   return (
     <div className="space-y-5 text-xs">
-      {detail.members.length > 1 && (
+      {detail.members.length > 1 ? (
         <div className="flex flex-wrap gap-1 rounded-md border border-border bg-muted/30 p-2">
           {detail.members.map((m) => {
             const selected = m.character_id === primaryMember.character_id;
@@ -33,17 +36,33 @@ export function RoomInspectorBody({
                 type="button"
                 onClick={() => onSelectMember(m.character_id)}
                 className={cn(
-                  "rounded-md px-2 py-1 text-xs font-medium transition-colors cursor-pointer",
+                  "flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors cursor-pointer",
                   selected
                     ? "bg-primary text-primary-foreground"
                     : "bg-background text-muted-foreground hover:text-foreground border border-border",
                 )}
               >
+                <CharacterAvatar
+                  name={m.character_snapshot.name}
+                  avatarArtifactId={m.character_snapshot.avatar_artifact_id}
+                  mediaUrl={mediaUrl}
+                  size="xs"
+                />
                 {m.character_snapshot.name}
                 {!m.active && " (off)"}
               </button>
             );
           })}
+        </div>
+      ) : (
+        <div className="flex items-center gap-2 font-semibold text-foreground">
+          <CharacterAvatar
+            name={primaryMember.character_snapshot.name}
+            avatarArtifactId={primaryMember.character_snapshot.avatar_artifact_id}
+            mediaUrl={mediaUrl}
+            size="xs"
+          />
+          {primaryMember.character_snapshot.name}
         </div>
       )}
 

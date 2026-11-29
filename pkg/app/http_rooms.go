@@ -56,6 +56,16 @@ func (a *App) handleListRooms(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, err)
 		return
 	}
+	liveChars, err := a.rdb.Characters().List(r.Context())
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	liveAvatars := make(map[string]string, len(liveChars))
+	for _, ch := range liveChars {
+		liveAvatars[ch.ID] = ch.AvatarArtifactID
+	}
+
 	type roomSummary struct {
 		Room    domain.Room         `json:"room"`
 		Members []domain.RoomMember `json:"members"`
@@ -69,6 +79,11 @@ func (a *App) handleListRooms(w http.ResponseWriter, r *http.Request) {
 		}
 		if members == nil {
 			members = []domain.RoomMember{}
+		}
+		for i := range members {
+			if avatarID, ok := liveAvatars[members[i].CharacterID]; ok {
+				members[i].CharacterSnapshot.AvatarArtifactID = avatarID
+			}
 		}
 		items = append(items, roomSummary{Room: rm, Members: members})
 	}
@@ -721,6 +736,9 @@ func (a *App) loadRoomDetail(ctx context.Context, roomID string) (roomDetailResp
 	}
 	for i := range members {
 		runtime.HydrateMemberCharacterValues(ctx, a.rdb, &members[i])
+		if ch, err := a.rdb.Characters().Get(ctx, members[i].CharacterID); err == nil {
+			members[i].CharacterSnapshot.AvatarArtifactID = ch.AvatarArtifactID
+		}
 	}
 	turns, err := a.rdb.Turns().ListByRoom(ctx, roomID, 20)
 	if err != nil {
