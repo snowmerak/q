@@ -194,6 +194,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
@@ -213,11 +214,12 @@ jobs:
         if: needs.prepare.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           set -euo pipefail
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" artifacts/* --clobber
+          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" artifacts/* --repo "$GH_REPO" --clobber
           else
-            gh release create "$TAG" artifacts/* --title "Q $TAG" --generate-notes
+            gh release create "$TAG" artifacts/* --repo "$GH_REPO" --title "Q $TAG" --generate-notes
           fi
