@@ -1,4 +1,11 @@
 (() => {
+  const htmlLangMap = {
+    ko: "ko",
+    en: "en",
+    ja: "ja",
+    "zh-cn": "zh-CN",
+  };
+
   const dict = {
     ko: {
       "nav.aria": "주요 탐색",
@@ -6,7 +13,7 @@
       "nav.architecture": "아키텍처",
       "nav.download": "다운로드",
       "nav.docs": "문서",
-      "controls.langAria": "언어 전환",
+      "controls.langAria": "언어 선택",
       "controls.themeAria": "테마 전환",
       "controls.copy": "복사",
       "controls.copied": "복사됨",
@@ -94,7 +101,7 @@
       "nav.architecture": "Architecture",
       "nav.download": "Download",
       "nav.docs": "Docs",
-      "controls.langAria": "Switch language",
+      "controls.langAria": "Select language",
       "controls.themeAria": "Switch theme",
       "controls.copy": "Copy",
       "controls.copied": "Copied",
@@ -176,18 +183,200 @@
       "footer.releases": "Releases",
       "footer.docs": "Docs",
     },
+    ja: {
+      "nav.aria": "メインナビゲーション",
+      "nav.features": "主な機能",
+      "nav.architecture": "アーキテクチャ",
+      "nav.download": "ダウンロード",
+      "nav.docs": "ドキュメント",
+      "controls.langAria": "言語を選択",
+      "controls.themeAria": "テーマを切り替え",
+      "controls.copy": "コピー",
+      "controls.copied": "コピー済み",
+      "hero.badge": "ローカルファースト · デスクトップ & 内蔵モバイルWeb",
+      "hero.title": "キャラクター対話で進める自律作業スタジオ",
+      "hero.lead":
+        "Q v2 は 1対1・マルチキャラクタールームの自然な会話体験に、長期記憶・共有価値観・承認ゲート付き内蔵ツール・起動時トレイ常駐とモバイル専用Webホスティングを統合した AI プラットフォームです。",
+      "hero.ctaDownload": "リリースをダウンロード",
+      "hero.ctaSource": "GitHub (v2 ブランチ)",
+      "hero.chip1": "Go コア + Wails v3 デスクトップ",
+      "hero.chip2": "SQLite · PostgreSQL · MySQL",
+      "hero.chip3": "Bleve+HNSW · OpenSearch",
+      "preview.aria": "Q Studio UI プレビュー",
+      "preview.tabAria": "UI 表示モード",
+      "preview.tabDesktop": "Desktop Studio",
+      "preview.tabMobile": "Mobile Rooms",
+      "preview.room1Title": "ビルド & 点検ルーム",
+      "preview.room2Title": "設計ブリーフィング",
+      "preview.room3Title": "深夜の作業室",
+      "preview.showState": "Show State",
+      "preview.userMsg": "テスト状態を確認して、リリース前のチェックリストをまとめて。",
+      "preview.activity": "Thinking · 2 tool calls · Details",
+      "preview.botMsg":
+        "主要パッケージのテストはすべて通過しました。最終検証コマンドを承認いただければ実行します。",
+      "preview.approvalTitle": "承認リクエスト: run_command",
+      "preview.approve": "Approve",
+      "preview.reject": "Reject",
+      "preview.mobileUser": "さっきプッシュしたコミット反映された？",
+      "preview.mobileBot":
+        "はい、v2 ブランチに反映され、17071 番ポートのモバイルWebからそのまま会話を続けられます。",
+      "preview.mobileInput": "メッセージを入力…",
+      "features.title": "キャラクターの一貫性と実行力を両立した設計",
+      "features.lead":
+        "単なるチャット UI ではなく、長期記憶や感情・価値観を保ちながら実際のファイル・シェル・ブラウザ・MCP ツールを安全に操作します。",
+      "features.f1Title": "1対1 & マルチキャラクタールーム",
+      "features.f1Body":
+        "チャットバブル中心の対話、ターン途中の割り込み・停止 (Intercept)、observedBy による認知分離、Decisions に基づく複数アクターのターン制御に対応します。",
+      "features.f2Title": "キャラクター単位の価値観・記憶",
+      "features.f2Body":
+        "統合された価値観 (Values) はキャラクター単位でルーム横断に共有・リベースされ、感情 (Self Affect) と信頼関係はルームごとに蓄積されます。",
+      "features.f3Title": "内蔵ツール & 承認ゲート",
+      "features.f3Body":
+        "ファイル・シェル（作業ディレクトリ選択ダイアログ付き）・アーカイブ検索・Loom アーティファクト・Skills・CDP ブラウザ・MCP を bypass / auto-detection / request で制御します。",
+      "features.f4Title": "デスクトップアプリ & モバイルWeb配信",
+      "features.f4Body":
+        "Wails v3 トレイアプリ内から Listen IP・ポート・On/Off を再起動なしで切り替えでき、モバイル向けには Rooms 専用UIのみを公開し起動時自動実行と連携します。",
+      "features.f5Title": "組み合わせ可能なストレージ",
+      "features.f5Body":
+        "権威 RDB (SQLite · PostgreSQL · MySQL)、検索 (Bleve + HNSW · OpenSearch)、Blob (Local · S3) を柔軟に構成し Outbox で非同期同期します。",
+      "features.f6Title": "単一コア & 独立 CLI",
+      "features.f6Body":
+        "Web UI を組み込んだ q・q-desktop バイナリに加え、再利用可能な Go パッケージと単体動作する llm-provider・cdp-q-driver CLI を提供します。",
+      "arch.title": "シングルインスタンス・インプロセス構成",
+      "arch.lead":
+        "CLI サーバーと Wails v3 デスクトップシェルが同じ Go コア (pkg/app) を共有し、設定変更やインデックス更新を即時反映します。",
+      "arch.s1Title": "Room & Context",
+      "arch.s1Desc": "ペルソナ、キャラクタースナップショット、共有価値観と想起記憶を組み立てます。",
+      "arch.s2Title": "Tool & Approval",
+      "arch.s2Desc": "Decisions のリスク判定により必要な場面でのみ承認や質問を要求します。",
+      "arch.s3Title": "State & Outbox",
+      "arch.s3Desc":
+        "RDB トランザクション確定後、Outbox ワーカーが検索インデックスと価値観を非同期更新します。",
+      "arch.s4Title": "Desktop & Mobile Web",
+      "arch.s4Desc":
+        "ログイン時にトレイへ自動起動し、設定された IP とポートで Rooms 専用モバイルWebを配信します。",
+      "arch.g1": "バイナリ & パッケージ",
+      "arch.g2": "ストレージバックエンド",
+      "arch.g3": "フロントエンド",
+      "dl.title": "ダウンロード & クイックスタート",
+      "dl.lead":
+        "GitHub Releases から各 OS 向けインストーラーやポータブルアーカイブを取得するか、v2 ブランチから直接ビルドできます。",
+      "dl.winDesc": "NSIS インストーラー（トレイ・自動起動対応）およびポータブル ZIP を提供",
+      "dl.macDesc": "Apple Silicon (arm64) 向け DMG アプリバンドルおよび tar.gz を提供",
+      "dl.linuxDesc": "amd64 向け DEB/RPM パッケージ (GTK4/WebKitGTK) と tar.gz を提供",
+      "dl.button": "最新リリースを見る",
+      "dl.code1Title": "ソースからのビルド & 実行",
+      "dl.code2Title": "モバイルWeb配信 & 自動起動 (~/.q/config.json)",
+      "footer.note": "Q v2 — ローカルファーストなキャラクター対話 & 自律ツールスタジオ",
+      "footer.releases": "Releases",
+      "footer.docs": "ドキュメント",
+    },
+    "zh-cn": {
+      "nav.aria": "主导航",
+      "nav.features": "核心功能",
+      "nav.architecture": "架构设计",
+      "nav.download": "下载安装",
+      "nav.docs": "文档",
+      "controls.langAria": "选择语言",
+      "controls.themeAria": "切换主题",
+      "controls.copy": "复制",
+      "controls.copied": "已复制",
+      "hero.badge": "本地优先 · 桌面端与内置移动端网页",
+      "hero.title": "以角色对话为核心的自主任务工作室",
+      "hero.lead":
+        "Q v2 将一对一与多角色聊天室的自然互动，与长期记忆、角色级共享价值观、审批门控内置工具、桌面托盘开机自启以及移动端专属网页托管融为一体。",
+      "hero.ctaDownload": "下载发行版",
+      "hero.ctaSource": "GitHub (v2 分支)",
+      "hero.chip1": "Go 核心 + Wails v3 桌面端",
+      "hero.chip2": "SQLite · PostgreSQL · MySQL",
+      "hero.chip3": "Bleve+HNSW · OpenSearch",
+      "preview.aria": "Q Studio 界面预览",
+      "preview.tabAria": "界面预览模式",
+      "preview.tabDesktop": "Desktop Studio",
+      "preview.tabMobile": "Mobile Rooms",
+      "preview.room1Title": "构建与巡检房间",
+      "preview.room2Title": "架构评审会",
+      "preview.room3Title": "深夜工作台",
+      "preview.showState": "Show State",
+      "preview.userMsg": "检查一下测试状态，并整理发布前核对清单。",
+      "preview.activity": "Thinking · 2 tool calls · Details",
+      "preview.botMsg":
+        "核心模块测试已全部通过。请批准最后的打包校验命令，我立刻执行。",
+      "preview.approvalTitle": "需要审批: run_command",
+      "preview.approve": "Approve",
+      "preview.reject": "Reject",
+      "preview.mobileUser": "刚才推送的提交已经生效了吗？",
+      "preview.mobileBot":
+        "是的，已推送到 v2 分支，当前正在通过 17071 移动端端口实时对话。",
+      "preview.mobileInput": "输入消息…",
+      "features.title": "兼顾角色连续性与工具执行力的设计",
+      "features.lead":
+        "不只是聊天外壳，而是在保持记忆、情绪与价值观连贯的同时，安全操作文件、终端、浏览器和 MCP 工具的集成运行时。",
+      "features.f1Title": "一对一与多角色房间",
+      "features.f1Body":
+        "支持气泡时间线对话、回合中实时插话与中断 (Intercept)、基于 observedBy 的感知隔离以及由 Decisions 驱动的多角色轮次调度。",
+      "features.f2Title": "角色级价值观与长期记忆",
+      "features.f2Body":
+        "沉淀后的价值观 (Values) 按角色在多个房间间共享与变基合并，自我情绪与信任关系则按房间独立累积并保持前缀缓存。",
+      "features.f3Title": "内置工具与审批门控",
+      "features.f3Body":
+        "通过 bypass / auto-detection / request 策略管控文件、Shell（支持弹窗浏览工作目录）、知识归档、Loom 产物、Skills、CDP 浏览器与 MCP 工具。",
+      "features.f4Title": "桌面端托管与移动端网页",
+      "features.f4Body":
+        "在 Wails v3 托盘桌面应用中免重启切换监听 IP、端口与开关；移动端监听器仅开放 Rooms 专属界面并支持随系统启动。",
+      "features.f5Title": "可组合存储后端",
+      "features.f5Body":
+        "自由组合 SQLite / PostgreSQL / MySQL 权威库、Bleve+HNSW / OpenSearch 检索引擎以及本地 / S3 对象存储，通过 Outbox 异步同步。",
+      "features.f6Title": "统一核心与独立 CLI",
+      "features.f6Body":
+        "提供内置前端资源的 q 与 q-desktop 一体化二进制，以及可复用的 Go 包和独立运行的 llm-provider、cdp-q-driver CLI。",
+      "arch.title": "单实例进程内架构",
+      "arch.lead":
+        "CLI 服务与 Wails v3 桌面外壳共用同一 Go 核心 (pkg/app)，实时热重载模型提供方、移动端监听与检索索引。",
+      "arch.s1Title": "Room & Context",
+      "arch.s1Desc": "装配用户人设、角色快照、共享价值观与召回的长期记忆上下文。",
+      "arch.s2Title": "Tool & Approval",
+      "arch.s2Desc": "由 Decisions 风险判断决定是否弹出工具审批或向用户发起确认提问。",
+      "arch.s3Title": "State & Outbox",
+      "arch.s3Desc": "RDB 事务提交后，由 Outbox 后台工作器异步更新搜索索引与角色价值观。",
+      "arch.s4Title": "Desktop & Mobile Web",
+      "arch.s4Desc": "开机最小化驻留系统托盘，并按配置的 IP 与端口提供仅限 Rooms 的移动网页服务。",
+      "arch.g1": "二进制与模块",
+      "arch.g2": "存储后端",
+      "arch.g3": "前端技术栈",
+      "dl.title": "下载与快速开始",
+      "dl.lead":
+        "从 GitHub Releases 获取各平台安装程序与便携压缩包，或直接从 v2 分支源码编译。",
+      "dl.winDesc": "提供 NSIS 安装程序（支持托盘与开机自启）及便携版 ZIP 压缩包",
+      "dl.macDesc": "提供 Apple Silicon (arm64) 桌面端 DMG 镜像及 tar.gz 压缩包",
+      "dl.linuxDesc": "提供 amd64 平台 DEB/RPM 安装包（GTK4/WebKitGTK）及 tar.gz 压缩包",
+      "dl.button": "查看最新发布",
+      "dl.code1Title": "从源码构建并运行",
+      "dl.code2Title": "移动端托管与开机自启 (~/.q/config.json)",
+      "footer.note": "Q v2 — 本地优先的角色对话与自主工具工作室",
+      "footer.releases": "Releases",
+      "footer.docs": "文档",
+    },
   };
 
-  let currentLang = "ko";
-  try {
-    const savedLang = localStorage.getItem("q-site-lang");
-    if (savedLang === "ko" || savedLang === "en") currentLang = savedLang;
-  } catch {}
+  const detectInitialLanguage = () => {
+    try {
+      const saved = localStorage.getItem("q-site-lang");
+      if (saved && dict[saved]) return saved;
+    } catch {}
+    const navLang = (navigator.language || "").toLowerCase();
+    if (navLang.startsWith("ja")) return "ja";
+    if (navLang.startsWith("zh")) return "zh-cn";
+    if (navLang.startsWith("en")) return "en";
+    return "ko";
+  };
+
+  let currentLang = detectInitialLanguage();
 
   const applyLanguage = (lang) => {
     currentLang = dict[lang] ? lang : "ko";
     const strings = dict[currentLang];
-    document.documentElement.lang = currentLang;
+    document.documentElement.lang = htmlLangMap[currentLang] || "ko";
 
     document.querySelectorAll("[data-i18n]").forEach((el) => {
       const key = el.getAttribute("data-i18n");
@@ -203,9 +392,9 @@
       }
     });
 
-    const langLabel = document.getElementById("lang-label");
-    if (langLabel) {
-      langLabel.textContent = currentLang === "ko" ? "KO / EN" : "EN / KO";
+    const langSelect = document.getElementById("lang-select");
+    if (langSelect) {
+      langSelect.value = currentLang;
     }
 
     try {
@@ -254,8 +443,8 @@
     if (currentTheme === "system") applyTheme("system");
   });
 
-  document.getElementById("lang-toggle")?.addEventListener("click", () => {
-    applyLanguage(currentLang === "ko" ? "en" : "ko");
+  document.getElementById("lang-select")?.addEventListener("change", (event) => {
+    applyLanguage(event.target.value);
   });
 
   document.getElementById("theme-toggle")?.addEventListener("click", () => {

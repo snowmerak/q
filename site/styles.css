@@ -29,7 +29,7 @@
   --border: oklch(0.89 0.01 247);
   --emerald: #10b981;
   --amber: #d97706;
-  --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", "Apple SD Gothic Neo", sans-serif;
+  --font-sans: "Pretendard Variable", "Pretendard", "Pretendard JP Variable", "Pretendard JP", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans", "Microsoft YaHei", sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
 }
 
@@ -233,6 +233,30 @@ pre {
   width: 15px;
   height: 15px;
   flex-shrink: 0;
+}
+
+.lang-select {
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--background);
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.lang-select:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+.lang-select:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
 }
 
 /* Shared Buttons & Badges */
