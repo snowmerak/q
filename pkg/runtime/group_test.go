@@ -1228,3 +1228,192 @@ func testGroupTurnRetry(t *testing.T, superseded bool) {
 		t.Errorf("Turn 1 replies = %q, want only %q", replies, firstReply)
 	}
 }
+
+func TestGroupDecisionsIncludeParticipants(t *testing.T) {
+	var (
+		mu               sync.Mutex
+		partParticipants [][]string
+		handParticipants [][]string
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		switch r.URL.Path {
+		case "/v1/models":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]any{{"id": "chat-1", "context_length": 32768}},
+			})
+		case "/v1/decisions":
+			w.Header().Set("Content-Type", "application/json")
+			raw := string(body)
+			var req struct {
+				Input string `json:"input"`
+			}
+			var state struct {
+				Participants []string `json:"participants"`
+			}
+			if err := json.Unmarshal(body, &req); err != nil {
+				t.Errorf("decode decision request: %v", err)
+				http.Error(w, "bad request", http.StatusBadRequest)
+				return
+			}
+			if err := json.Unmarshal([]byte(req.Input), &state); err != nil {
+				t.Errorf("decode decision state: %v", err)
+				http.Error(w, "bad state", http.StatusBadRequest)
+				return
+			}
+			switch {
+			case strings.Contains(raw, `"participation"`):
+				mu.Lock()
+				partParticipants = append(partParticipants, state.Participants)
+				mu.Unlock()
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"model": "dec-1",
+					"usage": map[string]any{"input_tokens": 5, "output_tokens": 1},
+					"answers": []map[string]any{
+						{
+							"name":       "participation",
+							"type":       "choice",
+							"choice":     "act",
+							"confidence": 0.9,
+							"probabilities": []map[string]any{
+								{"value": "act", "probability": 0.9},
+								{"value": "wait", "probability": 0.1},
+							},
+						},
+					},
+				})
+			case strings.Contains(raw, `"handoff"`):
+				mu.Lock()
+				handParticipants = append(handParticipants, state.Participants)
+				mu.Unlock()
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"model": "dec-1",
+					"usage": map[string]any{"input_tokens": 5, "output_tokens": 1},
+					"answers": []map[string]any{
+						{"name": "handoff", "type": "predicate", "probability": 0.95},
+					},
+				})
+			default:
+				_, _ = io.WriteString(w, `{"model":"dec-1","usage":{"input_tokens":5,"output_tokens":1},"answers":[]}`)
+			}
+		case "/v1/chat/completions":
+			w.Header().Set("Content-Type", "text/event-stream")
+			fl, _ := w.(http.Flusher)
+			chunk, _ := json.Marshal(map[string]any{
+				"choices": []map[string]any{{"index": 0, "delta": map[string]any{"content": "Hello!"}}},
+			})
+			_, _ = w.Write([]byte("data: " + string(chunk) + "\n\n"))
+			_, _ = w.Write([]byte("data: [DONE]\n\n"))
+			if fl != nil {
+				fl.Flush()
+			}
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	rdb, err := sqlite.Open(t.Context(), filepath.Join(dir, "q.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rdb.Close() }()
+	idx, err := blevehnsw.Open(filepath.Join(dir, "index"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = idx.Close() }()
+
+	cfg := config.Default()
+	cfg.LLM.Providers = []gateway.ProviderConfig{{
+		ID:      "mock",
+		Type:    "openai-compatible",
+		Enabled: true,
+		BaseURL: srv.URL + "/v1",
+	}}
+	cfg.LLM.Roles.ChatModel = "mock/chat-1"
+	cfg.LLM.Roles.MemoryModel = ""
+	cfg.Decisions = decisions.Config{
+		Providers:      []decisions.ProviderConfig{{ID: "d", Protocol: "openai", BaseURL: srv.URL + "/v1"}},
+		Models:         []decisions.ModelConfig{{ID: "d/dec-1", ProviderID: "d", Model: "dec-1"}},
+		DefaultModelID: "d/dec-1",
+	}
+
+	gw, err := gateway.NewContext(t.Context(), cfg.GatewayConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = gw.Close() }()
+	decReg, err := decisions.NewRegistry(cfg.Decisions, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := t.Context()
+	persona, _ := rdb.Personas().Create(ctx, domain.Persona{Name: "User"})
+	alice, _ := rdb.Characters().Create(ctx, domain.Character{Name: "Alice"})
+	bob, _ := rdb.Characters().Create(ctx, domain.Character{Name: "Bob"})
+	carol, _ := rdb.Characters().Create(ctx, domain.Character{Name: "Carol"})
+	dave, _ := rdb.Characters().Create(ctx, domain.Character{Name: "Dave"})
+
+	room, err := rdb.Rooms().Create(ctx, domain.Room{
+		Title:            "Team",
+		Mode:             domain.RoomModeGroup,
+		PersonaID:        persona.ID,
+		PersonaSnapshot:  persona,
+		MaxTurnsPerInput: 3,
+	}, []domain.RoomMember{
+		{CharacterID: alice.ID, CharacterSnapshot: alice, BaseSpeed: 50, Active: true},
+		{CharacterID: bob.ID, CharacterSnapshot: bob, BaseSpeed: 50, Active: true},
+		{CharacterID: carol.ID, CharacterSnapshot: carol, BaseSpeed: 50, Active: true},
+		{CharacterID: dave.ID, CharacterSnapshot: dave, BaseSpeed: 50, Active: false},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	eng := runtime.NewEngine(rdb, idx, staticProviders{snap: runtime.ProviderSnapshot{
+		Config:    cfg,
+		Gateway:   gw,
+		Decisions: decReg,
+	}}, nil)
+	defer eng.Close()
+
+	eventsCh, cancel := eng.Events().Subscribe(room.ID, 0)
+	defer cancel()
+
+	if _, err := eng.SubmitTurn(ctx, room.ID, runtime.SubmitTurnRequest{
+		RequestID: "req-participants",
+		Text:      "Hi everyone!",
+	}); err != nil {
+		t.Fatalf("SubmitTurn: %v", err)
+	}
+	waitForEvent(t, eventsCh, "turn.completed", 5*time.Second)
+
+	want := []string{"Alice", "Bob", "Carol"}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(partParticipants) == 0 {
+		t.Fatal("expected participation decision check to be called")
+	}
+	for i, got := range partParticipants {
+		sorted := slices.Clone(got)
+		slices.Sort(sorted)
+		if !slices.Equal(sorted, want) {
+			t.Errorf("participation[%d] participants = %v, want %v", i, got, want)
+		}
+	}
+	if len(handParticipants) == 0 {
+		t.Fatal("expected handoff decision check to be called")
+	}
+	for i, got := range handParticipants {
+		sorted := slices.Clone(got)
+		slices.Sort(sorted)
+		if !slices.Equal(sorted, want) {
+			t.Errorf("handoff[%d] participants = %v, want %v", i, got, want)
+		}
+	}
+}

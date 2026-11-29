@@ -160,12 +160,26 @@ func recentVisibleExcerpts(messages []domain.Message, actorID string, limit int)
 	return out
 }
 
+func activeParticipantNames(members []domain.RoomMember) []string {
+	names := make([]string, 0, len(members))
+	for _, m := range members {
+		if !m.Active {
+			continue
+		}
+		if name := strings.TrimSpace(m.CharacterSnapshot.Name); name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
 func (e *Engine) evaluateParticipation(
 	ctx context.Context,
 	dec memory.DecisionEvaluator,
 	modelID string,
 	room domain.Room,
 	member domain.RoomMember,
+	participants []string,
 	messages []domain.Message,
 ) bool {
 	if dec == nil || strings.TrimSpace(modelID) == "" {
@@ -173,12 +187,13 @@ func (e *Engine) evaluateParticipation(
 	}
 	resp, err := dec.Evaluate(ctx, modelID, sdk.Input{
 		State: map[string]any{
-			"room_title":  room.Title,
-			"actor_id":    member.CharacterID,
-			"actor_name":  member.CharacterSnapshot.Name,
-			"personality": member.CharacterSnapshot.Personality,
-			"user_name":   room.PersonaSnapshot.Name,
-			"recent":      recentVisibleExcerpts(messages, member.CharacterID, 8),
+			"room_title":   room.Title,
+			"actor_id":     member.CharacterID,
+			"actor_name":   member.CharacterSnapshot.Name,
+			"personality":  member.CharacterSnapshot.Personality,
+			"user_name":    room.PersonaSnapshot.Name,
+			"participants": participants,
+			"recent":       recentVisibleExcerpts(messages, member.CharacterID, 8),
 		},
 	}, sdk.Questions{
 		"participation": sdk.ChoicesQuestion{
@@ -211,6 +226,7 @@ func (e *Engine) evaluateUserTurn(
 	modelID string,
 	room domain.Room,
 	activeCount int,
+	participants []string,
 	messages []domain.Message,
 	lastActorName string,
 	lastReply string,
@@ -227,6 +243,7 @@ func (e *Engine) evaluateUserTurn(
 			"last_reply":      lastReply,
 			"steps_executed":  stepsExecuted,
 			"active_members":  activeCount,
+			"participants":    participants,
 			"recent":          recentVisibleExcerpts(messages, "", 8),
 		},
 	}, sdk.Questions{
@@ -307,6 +324,7 @@ func (e *Engine) executeGroupTurn(roomID string, turn domain.Turn, specCtx conte
 				e.finishFailed(baseCtx, roomID, &turn, "invalid_input", "no active character in room", false)
 				return false
 			}
+			participants := activeParticipantNames(activeMembers)
 
 			maxTurns := room.MaxTurnsPerInput
 			if maxTurns <= 0 {
@@ -372,7 +390,7 @@ func (e *Engine) executeGroupTurn(roomID string, turn domain.Turn, specCtx conte
 					if snap.Decisions != nil {
 						decEval = snap.Decisions
 					}
-					handoff := e.evaluateUserTurn(specCtx, decEval, decModel, room, len(activeMembers), msgsForHandoff, lastActorName, lastReply, cp.GroupSteps)
+					handoff := e.evaluateUserTurn(specCtx, decEval, decModel, room, len(activeMembers), participants, msgsForHandoff, lastActorName, lastReply, cp.GroupSteps)
 					if interrupted, nextCtx := e.handlePostCancel(baseCtx, roomID, &turn, room, members); interrupted == interceptStop {
 						return false
 					} else if interrupted == interceptCutIn {
@@ -413,7 +431,7 @@ func (e *Engine) executeGroupTurn(roomID string, turn domain.Turn, specCtx conte
 				if snap.Decisions != nil {
 					decEval = snap.Decisions
 				}
-				if !e.evaluateParticipation(specCtx, decEval, models.DecisionModel, room, *member, allMsgs) {
+				if !e.evaluateParticipation(specCtx, decEval, models.DecisionModel, room, *member, participants, allMsgs) {
 					if interrupted, nextCtx := e.handlePostCancel(baseCtx, roomID, &turn, room, members); interrupted == interceptStop {
 						return false
 					} else if interrupted == interceptCutIn {
