@@ -281,11 +281,17 @@ export interface ConfigView {
   };
 }
 
+export interface PersonaCharacterProfile {
+  first_impression?: string;
+  settings?: string;
+}
+
 export interface Persona {
   id: string;
   name: string;
   description?: string;
   avatar_artifact_id?: string;
+  character_profiles?: Record<string, PersonaCharacterProfile>;
   is_default: boolean;
   version: number;
   created_at: number;
@@ -296,6 +302,7 @@ export interface PersonaInput {
   name: string;
   description?: string;
   avatar_artifact_id?: string;
+  character_profiles?: Record<string, PersonaCharacterProfile>;
   is_default?: boolean;
 }
 
@@ -304,6 +311,7 @@ export interface PersonaPatch {
   name?: string;
   description?: string;
   avatar_artifact_id?: string;
+  character_profiles?: Record<string, PersonaCharacterProfile>;
   is_default?: boolean;
 }
 

@@ -9,6 +9,7 @@ import type {
   LLMRolesConfig,
   ModelInfo,
   Persona,
+  PersonaCharacterProfile,
 } from "@/client/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -18,10 +19,20 @@ import { Label } from "@/components/ui/label";
 import { ModelSelect } from "@/components/ui/model-select";
 import { ReasoningSelect, reconcileReasoningEffort } from "@/components/ui/reasoning-select";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+
+function cleanPersonaCharacterProfile(
+  profile?: PersonaCharacterProfile,
+): PersonaCharacterProfile | undefined {
+  const firstImpression = profile?.first_impression?.trim();
+  const settings = profile?.settings?.trim();
+  if (!firstImpression && !settings) return undefined;
+  return { first_impression: firstImpression || undefined, settings: settings || undefined };
+}
 
 export function CharactersView({ client }: { client: QClient }) {
   const [characters, setCharacters] = useState<Character[]>([]);
@@ -53,6 +64,22 @@ export function CharactersView({ client }: { client: QClient }) {
   const [personaDesc, setPersonaDesc] = useState("");
   const [personaDefault, setPersonaDefault] = useState(false);
   const [personaVersion, setPersonaVersion] = useState<number>(1);
+  const [personaCharProfiles, setPersonaCharProfiles] = useState<
+    Record<string, PersonaCharacterProfile>
+  >({});
+  const [selectedProfileCharId, setSelectedProfileCharId] = useState("");
+
+  const activeProfileCharacter =
+    characters.find((character) => character.id === selectedProfileCharId) ?? characters[0];
+  const activeProfileCharId = activeProfileCharacter?.id ?? "";
+  const activeProfile = personaCharProfiles[activeProfileCharId];
+
+  const updateActiveProfile = (fields: PersonaCharacterProfile) => {
+    setPersonaCharProfiles((profiles) => ({
+      ...profiles,
+      [activeProfileCharId]: { ...profiles[activeProfileCharId], ...fields },
+    }));
+  };
 
   const loadAll = useCallback(async () => {
     try {
@@ -113,6 +140,8 @@ export function CharactersView({ client }: { client: QClient }) {
 
   const selectPersona = (p: Persona | null) => {
     setBanner("");
+    setPersonaCharProfiles({ ...p?.character_profiles });
+    setSelectedProfileCharId(characters[0]?.id ?? "");
     if (!p) {
       setSelectedPersonaId("__new__");
       setPersonaName("");
@@ -202,21 +231,27 @@ export function CharactersView({ client }: { client: QClient }) {
       return;
     }
     setBanner("");
+    const entries: [string, PersonaCharacterProfile][] = [];
+    for (const [characterId, profile] of Object.entries(personaCharProfiles)) {
+      const cleaned = cleanPersonaCharacterProfile(profile);
+      if (cleaned) entries.push([characterId, cleaned]);
+    }
+    const cleanedProfiles = Object.fromEntries(entries);
+    const payload = {
+      name: personaName.trim(),
+      description: personaDesc,
+      is_default: personaDefault,
+      character_profiles: cleanedProfiles,
+    };
     try {
       if (selectedPersonaId === "__new__") {
-        const created = await client.createPersona({
-          name: personaName.trim(),
-          description: personaDesc,
-          is_default: personaDefault,
-        });
+        const created = await client.createPersona(payload);
         await loadAll();
         selectPersona(created);
       } else {
         const updated = await client.patchPersona(selectedPersonaId, {
+          ...payload,
           expected_version: personaVersion,
-          name: personaName.trim(),
-          description: personaDesc,
-          is_default: personaDefault,
         });
         await loadAll();
         selectPersona(updated);
@@ -573,6 +608,82 @@ export function CharactersView({ client }: { client: QClient }) {
                     />
                     <Label htmlFor="p-default">Default Persona</Label>
                   </div>
+                  <Separator />
+                  <section className="space-y-3" aria-labelledby="p-character-profiles">
+                    <div className="space-y-1">
+                      <h3 id="p-character-profiles" className="text-sm font-medium">
+                        Per-Character Impressions &amp; Settings
+                      </h3>
+                      <p className="text-sm text-muted-foreground">
+                        When you start a new room, each character receives only their own entry.
+                      </p>
+                    </div>
+                    {characters.length === 0 ? (
+                      <p className="text-sm text-muted-foreground">
+                        Create a character first to add an entry.
+                      </p>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        {characters.map((character) => {
+                          const selected = character.id === activeProfileCharId;
+                          const hasProfile = Boolean(
+                            cleanPersonaCharacterProfile(personaCharProfiles[character.id]),
+                          );
+                          return (
+                            <Button
+                              key={character.id}
+                              type="button"
+                              size="sm"
+                              variant={selected ? "secondary" : "outline"}
+                              aria-pressed={selected}
+                              onClick={() => setSelectedProfileCharId(character.id)}
+                            >
+                              {character.name}
+                              {hasProfile && (
+                                <>
+                                  <span className="size-1.5 rounded-full bg-current" aria-hidden="true" />
+                                  <span className="sr-only"> (profile defined)</span>
+                                </>
+                              )}
+                            </Button>
+                          );
+                        })}
+                      </div>
+                    )}
+                    {activeProfileCharacter && (
+                      <div className="space-y-3 rounded-md border p-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <h4 className="text-sm font-medium">{activeProfileCharacter.name}</h4>
+                          {cleanPersonaCharacterProfile(activeProfile) && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => updateActiveProfile({ first_impression: "", settings: "" })}
+                            >
+                              Clear
+                            </Button>
+                          )}
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label htmlFor="p-first-impression">First Impression</Label>
+                          <Textarea
+                            id="p-first-impression"
+                            value={activeProfile?.first_impression ?? ""}
+                            onChange={(e) => updateActiveProfile({ first_impression: e.target.value })}
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label htmlFor="p-character-settings">Persona Settings</Label>
+                          <Textarea
+                            id="p-character-settings"
+                            value={activeProfile?.settings ?? ""}
+                            onChange={(e) => updateActiveProfile({ settings: e.target.value })}
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </section>
                   <div className="flex justify-end">
                     <Button onClick={() => void savePersona()}>
                       <Save className="h-4 w-4" />

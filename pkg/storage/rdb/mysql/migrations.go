@@ -11,6 +11,7 @@ import (
 )
 
 const addCharacterValuesColumns = `ALTER TABLE characters ADD COLUMN values_json LONGTEXT NULL, ADD COLUMN values_revision BIGINT NOT NULL DEFAULT 0`
+const addPersonaCharacterProfilesColumn = "ALTER TABLE personas ADD COLUMN character_profiles_json LONGTEXT NULL"
 
 type migration struct {
 	version int
@@ -247,6 +248,13 @@ var migrations = []migration{
 			`UPDATE characters SET values_json = '[]' WHERE values_json IS NULL`,
 		},
 	},
+	{
+		version: 4,
+		stmts: []string{
+			addPersonaCharacterProfilesColumn,
+			`UPDATE personas SET character_profiles_json = '{}' WHERE character_profiles_json IS NULL`,
+		},
+	},
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {
@@ -264,16 +272,28 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		for _, stmt := range m.stmts {
 			if _, err := db.ExecContext(ctx, stmt); err != nil {
 				var myErr *mysqldrv.MySQLError
-				if stmt == addCharacterValuesColumns && errors.As(err, &myErr) && myErr.Number == 1060 {
+				if errors.As(err, &myErr) && myErr.Number == 1060 {
 					// MySQL commits DDL before the backfill and migration record.
 					var columns int
-					if checkErr := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.COLUMNS
-						WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'characters'
-						AND COLUMN_NAME IN ('values_json', 'values_revision')`).Scan(&columns); checkErr != nil {
-						return fmt.Errorf("mysql migration v%d: verify character values columns: %w", m.version, checkErr)
-					}
-					if columns == 2 {
-						continue
+					switch stmt {
+					case addCharacterValuesColumns:
+						if checkErr := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.COLUMNS
+							WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'characters'
+							AND COLUMN_NAME IN ('values_json', 'values_revision')`).Scan(&columns); checkErr != nil {
+							return fmt.Errorf("mysql migration v%d: verify character values columns: %w", m.version, checkErr)
+						}
+						if columns == 2 {
+							continue
+						}
+					case addPersonaCharacterProfilesColumn:
+						if checkErr := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.COLUMNS
+							WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'personas'
+							AND COLUMN_NAME = 'character_profiles_json'`).Scan(&columns); checkErr != nil {
+							return fmt.Errorf("mysql migration v%d: verify persona character profiles column: %w", m.version, checkErr)
+						}
+						if columns == 1 {
+							continue
+						}
 					}
 				}
 				return fmt.Errorf("mysql migration v%d: %w", m.version, err)

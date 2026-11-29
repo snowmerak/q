@@ -229,6 +229,12 @@ var migrations = []migration{
 			`ALTER TABLE characters ADD COLUMN values_revision INTEGER NOT NULL DEFAULT 0`,
 		},
 	},
+	{
+		version: 4,
+		stmts: []string{
+			`ALTER TABLE personas ADD COLUMN character_profiles_json TEXT NOT NULL DEFAULT '{}'`,
+		},
+	},
 }
 
 func applyMigrations(ctx context.Context, db *sql.DB) error {

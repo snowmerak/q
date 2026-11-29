@@ -62,6 +62,8 @@ func decodeEmbedding(dim int, blob []byte) []float32 {
 
 type personaRepo struct{ repoBase }
 
+const personaColumns = `id, name, description, avatar_artifact_id, character_profiles_json, is_default, version, created_at, updated_at, deleted_at`
+
 func (r personaRepo) Create(ctx context.Context, p domain.Persona) (domain.Persona, error) {
 	p.Name = strings.TrimSpace(p.Name)
 	if p.Name == "" {
@@ -80,8 +82,13 @@ func (r personaRepo) Create(ctx context.Context, p domain.Persona) (domain.Perso
 	if p.UpdatedAt == 0 {
 		p.UpdatedAt = p.CreatedAt
 	}
-	q := r.d.Rebind(`INSERT INTO personas (id, name, description, avatar_artifact_id, is_default, version, created_at, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)`)
-	if _, err := r.q.ExecContext(ctx, q, p.ID, p.Name, p.Description, p.AvatarArtifactID, boolToInt(p.IsDefault), p.Version, p.CreatedAt, p.UpdatedAt); err != nil {
+	p.CharacterProfiles = domain.NormalizePersonaCharacterProfiles(p.CharacterProfiles)
+	profilesJSON, err := marshalJSONString(p.CharacterProfiles, "{}")
+	if err != nil {
+		return domain.Persona{}, err
+	}
+	q := r.d.Rebind(`INSERT INTO personas (` + personaColumns + `) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`)
+	if _, err := r.q.ExecContext(ctx, q, p.ID, p.Name, p.Description, p.AvatarArtifactID, profilesJSON, boolToInt(p.IsDefault), p.Version, p.CreatedAt, p.UpdatedAt); err != nil {
 		return domain.Persona{}, r.mapErr(err)
 	}
 	return p, nil
@@ -91,8 +98,15 @@ func scanPersona(scan func(dest ...any) error) (domain.Persona, error) {
 	var p domain.Persona
 	var isDef int
 	var deleted sql.NullInt64
-	if err := scan(&p.ID, &p.Name, &p.Description, &p.AvatarArtifactID, &isDef, &p.Version, &p.CreatedAt, &p.UpdatedAt, &deleted); err != nil {
+	var profilesJSON sql.NullString
+	if err := scan(&p.ID, &p.Name, &p.Description, &p.AvatarArtifactID, &profilesJSON, &isDef, &p.Version, &p.CreatedAt, &p.UpdatedAt, &deleted); err != nil {
 		return domain.Persona{}, err
+	}
+	if profilesJSON.Valid && profilesJSON.String != "" {
+		if err := json.Unmarshal([]byte(profilesJSON.String), &p.CharacterProfiles); err != nil {
+			return domain.Persona{}, fmt.Errorf("decode persona character profiles: %w", err)
+		}
+		p.CharacterProfiles = domain.NormalizePersonaCharacterProfiles(p.CharacterProfiles)
 	}
 	p.IsDefault = isDef != 0
 	if deleted.Valid {
@@ -103,7 +117,7 @@ func scanPersona(scan func(dest ...any) error) (domain.Persona, error) {
 }
 
 func (r personaRepo) Get(ctx context.Context, id string) (domain.Persona, error) {
-	q := r.d.Rebind(`SELECT id, name, description, avatar_artifact_id, is_default, version, created_at, updated_at, deleted_at FROM personas WHERE id = ? AND deleted_at IS NULL`)
+	q := r.d.Rebind(`SELECT ` + personaColumns + ` FROM personas WHERE id = ? AND deleted_at IS NULL`)
 	p, err := scanPersona(r.q.QueryRowContext(ctx, q, id).Scan)
 	if err != nil {
 		return domain.Persona{}, r.mapErr(err)
@@ -112,7 +126,7 @@ func (r personaRepo) Get(ctx context.Context, id string) (domain.Persona, error)
 }
 
 func (r personaRepo) List(ctx context.Context) ([]domain.Persona, error) {
-	rows, err := r.q.QueryContext(ctx, r.d.Rebind(`SELECT id, name, description, avatar_artifact_id, is_default, version, created_at, updated_at, deleted_at FROM personas WHERE deleted_at IS NULL ORDER BY created_at ASC`))
+	rows, err := r.q.QueryContext(ctx, r.d.Rebind(`SELECT `+personaColumns+` FROM personas WHERE deleted_at IS NULL ORDER BY created_at ASC`))
 	if err != nil {
 		return nil, r.mapErr(err)
 	}
@@ -134,8 +148,13 @@ func (r personaRepo) Update(ctx context.Context, p domain.Persona) (domain.Perso
 		return domain.Persona{}, fmt.Errorf("%w: id and name are required", storage.ErrInvalidInput)
 	}
 	p.UpdatedAt = domain.NowMS()
-	q := r.d.Rebind(`UPDATE personas SET name = ?, description = ?, avatar_artifact_id = ?, is_default = ?, version = version + 1, updated_at = ? WHERE id = ? AND version = ? AND deleted_at IS NULL`)
-	res, err := r.q.ExecContext(ctx, q, p.Name, p.Description, p.AvatarArtifactID, boolToInt(p.IsDefault), p.UpdatedAt, p.ID, p.Version)
+	p.CharacterProfiles = domain.NormalizePersonaCharacterProfiles(p.CharacterProfiles)
+	profilesJSON, err := marshalJSONString(p.CharacterProfiles, "{}")
+	if err != nil {
+		return domain.Persona{}, err
+	}
+	q := r.d.Rebind(`UPDATE personas SET name = ?, description = ?, avatar_artifact_id = ?, character_profiles_json = ?, is_default = ?, version = version + 1, updated_at = ? WHERE id = ? AND version = ? AND deleted_at IS NULL`)
+	res, err := r.q.ExecContext(ctx, q, p.Name, p.Description, p.AvatarArtifactID, profilesJSON, boolToInt(p.IsDefault), p.UpdatedAt, p.ID, p.Version)
 	if err != nil {
 		return domain.Persona{}, r.mapErr(err)
 	}

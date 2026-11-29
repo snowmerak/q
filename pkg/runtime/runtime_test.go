@@ -629,6 +629,84 @@ func TestThinkingStreamingPersistenceAndCompactionEvent(t *testing.T) {
 	}
 }
 
+func TestBuildActorPromptUsesOnlyMatchingPersonaCharacterProfile(t *testing.T) {
+	room := domain.Room{
+		Mode: domain.RoomModeGroup,
+		PersonaSnapshot: domain.Persona{
+			Name:        "Player",
+			Description: "Traveler",
+			CharacterProfiles: map[string]domain.PersonaCharacterProfile{
+				"a":     {FirstImpression: "  A familiar face.\n", Settings: "\tYou grew up together. "},
+				"b":     {FirstImpression: "An unexpected guest.", Settings: "You met at the station."},
+				"blank": {FirstImpression: " \n", Settings: "\t "},
+			},
+		},
+	}
+	const impressionHeading = "Your First Impression of Player:"
+	const settingsHeading = "Persona Settings for Your Relationship with Player:"
+	for _, tc := range []struct {
+		name       string
+		memberID   string
+		snapshotID string
+		want       []string
+		absent     []string
+	}{
+		{
+			name:       "member ID takes precedence",
+			memberID:   "a",
+			snapshotID: "b",
+			want: []string{
+				"Conversation Partner (User): Player \u2014 Traveler\n\n" + impressionHeading + "\nA familiar face.\n",
+				"\n" + settingsHeading + "\nYou grew up together.\n",
+			},
+			absent: []string{"An unexpected guest.", "You met at the station."},
+		},
+		{
+			name:       "snapshot ID fallback",
+			snapshotID: "b",
+			want: []string{
+				"\n" + impressionHeading + "\nAn unexpected guest.\n",
+				"\n" + settingsHeading + "\nYou met at the station.\n",
+			},
+			absent: []string{"A familiar face.", "You grew up together."},
+		},
+		{
+			name:       "character without a profile",
+			memberID:   "c",
+			snapshotID: "a",
+			absent:     []string{impressionHeading, settingsHeading},
+		},
+		{
+			name:     "whitespace-only profile",
+			memberID: "blank",
+			absent:   []string{impressionHeading, settingsHeading},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			member := domain.RoomMember{
+				CharacterID:       tc.memberID,
+				CharacterSnapshot: domain.Character{ID: tc.snapshotID, Name: "Actor"},
+			}
+			prompt, err := runtime.BuildActorPrompt(room, member, nil, nil, 4096)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, msg := range tc.want {
+				if !strings.Contains(prompt.Messages[0].Content, msg) {
+					t.Errorf("system prompt missing %q: %s", msg, prompt.Messages[0].Content)
+				}
+			}
+			for _, text := range tc.absent {
+				for _, msg := range prompt.Messages {
+					if strings.Contains(msg.Content, text) {
+						t.Errorf("prompt contains %q: %s", text, msg.Content)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestBuildActorPromptFormatsCrossRoomRecalledItems(t *testing.T) {
 	room := domain.Room{
 		ID:              "r2",

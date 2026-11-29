@@ -10,18 +10,20 @@ import (
 )
 
 type personaInput struct {
-	Name             string `json:"name"`
-	Description      string `json:"description,omitempty"`
-	AvatarArtifactID string `json:"avatar_artifact_id,omitempty"`
-	IsDefault        bool   `json:"is_default"`
+	Name              string                                    `json:"name"`
+	Description       string                                    `json:"description,omitempty"`
+	AvatarArtifactID  string                                    `json:"avatar_artifact_id,omitempty"`
+	IsDefault         bool                                      `json:"is_default"`
+	CharacterProfiles map[string]domain.PersonaCharacterProfile `json:"character_profiles,omitempty"`
 }
 
 type personaPatch struct {
-	ExpectedVersion  *int64  `json:"expected_version"`
-	Name             *string `json:"name,omitempty"`
-	Description      *string `json:"description,omitempty"`
-	AvatarArtifactID *string `json:"avatar_artifact_id,omitempty"`
-	IsDefault        *bool   `json:"is_default,omitempty"`
+	ExpectedVersion   *int64                                     `json:"expected_version"`
+	Name              *string                                    `json:"name,omitempty"`
+	Description       *string                                    `json:"description,omitempty"`
+	AvatarArtifactID  *string                                    `json:"avatar_artifact_id,omitempty"`
+	IsDefault         *bool                                      `json:"is_default,omitempty"`
+	CharacterProfiles *map[string]domain.PersonaCharacterProfile `json:"character_profiles,omitempty"`
 }
 
 type characterInput struct {
@@ -72,10 +74,11 @@ func (a *App) handleCreatePersona(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	created, err := a.rdb.Personas().Create(r.Context(), domain.Persona{
-		Name:             in.Name,
-		Description:      strings.TrimSpace(in.Description),
-		AvatarArtifactID: strings.TrimSpace(in.AvatarArtifactID),
-		IsDefault:        in.IsDefault,
+		Name:              in.Name,
+		Description:       strings.TrimSpace(in.Description),
+		AvatarArtifactID:  strings.TrimSpace(in.AvatarArtifactID),
+		IsDefault:         in.IsDefault,
+		CharacterProfiles: domain.NormalizePersonaCharacterProfiles(in.CharacterProfiles),
 	})
 	if err != nil {
 		writeDomainError(w, err)
@@ -119,6 +122,9 @@ func (a *App) handlePatchPersona(w http.ResponseWriter, r *http.Request) {
 	}
 	if patch.IsDefault != nil {
 		cur.IsDefault = *patch.IsDefault
+	}
+	if patch.CharacterProfiles != nil {
+		cur.CharacterProfiles = domain.NormalizePersonaCharacterProfiles(*patch.CharacterProfiles)
 	}
 	updated, err := a.rdb.Personas().Update(r.Context(), cur)
 	if err != nil {

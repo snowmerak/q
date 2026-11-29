@@ -4,6 +4,7 @@ package domain
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -134,16 +135,41 @@ const (
 	ArtifactKindMedia ArtifactKind = "media"
 )
 
+type PersonaCharacterProfile struct {
+	FirstImpression string `json:"first_impression,omitempty"`
+	Settings        string `json:"settings,omitempty"`
+}
+
 type Persona struct {
-	ID               string `json:"id"`
-	Name             string `json:"name"`
-	Description      string `json:"description,omitempty"`
-	AvatarArtifactID string `json:"avatar_artifact_id,omitempty"`
-	IsDefault        bool   `json:"is_default"`
-	Version          int64  `json:"version"`
-	CreatedAt        int64  `json:"created_at"`
-	UpdatedAt        int64  `json:"updated_at"`
-	DeletedAt        *int64 `json:"deleted_at,omitempty"`
+	ID                string                             `json:"id"`
+	Name              string                             `json:"name"`
+	Description       string                             `json:"description,omitempty"`
+	AvatarArtifactID  string                             `json:"avatar_artifact_id,omitempty"`
+	CharacterProfiles map[string]PersonaCharacterProfile `json:"character_profiles,omitempty"`
+	IsDefault         bool                               `json:"is_default"`
+	Version           int64                              `json:"version"`
+	CreatedAt         int64                              `json:"created_at"`
+	UpdatedAt         int64                              `json:"updated_at"`
+	DeletedAt         *int64                             `json:"deleted_at,omitempty"`
+}
+
+// NormalizePersonaCharacterProfiles trims IDs and text and discards empty profiles.
+func NormalizePersonaCharacterProfiles(in map[string]PersonaCharacterProfile) map[string]PersonaCharacterProfile {
+	out := make(map[string]PersonaCharacterProfile, len(in))
+	// Sort so that keys which trim to the same ID resolve consistently.
+	for _, key := range slices.Sorted(maps.Keys(in)) {
+		characterID := strings.TrimSpace(key)
+		profile := in[key]
+		profile.FirstImpression = strings.TrimSpace(profile.FirstImpression)
+		profile.Settings = strings.TrimSpace(profile.Settings)
+		if characterID != "" && (profile.FirstImpression != "" || profile.Settings != "") {
+			out[characterID] = profile
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 type ActorAffect struct {

@@ -75,6 +75,8 @@ func mapSQLiteErr(err error) error {
 
 type personaRepo struct{ db dbExec }
 
+const personaColumns = `id, name, description, avatar_artifact_id, character_profiles_json, is_default, version, created_at, updated_at, deleted_at`
+
 func (r *personaRepo) Create(ctx context.Context, p domain.Persona) (domain.Persona, error) {
 	if p.ID == "" {
 		p.ID = domain.NewID()
@@ -89,10 +91,14 @@ func (r *personaRepo) Create(ctx context.Context, p domain.Persona) (domain.Pers
 	if p.UpdatedAt == 0 {
 		p.UpdatedAt = p.CreatedAt
 	}
-	_, err := r.db.ExecContext(ctx,
-		`INSERT INTO personas (id, name, description, avatar_artifact_id, is_default, version, created_at, updated_at, deleted_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		p.ID, p.Name, p.Description, p.AvatarArtifactID, boolToInt(p.IsDefault), p.Version, p.CreatedAt, p.UpdatedAt, p.DeletedAt,
+	p.CharacterProfiles = domain.NormalizePersonaCharacterProfiles(p.CharacterProfiles)
+	profilesJSON, err := marshalJSONString(p.CharacterProfiles, "{}")
+	if err != nil {
+		return domain.Persona{}, err
+	}
+	_, err = r.db.ExecContext(ctx,
+		`INSERT INTO personas (`+personaColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		p.ID, p.Name, p.Description, p.AvatarArtifactID, profilesJSON, boolToInt(p.IsDefault), p.Version, p.CreatedAt, p.UpdatedAt, p.DeletedAt,
 	)
 	if err != nil {
 		return domain.Persona{}, mapSQLiteErr(err)
@@ -100,16 +106,19 @@ func (r *personaRepo) Create(ctx context.Context, p domain.Persona) (domain.Pers
 	return p, nil
 }
 
-func (r *personaRepo) Get(ctx context.Context, id string) (domain.Persona, error) {
+func scanPersona(scan func(dest ...any) error) (domain.Persona, error) {
 	var p domain.Persona
 	var isDef int
 	var deletedAt sql.NullInt64
-	err := r.db.QueryRowContext(ctx,
-		`SELECT id, name, description, avatar_artifact_id, is_default, version, created_at, updated_at, deleted_at
-		 FROM personas WHERE id = ? AND deleted_at IS NULL`, id,
-	).Scan(&p.ID, &p.Name, &p.Description, &p.AvatarArtifactID, &isDef, &p.Version, &p.CreatedAt, &p.UpdatedAt, &deletedAt)
-	if err != nil {
-		return domain.Persona{}, mapSQLiteErr(err)
+	var profilesJSON sql.NullString
+	if err := scan(&p.ID, &p.Name, &p.Description, &p.AvatarArtifactID, &profilesJSON, &isDef, &p.Version, &p.CreatedAt, &p.UpdatedAt, &deletedAt); err != nil {
+		return domain.Persona{}, err
+	}
+	if profilesJSON.Valid && profilesJSON.String != "" {
+		if err := json.Unmarshal([]byte(profilesJSON.String), &p.CharacterProfiles); err != nil {
+			return domain.Persona{}, fmt.Errorf("decode persona character profiles: %w", err)
+		}
+		p.CharacterProfiles = domain.NormalizePersonaCharacterProfiles(p.CharacterProfiles)
 	}
 	p.IsDefault = intToBool(isDef)
 	if deletedAt.Valid {
@@ -119,10 +128,16 @@ func (r *personaRepo) Get(ctx context.Context, id string) (domain.Persona, error
 	return p, nil
 }
 
+func (r *personaRepo) Get(ctx context.Context, id string) (domain.Persona, error) {
+	p, err := scanPersona(r.db.QueryRowContext(ctx,
+		`SELECT `+personaColumns+` FROM personas WHERE id = ? AND deleted_at IS NULL`, id,
+	).Scan)
+	return p, mapSQLiteErr(err)
+}
+
 func (r *personaRepo) List(ctx context.Context) ([]domain.Persona, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT id, name, description, avatar_artifact_id, is_default, version, created_at, updated_at
-		 FROM personas WHERE deleted_at IS NULL ORDER BY created_at ASC, id ASC`,
+		`SELECT `+personaColumns+` FROM personas WHERE deleted_at IS NULL ORDER BY created_at ASC, id ASC`,
 	)
 	if err != nil {
 		return nil, err
@@ -130,12 +145,10 @@ func (r *personaRepo) List(ctx context.Context) ([]domain.Persona, error) {
 	defer rows.Close()
 	var out []domain.Persona
 	for rows.Next() {
-		var p domain.Persona
-		var isDef int
-		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.AvatarArtifactID, &isDef, &p.Version, &p.CreatedAt, &p.UpdatedAt); err != nil {
+		p, err := scanPersona(rows.Scan)
+		if err != nil {
 			return nil, err
 		}
-		p.IsDefault = intToBool(isDef)
 		out = append(out, p)
 	}
 	return out, rows.Err()
@@ -145,10 +158,15 @@ func (r *personaRepo) Update(ctx context.Context, p domain.Persona) (domain.Pers
 	expected := p.Version
 	p.Version++
 	p.UpdatedAt = domain.NowMS()
+	p.CharacterProfiles = domain.NormalizePersonaCharacterProfiles(p.CharacterProfiles)
+	profilesJSON, err := marshalJSONString(p.CharacterProfiles, "{}")
+	if err != nil {
+		return domain.Persona{}, err
+	}
 	res, err := r.db.ExecContext(ctx,
-		`UPDATE personas SET name = ?, description = ?, avatar_artifact_id = ?, is_default = ?, version = ?, updated_at = ?
+		`UPDATE personas SET name = ?, description = ?, avatar_artifact_id = ?, character_profiles_json = ?, is_default = ?, version = ?, updated_at = ?
 		 WHERE id = ? AND version = ? AND deleted_at IS NULL`,
-		p.Name, p.Description, p.AvatarArtifactID, boolToInt(p.IsDefault), p.Version, p.UpdatedAt, p.ID, expected,
+		p.Name, p.Description, p.AvatarArtifactID, profilesJSON, boolToInt(p.IsDefault), p.Version, p.UpdatedAt, p.ID, expected,
 	)
 	if err != nil {
 		return domain.Persona{}, mapSQLiteErr(err)

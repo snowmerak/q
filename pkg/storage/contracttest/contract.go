@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"testing"
 
 	"github.com/snowmerak/q/v2/pkg/domain"
@@ -21,22 +22,65 @@ func RunRDBContractTests(t *testing.T, newStore func(t *testing.T) storage.RDBSt
 		st := newStore(t)
 		defer func() { _ = st.Close() }()
 
-		p, err := st.Personas().Create(ctx, domain.Persona{Name: "Player", Description: "Traveler", IsDefault: true})
+		p, err := st.Personas().Create(ctx, domain.Persona{
+			Name:        "Player",
+			Description: "Traveler",
+			IsDefault:   true,
+			CharacterProfiles: map[string]domain.PersonaCharacterProfile{
+				" aria ": {FirstImpression: " Friendly ", Settings: " Old friends\n"},
+				"empty":  {Settings: " "},
+				" ":      {FirstImpression: "No character ID"},
+			},
+		})
 		if err != nil {
 			t.Fatalf("Create persona: %v", err)
 		}
+		wantProfiles := map[string]domain.PersonaCharacterProfile{
+			"aria": {FirstImpression: "Friendly", Settings: "Old friends"},
+		}
+		if !maps.Equal(p.CharacterProfiles, wantProfiles) {
+			t.Fatalf("Create persona profiles = %+v, want %+v", p.CharacterProfiles, wantProfiles)
+		}
+		got, err := st.Personas().Get(ctx, p.ID)
+		if err != nil || !maps.Equal(got.CharacterProfiles, wantProfiles) {
+			t.Fatalf("Get created persona profiles = %+v, err=%v", got.CharacterProfiles, err)
+		}
+		listed, err := st.Personas().List(ctx)
+		if err != nil || len(listed) != 1 || !maps.Equal(listed[0].CharacterProfiles, wantProfiles) {
+			t.Fatalf("List personas: %+v err=%v", listed, err)
+		}
 		p.Name = "Player 2"
+		p.CharacterProfiles = map[string]domain.PersonaCharacterProfile{
+			"aria": {Settings: "  Trusted allies  "},
+		}
 		updated, err := st.Personas().Update(ctx, p)
 		if err != nil {
 			t.Fatalf("Update persona: %v", err)
+		}
+		wantProfiles = map[string]domain.PersonaCharacterProfile{"aria": {Settings: "Trusted allies"}}
+		if !maps.Equal(updated.CharacterProfiles, wantProfiles) {
+			t.Fatalf("Update persona profiles = %+v, want %+v", updated.CharacterProfiles, wantProfiles)
 		}
 		// Stale version update must fail with ErrConflict.
 		if _, err := st.Personas().Update(ctx, p); !errors.Is(err, storage.ErrConflict) {
 			t.Fatalf("expected ErrConflict on stale persona update, got %v", err)
 		}
-		got, err := st.Personas().Get(ctx, updated.ID)
-		if err != nil || got.Name != "Player 2" || got.Version != 2 {
+		got, err = st.Personas().Get(ctx, updated.ID)
+		if err != nil || got.Name != "Player 2" || got.Version != 2 || !maps.Equal(got.CharacterProfiles, wantProfiles) {
 			t.Fatalf("Get updated persona: %+v err=%v", got, err)
+		}
+		updated.CharacterProfiles = map[string]domain.PersonaCharacterProfile{"aria": {FirstImpression: "\t", Settings: " "}}
+		cleared, err := st.Personas().Update(ctx, updated)
+		if err != nil || cleared.CharacterProfiles != nil {
+			t.Fatalf("Clear persona profiles: %+v err=%v", cleared.CharacterProfiles, err)
+		}
+		got, err = st.Personas().Get(ctx, updated.ID)
+		if err != nil || got.CharacterProfiles != nil {
+			t.Fatalf("Get cleared persona profiles: %+v err=%v", got.CharacterProfiles, err)
+		}
+		listed, err = st.Personas().List(ctx)
+		if err != nil || len(listed) != 1 || listed[0].CharacterProfiles != nil {
+			t.Fatalf("List cleared personas: %+v err=%v", listed, err)
 		}
 
 		c, err := st.Characters().Create(ctx, domain.Character{
@@ -56,8 +100,17 @@ func RunRDBContractTests(t *testing.T, newStore func(t *testing.T) storage.RDBSt
 		st := newStore(t)
 		defer func() { _ = st.Close() }()
 
-		p, _ := st.Personas().Create(ctx, domain.Persona{Name: "User"})
-		c, _ := st.Characters().Create(ctx, domain.Character{Name: "Bot"})
+		c, err := st.Characters().Create(ctx, domain.Character{Name: "Bot"})
+		if err != nil {
+			t.Fatalf("Create character: %v", err)
+		}
+		wantProfiles := map[string]domain.PersonaCharacterProfile{
+			c.ID: {FirstImpression: "Approachable", Settings: "Met at the library"},
+		}
+		p, err := st.Personas().Create(ctx, domain.Persona{Name: "User", CharacterProfiles: wantProfiles})
+		if err != nil {
+			t.Fatalf("Create persona: %v", err)
+		}
 
 		rm, err := st.Rooms().Create(ctx, domain.Room{
 			Title:           "Test Room",
@@ -75,6 +128,10 @@ func RunRDBContractTests(t *testing.T, newStore func(t *testing.T) storage.RDBSt
 		}
 		if rm.WorkDir != "/tmp/work-a" {
 			t.Fatalf("expected created WorkDir=/tmp/work-a, got %q", rm.WorkDir)
+		}
+		savedRoom, err := st.Rooms().Get(ctx, rm.ID)
+		if err != nil || !maps.Equal(savedRoom.PersonaSnapshot.CharacterProfiles, wantProfiles) {
+			t.Fatalf("Get room persona snapshot profiles = %+v, err=%v", savedRoom.PersonaSnapshot.CharacterProfiles, err)
 		}
 		rm.WorkDir = "/tmp/work-b"
 		rm, err = st.Rooms().Update(ctx, rm)

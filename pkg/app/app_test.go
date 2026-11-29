@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -776,6 +777,94 @@ func TestRoomWorkDirCreatePatchAndClear(t *testing.T) {
 		"work_dir":         "",
 	}, &cleared); code != http.StatusOK || cleared.Room.WorkDir != "" {
 		t.Fatalf("clear room work_dir = %d %+v", code, cleared)
+	}
+}
+
+func TestPersonaCharacterProfiles(t *testing.T) {
+	ctx := t.Context()
+	a, err := app.Open(ctx, app.Options{DataDir: t.TempDir(), ListenOverride: "127.0.0.1:0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = a.Close(context.Background()) }()
+
+	h := a.Handler()
+	request := func(method, path string, body any, status int, out any) {
+		t.Helper()
+		var rBody io.Reader
+		if body != nil {
+			b, err := json.Marshal(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rBody = bytes.NewReader(b)
+		}
+		req := httptest.NewRequestWithContext(ctx, method, path, rBody)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != status {
+			t.Fatalf("%s %s returned %d: %s", method, path, rec.Code, rec.Body.String())
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), out); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var char domain.Character
+	request(http.MethodPost, "/api/v1/characters", map[string]any{"name": "Aria"}, http.StatusCreated, &char)
+	var persona domain.Persona
+	request(http.MethodPost, "/api/v1/personas", map[string]any{
+		"name": "Player",
+		"character_profiles": map[string]domain.PersonaCharacterProfile{
+			" " + char.ID + " ": {FirstImpression: " Curious\n", Settings: "\tOld friends "},
+			"empty":             {Settings: " "},
+		},
+	}, http.StatusCreated, &persona)
+	wantProfiles := map[string]domain.PersonaCharacterProfile{
+		char.ID: {FirstImpression: "Curious", Settings: "Old friends"},
+	}
+	if !maps.Equal(persona.CharacterProfiles, wantProfiles) {
+		t.Fatalf("created persona profiles = %+v, want %+v", persona.CharacterProfiles, wantProfiles)
+	}
+
+	personaPath := "/api/v1/personas/" + persona.ID
+	var patched domain.Persona
+	request(http.MethodPatch, personaPath, map[string]any{
+		"expected_version": persona.Version,
+		"description":      "Traveler",
+	}, http.StatusOK, &patched)
+	if !maps.Equal(patched.CharacterProfiles, wantProfiles) {
+		t.Fatalf("patched persona profiles = %+v, want %+v", patched.CharacterProfiles, wantProfiles)
+	}
+
+	type roomDetail struct {
+		Room domain.Room `json:"room"`
+	}
+	var created roomDetail
+	request(http.MethodPost, "/api/v1/rooms", map[string]any{
+		"title":         "Library",
+		"mode":          "direct",
+		"persona_id":    persona.ID,
+		"character_ids": []string{char.ID},
+	}, http.StatusCreated, &created)
+	if !maps.Equal(created.Room.PersonaSnapshot.CharacterProfiles, wantProfiles) {
+		t.Fatalf("new room persona snapshot profiles = %+v, want %+v", created.Room.PersonaSnapshot.CharacterProfiles, wantProfiles)
+	}
+
+	var cleared map[string]json.RawMessage
+	request(http.MethodPatch, personaPath, map[string]any{
+		"expected_version":   patched.Version,
+		"character_profiles": map[string]domain.PersonaCharacterProfile{},
+	}, http.StatusOK, &cleared)
+	if raw, ok := cleared["character_profiles"]; ok {
+		t.Fatalf("cleared response still contains character_profiles: %s", raw)
+	}
+
+	var saved roomDetail
+	request(http.MethodGet, "/api/v1/rooms/"+created.Room.ID, nil, http.StatusOK, &saved)
+	if !maps.Equal(saved.Room.PersonaSnapshot.CharacterProfiles, wantProfiles) {
+		t.Fatalf("saved room persona snapshot profiles = %+v, want %+v", saved.Room.PersonaSnapshot.CharacterProfiles, wantProfiles)
 	}
 }
 

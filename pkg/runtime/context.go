@@ -400,6 +400,17 @@ func BuildActorPrompt(
 		}
 		stablePrefix.WriteByte('\n')
 	}
+	charID := member.CharacterID
+	if charID == "" {
+		charID = char.ID
+	}
+	profile := room.PersonaSnapshot.CharacterProfiles[charID]
+	if firstImpression := strings.TrimSpace(profile.FirstImpression); firstImpression != "" {
+		fmt.Fprintf(&stablePrefix, "\nYour First Impression of %s:\n%s\n", room.PersonaSnapshot.Name, firstImpression)
+	}
+	if settings := strings.TrimSpace(profile.Settings); settings != "" {
+		fmt.Fprintf(&stablePrefix, "\nPersona Settings for Your Relationship with %s:\n%s\n", room.PersonaSnapshot.Name, settings)
+	}
 	if vals := memory.RenderValues(baseline.Values); vals != "" {
 		stablePrefix.WriteByte('\n')
 		stablePrefix.WriteString(vals)
