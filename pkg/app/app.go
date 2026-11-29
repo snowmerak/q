@@ -229,7 +229,7 @@ func Open(ctx context.Context, opts Options) (*App, error) {
 	a.knowledge = knowledge.NewService(a.rdb, a.search, a.currentQueryEmbedder)
 	a.loom = task.NewLoomStoreWithOptions(a.rdb, a.blob, loomOptionsFromConfig(cfg))
 	a.commands = task.NewCommandManager(time.Duration(cfg.Tools.CommandTimeoutMS) * time.Millisecond)
-	a.skills = task.NewSkillStore(filepath.Join(a.dataDir, "skills"))
+	a.skills = task.NewIndexedSkillStore(a.search, a.currentSkillEmbedder, task.DefaultGlobalSkillDirs(a.dataDir)...)
 	a.mcp = task.NewMCPManager()
 	a.browser = task.NewBrowserController(a.currentBrowserControl, nil)
 	a.tools = task.NewRegistry(task.RegistryDeps{
@@ -244,6 +244,9 @@ func Open(ctx context.Context, opts Options) (*App, error) {
 	})
 
 	a.reloadProviders(ctx, cfg)
+	if err := a.skills.SyncGlobal(ctx); err != nil {
+		a.logger.Warn("skill index sync failed", "error", err)
+	}
 	a.outbox.Start(ctx)
 
 	a.valueWorker = memory.NewValueWorker(a.rdb, a.resolveValueModel, memory.WithValueErrorHandler(func(err error) {
@@ -546,6 +549,9 @@ func (a *App) reloadProviders(ctx context.Context, cfg config.Config) {
 	if a.loom != nil {
 		a.loom.Configure(loomOptionsFromConfig(cfg))
 	}
+	if a.skills != nil {
+		a.skills.ResetSyncCache()
+	}
 	if oldMG != nil && oldMG != nextMG {
 		oldMG.Release()
 	}
@@ -564,6 +570,16 @@ func loomOptionsFromConfig(cfg config.Config) task.LoomOptions {
 }
 
 func (a *App) currentQueryEmbedder() memory.QueryEmbedder {
+	a.providerMu.RLock()
+	emb := a.embedder
+	a.providerMu.RUnlock()
+	if emb == nil {
+		return nil
+	}
+	return emb
+}
+
+func (a *App) currentSkillEmbedder() task.SkillEmbedder {
 	a.providerMu.RLock()
 	emb := a.embedder
 	a.providerMu.RUnlock()

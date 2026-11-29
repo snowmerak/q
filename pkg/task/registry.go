@@ -27,6 +27,7 @@ type Registry struct {
 	builtins map[string]ToolSpec
 	loom     *LoomStore
 	mcp      *MCPManager
+	skills   *SkillStore
 }
 
 func NewRegistry(deps RegistryDeps) *Registry {
@@ -34,6 +35,7 @@ func NewRegistry(deps RegistryDeps) *Registry {
 		builtins: make(map[string]ToolSpec),
 		loom:     deps.Loom,
 		mcp:      deps.MCP,
+		skills:   deps.Skills,
 	}
 	registerFileTools(reg)
 	registerShellTools(reg, deps.Commands)
@@ -42,6 +44,13 @@ func NewRegistry(deps RegistryDeps) *Registry {
 	registerBrowserTool(reg, deps.Browser)
 	registerOrchestrationTools(reg)
 	return reg
+}
+
+func (r *Registry) Skills() *SkillStore {
+	if r == nil {
+		return nil
+	}
+	return r.skills
 }
 
 func (r *Registry) register(spec ToolSpec) {

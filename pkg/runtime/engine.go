@@ -682,24 +682,50 @@ func (e *Engine) executeActorStep(
 				if snap.Decisions != nil {
 					decEval = snap.Decisions
 				}
-				recalled, _ = memory.Recall(specCtx, e.rdb, e.search, memory.Deps{
+				memDeps := memory.Deps{
 					Chat:      snap.Gateway,
 					Models:    snap.Gateway,
 					Decisions: decEval,
 					Embedder:  snap.Embedder,
-				}, memory.RecallInput{
-					RoomID:             roomID,
-					ActorID:            member.CharacterID,
-					ActorName:          member.CharacterSnapshot.Name,
-					UserName:           room.PersonaSnapshot.Name,
-					CurrentText:        latestUserText,
-					Recent:             recentExcerpts,
-					ExcludeIDs:         excludeIDs,
-					DecisionModel:      models.DecisionModel,
-					RecallPlannerModel: models.RecallPlannerModel,
-					OwnBudget:          models.ContextWindow,
-					NowMS:              domain.NowMS(),
-				})
+				}
+				var skillHints []memory.RecalledItem
+				var recallWG sync.WaitGroup
+				recallWG.Add(1)
+				go func() {
+					defer recallWG.Done()
+					recalled, _ = memory.Recall(specCtx, e.rdb, e.search, memDeps, memory.RecallInput{
+						RoomID:             roomID,
+						ActorID:            member.CharacterID,
+						ActorName:          member.CharacterSnapshot.Name,
+						UserName:           room.PersonaSnapshot.Name,
+						CurrentText:        latestUserText,
+						Recent:             recentExcerpts,
+						ExcludeIDs:         excludeIDs,
+						DecisionModel:      models.DecisionModel,
+						RecallPlannerModel: models.RecallPlannerModel,
+						OwnBudget:          models.ContextWindow,
+						NowMS:              domain.NowMS(),
+					})
+				}()
+				if toolReg != nil && toolReg.Skills() != nil {
+					recallWG.Add(1)
+					go func() {
+						defer recallWG.Done()
+						skillHints = recallRelevantSkills(specCtx, toolReg.Skills(), memDeps, SkillRecallInput{
+							ActorName:          member.CharacterSnapshot.Name,
+							UserName:           room.PersonaSnapshot.Name,
+							WorkDir:            room.WorkDir,
+							CurrentText:        latestUserText,
+							Recent:             recentExcerpts,
+							DecisionModel:      models.DecisionModel,
+							RecallPlannerModel: models.RecallPlannerModel,
+						})
+					}()
+				}
+				recallWG.Wait()
+				if len(skillHints) > 0 {
+					recalled = append(recalled, skillHints...)
+				}
 
 				if interrupted, nextCtx := e.handlePostCancel(baseCtx, roomID, turn, room, members); interrupted == interceptStop {
 					return actorStepResult{outcome: actorStepStopped}, false

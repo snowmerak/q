@@ -2,13 +2,19 @@ package task
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
 
 	"github.com/snowmerak/q/v2/pkg/domain"
 	"github.com/snowmerak/q/v2/pkg/memory"
@@ -16,40 +22,171 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+const SkillEntityType = "skill"
+
+type SkillEmbedder interface {
+	EmbedDocument(ctx context.Context, text string) (model string, dim int, vector []float32, err error)
+	EmbedQuery(ctx context.Context, text string) ([]float32, error)
+}
+
 type SkillSummary struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	Path        string `json:"path"`
 }
 
+type SkillHit struct {
+	SkillSummary
+	Score float64 `json:"score,omitempty"`
+}
+
+type syncedSkillEntry struct {
+	docID     string
+	name      string
+	desc      string
+	path      string
+	modUnixNS int64
+	size      int64
+	embedded  bool
+}
+
 type SkillStore struct {
-	dirs []string
+	dirs       []string
+	search     storage.SearchIndex
+	embedderFn func() SkillEmbedder
+
+	syncMu sync.Mutex
+	synced map[string]map[string]syncedSkillEntry
 }
 
 func NewSkillStore(dirs ...string) *SkillStore {
-	clean := make([]string, 0, len(dirs))
+	return &SkillStore{dirs: dedupSkillDirs(dirs)}
+}
+
+func NewIndexedSkillStore(search storage.SearchIndex, embedderFn func() SkillEmbedder, dirs ...string) *SkillStore {
+	return &SkillStore{
+		dirs:       dedupSkillDirs(dirs),
+		search:     search,
+		embedderFn: embedderFn,
+	}
+}
+
+// DefaultGlobalSkillDirs returns global Agent Skill roots in precedence order:
+// `<dataDir>/skills` (e.g. ~/.q/skills) followed by `~/.agents/skills`.
+func DefaultGlobalSkillDirs(dataDir string) []string {
+	var dirs []string
+	if clean := strings.TrimSpace(dataDir); clean != "" {
+		dirs = append(dirs, filepath.Join(filepath.Clean(clean), "skills"))
+	}
+	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
+		dirs = append(dirs, filepath.Join(filepath.Clean(home), ".agents", "skills"))
+	}
+	return dedupSkillDirs(dirs)
+}
+
+func normalizedDirKey(dir string) string {
+	clean := filepath.Clean(strings.TrimSpace(dir))
+	if abs, err := filepath.Abs(clean); err == nil {
+		clean = abs
+	}
+	if runtime.GOOS == "windows" {
+		clean = strings.ToLower(clean)
+	}
+	return clean
+}
+
+func samePath(a, b string) bool {
+	return normalizedDirKey(a) == normalizedDirKey(b)
+}
+
+func dedupSkillDirs(dirs []string) []string {
+	seen := make(map[string]struct{}, len(dirs))
+	out := make([]string, 0, len(dirs))
 	for _, d := range dirs {
 		d = strings.TrimSpace(d)
-		if d != "" {
-			clean = append(clean, d)
+		if d == "" {
+			continue
 		}
+		clean := filepath.Clean(d)
+		key := normalizedDirKey(clean)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, clean)
 	}
-	return &SkillStore{dirs: clean}
+	return out
+}
+
+func findGitRepoRoot(dir string) string {
+	cur := filepath.Clean(strings.TrimSpace(dir))
+	if cur == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(cur); err == nil {
+		cur = abs
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(cur, ".git")); err == nil {
+			return cur
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return ""
+		}
+		cur = parent
+	}
+}
+
+func skillDirsForWorkDir(baseDirs []string, workDir string) []string {
+	workDir = strings.TrimSpace(workDir)
+	if workDir == "" {
+		return dedupSkillDirs(baseDirs)
+	}
+	cleanWork := filepath.Clean(workDir)
+	dirs := make([]string, 0, 4+len(baseDirs))
+	dirs = append(dirs,
+		filepath.Join(cleanWork, ".q", "skills"),
+		filepath.Join(cleanWork, ".agents", "skills"),
+	)
+	if repoRoot := findGitRepoRoot(cleanWork); repoRoot != "" && !samePath(repoRoot, cleanWork) {
+		dirs = append(dirs,
+			filepath.Join(repoRoot, ".q", "skills"),
+			filepath.Join(repoRoot, ".agents", "skills"),
+		)
+	}
+	dirs = append(dirs, baseDirs...)
+	return dedupSkillDirs(dirs)
+}
+
+func isSkillDirEntry(root string, e os.DirEntry) bool {
+	if e.IsDir() {
+		return true
+	}
+	if e.Type()&os.ModeSymlink == 0 {
+		return false
+	}
+	info, err := os.Stat(filepath.Join(root, e.Name()))
+	return err == nil && info.IsDir()
 }
 
 func (s *SkillStore) ListSkills() []SkillSummary {
+	return s.ListSkillsForWorkDir("")
+}
+
+func (s *SkillStore) ListSkillsForWorkDir(workDir string) []SkillSummary {
 	if s == nil {
 		return []SkillSummary{}
 	}
 	seen := make(map[string]struct{})
 	var out []SkillSummary
-	for _, root := range s.dirs {
+	for _, root := range skillDirsForWorkDir(s.dirs, workDir) {
 		entries, err := os.ReadDir(root)
 		if err != nil {
 			continue
 		}
 		for _, e := range entries {
-			if !e.IsDir() {
+			if !isSkillDirEntry(root, e) {
 				continue
 			}
 			skillPath := filepath.Join(root, e.Name(), "SKILL.md")
@@ -58,10 +195,11 @@ func (s *SkillStore) ListSkills() []SkillSummary {
 				continue
 			}
 			name, desc := parseSkillFrontmatter(string(raw), e.Name())
-			if _, dup := seen[name]; dup {
+			key := strings.ToLower(name)
+			if _, dup := seen[key]; dup {
 				continue
 			}
-			seen[name] = struct{}{}
+			seen[key] = struct{}{}
 			out = append(out, SkillSummary{
 				Name:        name,
 				Description: desc,
@@ -77,8 +215,12 @@ func (s *SkillStore) ListSkills() []SkillSummary {
 }
 
 func (s *SkillStore) GetSkill(name string) (SkillSummary, string, error) {
+	return s.GetSkillForWorkDir("", name)
+}
+
+func (s *SkillStore) GetSkillForWorkDir(workDir, name string) (SkillSummary, string, error) {
 	name = strings.TrimSpace(name)
-	for _, sk := range s.ListSkills() {
+	for _, sk := range s.ListSkillsForWorkDir(workDir) {
 		if strings.EqualFold(sk.Name, name) {
 			raw, err := os.ReadFile(sk.Path)
 			if err != nil {
@@ -90,16 +232,70 @@ func (s *SkillStore) GetSkill(name string) (SkillSummary, string, error) {
 	return SkillSummary{}, "", fmt.Errorf("skill %q not found", name)
 }
 
+func (s *SkillStore) currentEmbedder() SkillEmbedder {
+	if s == nil || s.embedderFn == nil {
+		return nil
+	}
+	return s.embedderFn()
+}
+
+func skillScopeForDir(dir string) string {
+	return "skill_root:" + normalizedDirKey(dir)
+}
+
+func skillDocID(rootDir, skillName string) string {
+	sum := sha256.Sum256([]byte(normalizedDirKey(rootDir) + "\x00" + strings.ToLower(strings.TrimSpace(skillName))))
+	return hex.EncodeToString(sum[:16])
+}
+
+func truncateSkillRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 || utf8.RuneCountInString(s) <= maxRunes {
+		return s
+	}
+	r := []rune(s)
+	return string(r[:maxRunes])
+}
+
+func buildSkillIndexText(name, desc, body string) string {
+	spacedName := strings.NewReplacer("-", " ", "_", " ").Replace(name)
+	header := strings.TrimSpace(name + " " + spacedName)
+	desc = strings.TrimSpace(desc)
+	body = strings.TrimSpace(truncateSkillRunes(strings.TrimSpace(body), 1500))
+
+	var b strings.Builder
+	if header != "" {
+		b.WriteString(header)
+		b.WriteByte('\n')
+		b.WriteString(header)
+		b.WriteByte('\n')
+	}
+	if desc != "" {
+		b.WriteString(desc)
+		b.WriteByte('\n')
+		b.WriteString(desc)
+		b.WriteByte('\n')
+	}
+	if body != "" {
+		b.WriteString(body)
+	}
+	return strings.TrimSpace(b.String())
+}
+
 func parseSkillFrontmatter(raw, fallbackName string) (name, desc string) {
+	name, desc, _ = parseSkillDocument(raw, fallbackName)
+	return name, desc
+}
+
+func parseSkillDocument(raw, fallbackName string) (name, desc, body string) {
 	name = fallbackName
 	norm := strings.ReplaceAll(raw, "\r\n", "\n")
 	if !strings.HasPrefix(norm, "---\n") {
-		return name, desc
+		return name, desc, strings.TrimSpace(norm)
 	}
 	rest := norm[4:]
 	idx := strings.Index(rest, "\n---")
 	if idx == -1 {
-		return name, desc
+		return name, desc, strings.TrimSpace(norm)
 	}
 	var fm struct {
 		Name        string `yaml:"name"`
@@ -111,7 +307,327 @@ func parseSkillFrontmatter(raw, fallbackName string) (name, desc string) {
 		}
 		desc = strings.TrimSpace(fm.Description)
 	}
-	return name, desc
+	after := rest[idx+4:]
+	after = strings.TrimPrefix(after, "\n")
+	return name, desc, strings.TrimSpace(after)
+}
+
+func (s *SkillStore) ResetSyncCache() {
+	if s == nil {
+		return
+	}
+	s.syncMu.Lock()
+	s.synced = nil
+	s.syncMu.Unlock()
+}
+
+func (s *SkillStore) SyncGlobal(ctx context.Context) error {
+	if s == nil || s.search == nil {
+		return nil
+	}
+	return s.syncRoots(ctx, skillDirsForWorkDir(s.dirs, ""))
+}
+
+func (s *SkillStore) syncRoots(ctx context.Context, roots []string) error {
+	if s == nil || s.search == nil {
+		return nil
+	}
+	emb := s.currentEmbedder()
+	wantEmb := emb != nil
+
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+	if s.synced == nil {
+		s.synced = make(map[string]map[string]syncedSkillEntry)
+	}
+
+	var toUpsert []storage.SearchDocument
+	var toDelete []string
+
+	for _, root := range roots {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		rootKey := normalizedDirKey(root)
+		prevMap := s.synced[rootKey]
+		nextMap := make(map[string]syncedSkillEntry)
+		scope := skillScopeForDir(root)
+
+		entries, err := os.ReadDir(root)
+		if err != nil {
+			for docID := range prevMap {
+				toDelete = append(toDelete, docID)
+			}
+			delete(s.synced, rootKey)
+			continue
+		}
+
+		for _, e := range entries {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if !isSkillDirEntry(root, e) {
+				continue
+			}
+			skillPath := filepath.Join(root, e.Name(), "SKILL.md")
+			info, err := os.Stat(skillPath)
+			if err != nil || info.IsDir() {
+				continue
+			}
+			modNS := info.ModTime().UnixNano()
+			size := info.Size()
+
+			// Fast path: check if cached entry matching this path & stat is still valid.
+			var matchedPrev *syncedSkillEntry
+			for _, prev := range prevMap {
+				if prev.path == skillPath && prev.modUnixNS == modNS && prev.size == size && prev.embedded == wantEmb {
+					p := prev
+					matchedPrev = &p
+					break
+				}
+			}
+			if matchedPrev != nil {
+				nextMap[matchedPrev.docID] = *matchedPrev
+				continue
+			}
+
+			raw, err := os.ReadFile(skillPath)
+			if err != nil {
+				continue
+			}
+			name, desc, body := parseSkillDocument(string(raw), e.Name())
+			docID := skillDocID(root, name)
+			entry := syncedSkillEntry{
+				docID:     docID,
+				name:      name,
+				desc:      desc,
+				path:      skillPath,
+				modUnixNS: modNS,
+				size:      size,
+				embedded:  wantEmb,
+			}
+			indexText := buildSkillIndexText(name, desc, body)
+			var vec []float32
+			if emb != nil && indexText != "" {
+				if _, _, v, embErr := emb.EmbedDocument(ctx, indexText); embErr == nil && len(v) > 0 {
+					vec = v
+				} else {
+					entry.embedded = false
+				}
+			}
+			nextMap[docID] = entry
+			toUpsert = append(toUpsert, storage.SearchDocument{
+				ID:         docID,
+				EntityType: SkillEntityType,
+				Scope:      scope,
+				Text:       indexText,
+				OccurredAt: modNS / int64(time.Millisecond),
+				Revision:   modNS,
+				Vector:     vec,
+			})
+		}
+
+		for docID := range prevMap {
+			if _, stillPresent := nextMap[docID]; !stillPresent {
+				toDelete = append(toDelete, docID)
+			}
+		}
+		if len(nextMap) == 0 {
+			delete(s.synced, rootKey)
+		} else {
+			s.synced[rootKey] = nextMap
+		}
+	}
+
+	if len(toUpsert) > 0 {
+		if err := s.search.UpsertBatch(ctx, toUpsert); err != nil {
+			return err
+		}
+	}
+	for _, docID := range toDelete {
+		if err := s.search.Delete(ctx, SkillEntityType, docID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *SkillStore) CollectGlobalDocs(ctx context.Context) []storage.SearchDocument {
+	if s == nil {
+		return nil
+	}
+	emb := s.currentEmbedder()
+	var docs []storage.SearchDocument
+	for _, root := range skillDirsForWorkDir(s.dirs, "") {
+		if ctx.Err() != nil {
+			return docs
+		}
+		entries, err := os.ReadDir(root)
+		if err != nil {
+			continue
+		}
+		scope := skillScopeForDir(root)
+		for _, e := range entries {
+			if ctx.Err() != nil {
+				return docs
+			}
+			if !isSkillDirEntry(root, e) {
+				continue
+			}
+			skillPath := filepath.Join(root, e.Name(), "SKILL.md")
+			info, err := os.Stat(skillPath)
+			if err != nil || info.IsDir() {
+				continue
+			}
+			raw, err := os.ReadFile(skillPath)
+			if err != nil {
+				continue
+			}
+			name, desc, body := parseSkillDocument(string(raw), e.Name())
+			indexText := buildSkillIndexText(name, desc, body)
+			var vec []float32
+			if emb != nil && indexText != "" {
+				if _, _, v, embErr := emb.EmbedDocument(ctx, indexText); embErr == nil && len(v) > 0 {
+					vec = v
+				}
+			}
+			modNS := info.ModTime().UnixNano()
+			docs = append(docs, storage.SearchDocument{
+				ID:         skillDocID(root, name),
+				EntityType: SkillEntityType,
+				Scope:      scope,
+				Text:       indexText,
+				OccurredAt: modNS / int64(time.Millisecond),
+				Revision:   modNS,
+				Vector:     vec,
+			})
+		}
+	}
+	return docs
+}
+
+func (s *SkillStore) SearchSkills(ctx context.Context, workDir, query string, limit int) []SkillHit {
+	if s == nil {
+		return []SkillHit{}
+	}
+	q := strings.TrimSpace(query)
+	if q == "" {
+		all := s.ListSkillsForWorkDir(workDir)
+		if limit > 0 && len(all) > limit {
+			all = all[:limit]
+		}
+		hits := make([]SkillHit, len(all))
+		for i, sk := range all {
+			hits[i] = SkillHit{SkillSummary: sk}
+		}
+		return hits
+	}
+
+	roots := skillDirsForWorkDir(s.dirs, workDir)
+	seenNames := make(map[string]struct{})
+	activeList := make([]SkillSummary, 0)
+	activeByDocID := make(map[string]SkillSummary)
+	scopes := make([]string, 0, len(roots))
+	for _, root := range roots {
+		scopes = append(scopes, skillScopeForDir(root))
+		entries, err := os.ReadDir(root)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if !isSkillDirEntry(root, e) {
+				continue
+			}
+			skillPath := filepath.Join(root, e.Name(), "SKILL.md")
+			raw, err := os.ReadFile(skillPath)
+			if err != nil {
+				continue
+			}
+			name, desc := parseSkillFrontmatter(string(raw), e.Name())
+			key := strings.ToLower(name)
+			if _, dup := seenNames[key]; dup {
+				continue
+			}
+			seenNames[key] = struct{}{}
+			sk := SkillSummary{
+				Name:        name,
+				Description: desc,
+				Path:        skillPath,
+			}
+			activeList = append(activeList, sk)
+			activeByDocID[skillDocID(root, name)] = sk
+		}
+	}
+	if len(activeList) == 0 {
+		return []SkillHit{}
+	}
+
+	byName := make(map[string]SkillHit)
+	if s.search != nil {
+		_ = s.syncRoots(ctx, roots)
+
+		mode := "lexical"
+		var vec []float32
+		if emb := s.currentEmbedder(); emb != nil {
+			if v, err := emb.EmbedQuery(ctx, q); err == nil && len(v) > 0 {
+				vec = v
+				mode = "hybrid"
+			}
+		}
+		searchLimit := 24
+		if limit > 0 && limit*3 > searchLimit {
+			searchLimit = limit * 3
+		}
+		hits, err := s.search.Search(ctx, storage.SearchQuery{
+			Text:        q,
+			Vector:      vec,
+			Mode:        mode,
+			EntityTypes: []string{SkillEntityType},
+			Scopes:      scopes,
+			Limit:       searchLimit,
+		})
+		if err == nil {
+			for _, h := range hits {
+				sk, ok := activeByDocID[h.ID]
+				if !ok {
+					continue
+				}
+				key := strings.ToLower(sk.Name)
+				prev, exists := byName[key]
+				if !exists || h.Score > prev.Score {
+					byName[key] = SkillHit{SkillSummary: sk, Score: h.Score}
+				}
+			}
+		}
+	}
+
+	needle := strings.ToLower(q)
+	if limit <= 0 || len(byName) < limit {
+		for _, sk := range activeList {
+			key := strings.ToLower(sk.Name)
+			if _, exists := byName[key]; exists {
+				continue
+			}
+			if matchesSkillQuery(sk, needle) {
+				byName[key] = SkillHit{SkillSummary: sk, Score: 0.001}
+			}
+		}
+	}
+
+	out := make([]SkillHit, 0, len(byName))
+	for _, h := range byName {
+		out = append(out, h)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Score != out[j].Score {
+			return out[i].Score > out[j].Score
+		}
+		return out[i].Name < out[j].Name
+	})
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out
 }
 
 func resolveArchiveRoomTitle(ctx context.Context, rdb storage.RDBStore, cache map[string]string, roomID string) string {
@@ -369,28 +885,30 @@ func registerArchiveAndSkillTools(
 
 	r.register(ToolSpec{
 		Name:        "search_skills",
-		Description: "Search available Agent Skills by keyword.",
+		Description: "Search available global (~/.agents/skills, ~/.q/skills) and workspace (.agents/skills, .q/skills) Agent Skills by keyword; call get_skill to read the full SKILL.md.",
 		Source:      domain.ToolSourceBuiltin,
 		Risk:        RiskRead,
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"query": map[string]any{"type": "string"},
+				"limit": map[string]any{"type": "integer"},
 			},
 		},
-		Handler: func(_ context.Context, _ CallContext, argsJSON string) (ToolOutput, error) {
+		Handler: func(ctx context.Context, call CallContext, argsJSON string) (ToolOutput, error) {
+			if skills == nil {
+				return ToolOutput{Content: "skills store unavailable", IsError: true}, nil
+			}
 			var args struct {
 				Query string `json:"query"`
+				Limit int    `json:"limit"`
 			}
 			_ = json.Unmarshal([]byte(argsJSON), &args)
-			needle := strings.ToLower(strings.TrimSpace(args.Query))
-			all := skills.ListSkills()
-			matched := make([]SkillSummary, 0, len(all))
-			for _, sk := range all {
-				if needle == "" || strings.Contains(strings.ToLower(sk.Name), needle) || strings.Contains(strings.ToLower(sk.Description), needle) {
-					matched = append(matched, sk)
-				}
+			limit := args.Limit
+			if limit <= 0 && strings.TrimSpace(args.Query) != "" {
+				limit = 12
 			}
+			matched := skills.SearchSkills(ctx, call.WorkDir, args.Query, limit)
 			out, _ := json.MarshalIndent(matched, "", "  ")
 			return ToolOutput{Content: string(out)}, nil
 		},
@@ -408,7 +926,7 @@ func registerArchiveAndSkillTools(
 			},
 			"required": []string{"name"},
 		},
-		Handler: func(_ context.Context, _ CallContext, argsJSON string) (ToolOutput, error) {
+		Handler: func(_ context.Context, call CallContext, argsJSON string) (ToolOutput, error) {
 			if skills == nil {
 				return ToolOutput{Content: "skills store unavailable", IsError: true}, nil
 			}
@@ -418,11 +936,31 @@ func registerArchiveAndSkillTools(
 			if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
 				return ToolOutput{Content: "invalid args: " + err.Error(), IsError: true}, nil
 			}
-			_, content, err := skills.GetSkill(args.Name)
+			_, content, err := skills.GetSkillForWorkDir(call.WorkDir, args.Name)
 			if err != nil {
 				return ToolOutput{Content: err.Error(), IsError: true}, nil
 			}
 			return ToolOutput{Content: content}, nil
 		},
 	})
+}
+
+func matchesSkillQuery(sk SkillSummary, needle string) bool {
+	if needle == "" {
+		return true
+	}
+	haystack := strings.ToLower(sk.Name + " " + sk.Description)
+	if strings.Contains(haystack, needle) {
+		return true
+	}
+	tokens := strings.Fields(needle)
+	if len(tokens) <= 1 {
+		return false
+	}
+	for _, tok := range tokens {
+		if !strings.Contains(haystack, tok) {
+			return false
+		}
+	}
+	return true
 }

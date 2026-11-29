@@ -322,10 +322,22 @@ func (a *App) runReindex(ctx context.Context) error {
 				}
 			}
 		}
+		if a.skills != nil {
+			for _, doc := range a.skills.CollectGlobalDocs(jobCtx) {
+				select {
+				case <-jobCtx.Done():
+					return jobCtx.Err()
+				case docsCh <- doc:
+				}
+			}
+		}
 		return nil
 	}()
 
 	rebuildErr := <-errCh
+	if rebuildErr == nil && emitErr == nil && a.skills != nil {
+		a.skills.ResetSyncCache()
+	}
 	if rebuildErr != nil && (emitErr == nil || errors.Is(emitErr, context.Canceled)) {
 		return rebuildErr
 	}
