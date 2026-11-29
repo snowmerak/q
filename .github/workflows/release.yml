@@ -105,9 +105,25 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
-          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $makensis = (Get-Command makensis -ErrorAction SilentlyContinue)?.Source
+          if (-not $makensis) {
             choco install nsis -y
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $candidates = @(
+              (Get-Command makensis -ErrorAction SilentlyContinue)?.Source,
+              "C:\Program Files (x86)\NSIS\makensis.exe",
+              "C:\Program Files\NSIS\makensis.exe",
+              "C:\ProgramData\chocolatey\bin\makensis.exe"
+            ) | Where-Object { $_ -and (Test-Path $_) }
+            $makensis = $candidates | Select-Object -First 1
           }
+          if (-not $makensis) {
+            throw "makensis.exe not found after installation"
+          }
+          (Split-Path -Parent $makensis) | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & $makensis -VERSION
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build CLI & desktop binaries and package
         shell: bash
@@ -145,12 +161,16 @@ jobs:
           if [[ "$GOOS" == "windows" ]]; then
             mkdir -p bin/nsis
             "$(go env GOPATH)/bin/wails3.exe" generate webview2bootstrapper -dir bin/nsis
-            makensis "-DPRODUCT_VERSION=${VERSION}" '-DBINARY_PATH=..\..\bin\q-desktop.exe' '-DOUT_FILE=..\..\dist\Q-'"${VERSION}"'-windows-'"${GOARCH}"'-setup.exe' desktop/packaging/windows-wails.nsi
+            makensis "-DPRODUCT_VERSION=${VERSION}" "-DPRODUCT_ARCH=${GOARCH}" '-DBINARY_PATH=..\..\bin\q-desktop.exe' '-DOUT_FILE=..\..\dist\Q-'"${VERSION}"'-windows-'"${GOARCH}"'-setup.exe' desktop/packaging/windows-wails.nsi
           elif [[ "$GOOS" == "linux" ]]; then
+            nfpm_bin="$(go env GOPATH)/bin/nfpm"
             cp desktop/packaging/nfpm.yaml desktop/packaging/nfpm.release.yaml
             sed -i "s/^version: .*/version: ${VERSION}/" desktop/packaging/nfpm.release.yaml
-            "$(go env GOPATH)/bin/nfpm" pkg -p deb -f desktop/packaging/nfpm.release.yaml -t dist/
-            "$(go env GOPATH)/bin/nfpm" pkg -p rpm -f desktop/packaging/nfpm.release.yaml -t dist/
+            (
+              cd desktop/packaging
+              "$nfpm_bin" pkg -p deb -f nfpm.release.yaml -t ../../dist/
+              "$nfpm_bin" pkg -p rpm -f nfpm.release.yaml -t ../../dist/
+            )
             rm -f desktop/packaging/nfpm.release.yaml
           elif [[ "$GOOS" == "darwin" ]]; then
             mkdir -p dist/Q.app/Contents/MacOS dist/Q.app/Contents/Resources
