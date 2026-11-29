@@ -65,6 +65,15 @@ func (a *App) handleListRooms(w http.ResponseWriter, r *http.Request) {
 	for _, ch := range liveChars {
 		liveAvatars[ch.ID] = ch.AvatarArtifactID
 	}
+	livePersonas, err := a.rdb.Personas().List(r.Context())
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	livePersonaAvatars := make(map[string]string, len(livePersonas))
+	for _, p := range livePersonas {
+		livePersonaAvatars[p.ID] = p.AvatarArtifactID
+	}
 
 	type roomSummary struct {
 		Room    domain.Room         `json:"room"`
@@ -72,6 +81,9 @@ func (a *App) handleListRooms(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]roomSummary, 0, len(rooms))
 	for _, rm := range rooms {
+		if avatarID, ok := livePersonaAvatars[rm.PersonaID]; ok {
+			rm.PersonaSnapshot.AvatarArtifactID = avatarID
+		}
 		members, err := a.rdb.Rooms().ListMembers(r.Context(), rm.ID)
 		if err != nil {
 			writeDomainError(w, err)
@@ -726,6 +738,9 @@ func (a *App) loadRoomDetail(ctx context.Context, roomID string) (roomDetailResp
 	rm, err := a.rdb.Rooms().Get(ctx, roomID)
 	if err != nil {
 		return roomDetailResponse{}, err
+	}
+	if p, err := a.rdb.Personas().Get(ctx, rm.PersonaID); err == nil {
+		rm.PersonaSnapshot.AvatarArtifactID = p.AvatarArtifactID
 	}
 	members, err := a.rdb.Rooms().ListMembers(ctx, roomID)
 	if err != nil {

@@ -13,7 +13,6 @@ import {
   SlidersHorizontal,
   Square,
   Trash2,
-  User,
   X,
   Zap,
 } from "lucide-react";
@@ -146,6 +145,7 @@ export function RoomsView({
   const [editDecisionModel, setEditDecisionModel] = useState<string>("");
 
   const timelineEndRef = useRef<HTMLDivElement | null>(null);
+  const mobileTimelineRef = useRef<HTMLDivElement | null>(null);
   const roomLoadSeqRef = useRef(0);
   const editLoadSeqRef = useRef(0);
 
@@ -430,8 +430,15 @@ export function RoomsView({
   }, [selectedRoomId, client, loadRoomState]);
 
   useEffect(() => {
-    timelineEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    const container =
+      mobileTimelineRef.current ??
+      (timelineEndRef.current?.closest("[data-radix-scroll-area-viewport]") as HTMLElement | null);
+    if (container) {
+      container.scrollTo({ top: container.scrollHeight, behavior: "smooth" });
+    }
   }, [
+    selectedRoomId,
+    mobileView,
     messages.length,
     streaming?.content,
     liveThinking?.content,
@@ -816,10 +823,15 @@ export function RoomsView({
                 <MarkdownContent content={msg.content} tone={isUser ? "inverted" : "default"} />
               </div>
             </div>
-            {isUser && !mobile && (
-              <div className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
-                <User className="h-4 w-4" />
-              </div>
+            {isUser && (
+              <CharacterAvatar
+                name={msg.author_name}
+                avatarArtifactId={detail?.room.persona_snapshot.avatar_artifact_id}
+                mediaUrl={getMediaUrl}
+                fallbackIcon="user"
+                size={mobile ? "sm" : "md"}
+                className="mt-1"
+              />
             )}
           </div>
         );
@@ -904,7 +916,7 @@ export function RoomsView({
   const renderComposer = () => (
     <div
       className={cn(
-        "border-t border-border bg-card/50",
+        "shrink-0 border-t border-border bg-card/50",
         mobile
           ? "px-3 pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))]"
           : "px-5 py-3 bg-card/40",
@@ -1448,7 +1460,7 @@ export function RoomsView({
       <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background">
         {showListScreen ? (
           <>
-            <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-4 py-3">
+            <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-4 pt-[calc(0.75rem+env(safe-area-inset-top))] pb-3">
               <div className="flex min-w-0 items-center gap-2.5">
                 <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary text-sm font-bold text-primary-foreground shadow-xs">
                   Q
@@ -1568,7 +1580,7 @@ export function RoomsView({
           </>
         ) : (
           <>
-            <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-card/60 px-2.5 py-2.5">
+            <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-card/60 px-2.5 pt-[calc(0.625rem+env(safe-area-inset-top))] pb-2.5">
               <div className="flex min-w-0 flex-1 items-center gap-1.5">
                 <Button
                   type="button"
@@ -1641,7 +1653,10 @@ export function RoomsView({
               </div>
             ) : (
               <>
-                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3">
+                <div
+                  ref={mobileTimelineRef}
+                  className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3"
+                >
                   {renderTimelineContent()}
                 </div>
                 {renderComposer()}

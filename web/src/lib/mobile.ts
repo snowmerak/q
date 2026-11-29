@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 
 export const MOBILE_MEDIA_QUERY = "(max-width: 767px)";
 
@@ -53,4 +53,56 @@ export function useIsMobileWeb(): boolean {
   }, []);
 
   return isMobile;
+}
+
+export function computeVisualViewportStyle(
+  height: number,
+  offsetTop: number,
+): CSSProperties | undefined {
+  if (!Number.isFinite(height) || height <= 0) return undefined;
+  return {
+    top: `${Math.max(0, Math.round(Number.isFinite(offsetTop) ? offsetTop : 0))}px`,
+    height: `${Math.round(height)}px`,
+  };
+}
+
+export function useMobileViewportStyle(enabled: boolean): CSSProperties | undefined {
+  const readStyle = (): CSSProperties | undefined => {
+    if (!enabled || typeof window === "undefined" || !window.visualViewport) return undefined;
+    return computeVisualViewportStyle(
+      window.visualViewport.height,
+      window.visualViewport.offsetTop,
+    );
+  };
+
+  const [style, setStyle] = useState<CSSProperties | undefined>(readStyle);
+
+  useEffect(() => {
+    if (!enabled || typeof window === "undefined" || !window.visualViewport) {
+      setStyle(undefined);
+      return;
+    }
+    const vv = window.visualViewport;
+    const sync = () => {
+      setStyle(computeVisualViewportStyle(vv.height, vv.offsetTop));
+    };
+    const handleResize = () => {
+      const tag = document.activeElement?.tagName;
+      if (tag !== "TEXTAREA" && tag !== "INPUT" && vv.offsetTop > 0) {
+        window.scrollTo(0, 0);
+      }
+      sync();
+    };
+    sync();
+    vv.addEventListener("resize", handleResize);
+    vv.addEventListener("scroll", sync);
+    window.addEventListener("orientationchange", handleResize);
+    return () => {
+      vv.removeEventListener("resize", handleResize);
+      vv.removeEventListener("scroll", sync);
+      window.removeEventListener("orientationchange", handleResize);
+    };
+  }, [enabled]);
+
+  return style;
 }

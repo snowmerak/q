@@ -35,6 +35,84 @@ function cleanPersonaCharacterProfile(
   return { first_impression: firstImpression || undefined, settings: settings || undefined };
 }
 
+function ProfilePhotoField({
+  labelName,
+  avatarArtifactId,
+  savedAvatarArtifactId,
+  mediaUrl,
+  fallbackIcon,
+  uploading,
+  disabled,
+  saveHint,
+  onUploadFile,
+  onRemove,
+}: {
+  labelName: string;
+  avatarArtifactId: string;
+  savedAvatarArtifactId: string;
+  mediaUrl: (artifactId: string) => string;
+  fallbackIcon: "bot" | "user";
+  uploading: boolean;
+  disabled: boolean;
+  saveHint: string;
+  onUploadFile: (e: ChangeEvent<HTMLInputElement>) => void;
+  onRemove: () => void;
+}) {
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  return (
+    <div className="space-y-1.5">
+      <div className="text-sm font-medium">Profile Photo</div>
+      <div className="flex items-center gap-3">
+        <CharacterAvatar
+          name={labelName}
+          avatarArtifactId={avatarArtifactId}
+          mediaUrl={mediaUrl}
+          fallbackIcon={fallbackIcon}
+          size="lg"
+        />
+        <div className="space-y-1.5">
+          <input
+            ref={inputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            hidden
+            onChange={onUploadFile}
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={disabled}
+              onClick={() => inputRef.current?.click()}
+            >
+              {uploading
+                ? "Uploading…"
+                : avatarArtifactId
+                  ? "Change Photo"
+                  : "Upload Photo"}
+            </Button>
+            {avatarArtifactId && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={disabled}
+                onClick={onRemove}
+              >
+                Remove
+              </Button>
+            )}
+          </div>
+          {avatarArtifactId !== savedAvatarArtifactId && (
+            <p className="text-xs text-muted-foreground">{saveHint}</p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function CharactersView({ client }: { client: QClient }) {
   const [characters, setCharacters] = useState<Character[]>([]);
   const [personas, setPersonas] = useState<Persona[]>([]);
@@ -50,7 +128,6 @@ export function CharactersView({ client }: { client: QClient }) {
   const [charAvatarArtifactId, setCharAvatarArtifactId] = useState("");
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [savingCharacter, setSavingCharacter] = useState(false);
-  const avatarInputRef = useRef<HTMLInputElement | null>(null);
   const characterSelection = useRef(0);
   const [personality, setPersonality] = useState("");
   const [background, setBackground] = useState("");
@@ -67,6 +144,10 @@ export function CharactersView({ client }: { client: QClient }) {
 
   // Persona form
   const [personaName, setPersonaName] = useState("");
+  const [personaAvatarArtifactId, setPersonaAvatarArtifactId] = useState("");
+  const [uploadingPersonaAvatar, setUploadingPersonaAvatar] = useState(false);
+  const [savingPersona, setSavingPersona] = useState(false);
+  const personaSelection = useRef(0);
   const [personaDesc, setPersonaDesc] = useState("");
   const [personaDefault, setPersonaDefault] = useState(false);
   const [personaVersion, setPersonaVersion] = useState<number>(1);
@@ -147,7 +228,9 @@ export function CharactersView({ client }: { client: QClient }) {
   };
 
   const selectPersona = (p: Persona | null) => {
+    personaSelection.current++;
     setBanner("");
+    setPersonaAvatarArtifactId(p?.avatar_artifact_id ?? "");
     setPersonaCharProfiles({ ...p?.character_profiles });
     setSelectedProfileCharId(characters[0]?.id ?? "");
     if (!p) {
@@ -165,7 +248,13 @@ export function CharactersView({ client }: { client: QClient }) {
     setPersonaVersion(p.version);
   };
 
-  const handleAvatarFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+  const uploadAvatarPhoto = async (
+    e: ChangeEvent<HTMLInputElement>,
+    selectionRef: { current: number },
+    setUploading: (busy: boolean) => void,
+    setArtifactId: (id: string) => void,
+    entityLabel: string,
+  ) => {
     const input = e.target;
     const file = input.files?.[0];
     if (!file) return;
@@ -175,21 +264,21 @@ export function CharactersView({ client }: { client: QClient }) {
       return;
     }
 
-    const selection = characterSelection.current;
-    setUploadingAvatar(true);
+    const selection = selectionRef.current;
+    setUploading(true);
     setBanner("");
     try {
       const res = await client.uploadMedia(file);
-      if (characterSelection.current === selection) {
-        setCharAvatarArtifactId(res.artifact_id);
-        setBanner("Profile photo uploaded. Save character to apply.");
+      if (selectionRef.current === selection) {
+        setArtifactId(res.artifact_id);
+        setBanner(`Profile photo uploaded. Save ${entityLabel} to apply.`);
       }
     } catch (err) {
-      if (characterSelection.current === selection) {
+      if (selectionRef.current === selection) {
         setBanner(err instanceof Error ? err.message : "Failed to upload profile photo.");
       }
     } finally {
-      setUploadingAvatar(false);
+      setUploading(false);
       input.value = "";
     }
   };
@@ -280,10 +369,12 @@ export function CharactersView({ client }: { client: QClient }) {
     const cleanedProfiles = Object.fromEntries(entries);
     const payload = {
       name: personaName.trim(),
+      avatar_artifact_id: personaAvatarArtifactId,
       description: personaDesc,
       is_default: personaDefault,
       character_profiles: cleanedProfiles,
     };
+    setSavingPersona(true);
     try {
       if (selectedPersonaId === "__new__") {
         const created = await client.createPersona(payload);
@@ -300,6 +391,8 @@ export function CharactersView({ client }: { client: QClient }) {
       setBanner("Saved persona.");
     } catch (err) {
       setBanner(err instanceof QAPIError ? `${err.code}: ${err.message}` : "Failed to save persona");
+    } finally {
+      setSavingPersona(false);
     }
   };
 
@@ -315,8 +408,10 @@ export function CharactersView({ client }: { client: QClient }) {
   };
 
   const selectedChar = characters.find((character) => character.id === selectedCharId);
+  const selectedPersona = personas.find((persona) => persona.id === selectedPersonaId);
   const getMediaUrl = (id: string) => client.mediaUrl(id);
   const photoControlsDisabled = uploadingAvatar || savingCharacter;
+  const personaPhotoControlsDisabled = uploadingPersonaAvatar || savingPersona;
 
   return (
     <div className="flex-1 overflow-auto p-6">
@@ -401,58 +496,29 @@ export function CharactersView({ client }: { client: QClient }) {
                   )}
                 </CardHeader>
                 <CardContent className="space-y-4">
-                  <div className="space-y-1.5">
-                    <div className="text-sm font-medium">Profile Photo</div>
-                    <div className="flex items-center gap-3">
-                      <CharacterAvatar
-                        name={charName || "Character"}
-                        avatarArtifactId={charAvatarArtifactId}
-                        mediaUrl={getMediaUrl}
-                        size="lg"
-                      />
-                      <div className="space-y-1.5">
-                        <input
-                          ref={avatarInputRef}
-                          type="file"
-                          accept="image/png,image/jpeg,image/webp,image/gif"
-                          hidden
-                          onChange={(e) => void handleAvatarFileChange(e)}
-                        />
-                        <div className="flex flex-wrap items-center gap-2">
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            disabled={photoControlsDisabled}
-                            onClick={() => avatarInputRef.current?.click()}
-                          >
-                            {uploadingAvatar
-                              ? "Uploading…"
-                              : charAvatarArtifactId
-                                ? "Change Photo"
-                                : "Upload Photo"}
-                          </Button>
-                          {charAvatarArtifactId && (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="ghost"
-                              disabled={photoControlsDisabled}
-                              onClick={() => {
-                                setCharAvatarArtifactId("");
-                                setBanner("");
-                              }}
-                            >
-                              Remove
-                            </Button>
-                          )}
-                        </div>
-                        {charAvatarArtifactId !== (selectedChar?.avatar_artifact_id ?? "") && (
-                          <p className="text-xs text-muted-foreground">Save to apply photo changes.</p>
-                        )}
-                      </div>
-                    </div>
-                  </div>
+                  <ProfilePhotoField
+                    labelName={charName || "Character"}
+                    avatarArtifactId={charAvatarArtifactId}
+                    savedAvatarArtifactId={selectedChar?.avatar_artifact_id ?? ""}
+                    mediaUrl={getMediaUrl}
+                    fallbackIcon="bot"
+                    uploading={uploadingAvatar}
+                    disabled={photoControlsDisabled}
+                    saveHint="Save to apply photo changes."
+                    onUploadFile={(e) =>
+                      void uploadAvatarPhoto(
+                        e,
+                        characterSelection,
+                        setUploadingAvatar,
+                        setCharAvatarArtifactId,
+                        "character",
+                      )
+                    }
+                    onRemove={() => {
+                      setCharAvatarArtifactId("");
+                      setBanner("");
+                    }}
+                  />
                   <div className="space-y-1.5">
                     <Label htmlFor="char-name">Name</Label>
                     <Input
@@ -656,14 +722,21 @@ export function CharactersView({ client }: { client: QClient }) {
                     <div
                       key={p.id}
                       className={cn(
-                        "rounded-md px-3 py-2 text-sm cursor-pointer transition-colors",
+                        "flex items-center gap-2 rounded-md px-3 py-2 text-sm cursor-pointer transition-colors",
                         selectedPersonaId === p.id
                           ? "bg-primary/12 font-medium text-foreground"
                           : "hover:bg-accent text-muted-foreground",
                       )}
                       onClick={() => selectPersona(p)}
                     >
-                      <div className="flex items-center justify-between gap-2">
+                      <CharacterAvatar
+                        name={p.name}
+                        avatarArtifactId={p.avatar_artifact_id}
+                        mediaUrl={getMediaUrl}
+                        fallbackIcon="user"
+                        size="sm"
+                      />
+                      <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
                         <span className="truncate">{p.name}</span>
                         {p.is_default && <Badge variant="secondary">default</Badge>}
                       </div>
@@ -683,13 +756,41 @@ export function CharactersView({ client }: { client: QClient }) {
                     </CardDescription>
                   </div>
                   {selectedPersonaId !== "__new__" && (
-                    <Button size="sm" variant="destructive" onClick={() => void deletePersona()}>
+                    <Button
+                      size="sm"
+                      variant="destructive"
+                      disabled={personaPhotoControlsDisabled}
+                      onClick={() => void deletePersona()}
+                    >
                       <Trash2 className="h-4 w-4" />
                       Delete
                     </Button>
                   )}
                 </CardHeader>
                 <CardContent className="space-y-4">
+                  <ProfilePhotoField
+                    labelName={personaName || "Persona"}
+                    avatarArtifactId={personaAvatarArtifactId}
+                    savedAvatarArtifactId={selectedPersona?.avatar_artifact_id ?? ""}
+                    mediaUrl={getMediaUrl}
+                    fallbackIcon="user"
+                    uploading={uploadingPersonaAvatar}
+                    disabled={personaPhotoControlsDisabled}
+                    saveHint="Save to apply photo changes."
+                    onUploadFile={(e) =>
+                      void uploadAvatarPhoto(
+                        e,
+                        personaSelection,
+                        setUploadingPersonaAvatar,
+                        setPersonaAvatarArtifactId,
+                        "persona",
+                      )
+                    }
+                    onRemove={() => {
+                      setPersonaAvatarArtifactId("");
+                      setBanner("");
+                    }}
+                  />
                   <div className="space-y-1.5">
                     <Label htmlFor="p-name">Name</Label>
                     <Input
@@ -793,7 +894,7 @@ export function CharactersView({ client }: { client: QClient }) {
                     )}
                   </section>
                   <div className="flex justify-end">
-                    <Button onClick={() => void savePersona()}>
+                    <Button disabled={personaPhotoControlsDisabled} onClick={() => void savePersona()}>
                       <Save className="h-4 w-4" />
                       {selectedPersonaId === "__new__" ? "Create Persona" : "Save Persona"}
                     </Button>

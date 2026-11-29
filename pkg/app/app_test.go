@@ -924,6 +924,132 @@ func TestMediaAndLiveCharacterAvatar(t *testing.T) {
 	}
 }
 
+func TestLivePersonaAvatar(t *testing.T) {
+	ctx := t.Context()
+	a, err := app.Open(ctx, app.Options{DataDir: t.TempDir(), ListenOverride: "127.0.0.1:0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = a.Close(context.Background()) }()
+
+	h := a.Handler()
+	request := func(method, path string, in any, status int, out any) {
+		t.Helper()
+		var body io.Reader
+		if in != nil {
+			data, err := json.Marshal(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body = bytes.NewReader(data)
+		}
+		req := httptest.NewRequestWithContext(ctx, method, path, body)
+		if in != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != status {
+			t.Fatalf("%s %s returned %d: %s", method, path, rec.Code, rec.Body.String())
+		}
+		if out != nil {
+			if err := json.Unmarshal(rec.Body.Bytes(), out); err != nil {
+				t.Fatalf("%s %s: %v", method, path, err)
+			}
+		}
+	}
+
+	var char domain.Character
+	request(http.MethodPost, "/api/v1/characters", map[string]string{"name": "Aria"}, http.StatusCreated, &char)
+	var persona domain.Persona
+	request(http.MethodPost, "/api/v1/personas", map[string]string{"name": "Player"}, http.StatusCreated, &persona)
+
+	type roomDetail struct {
+		Room domain.Room `json:"room"`
+	}
+	createRoom := func(title string) string {
+		t.Helper()
+		var created roomDetail
+		request(http.MethodPost, "/api/v1/rooms", map[string]any{
+			"title":         title,
+			"persona_id":    persona.ID,
+			"character_ids": []string{char.ID},
+		}, http.StatusCreated, &created)
+		return created.Room.ID
+	}
+	roomID := createRoom("Studio")
+
+	var upload bytes.Buffer
+	writer := multipart.NewWriter(&upload)
+	part, err := writer.CreateFormFile("file", "persona.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := png.Encode(part, image.NewNRGBA(image.Rect(0, 0, 1, 1))); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/media", &upload)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("upload returned %d: %s", rec.Code, rec.Body.String())
+	}
+	var media struct {
+		ArtifactID string `json:"artifact_id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &media); err != nil || media.ArtifactID == "" {
+		t.Fatalf("invalid upload response: %s", rec.Body.String())
+	}
+
+	personaPath := "/api/v1/personas/" + persona.ID
+	patchAvatar := func(avatarID string) {
+		t.Helper()
+		request(http.MethodPatch, personaPath, map[string]any{
+			"expected_version":   persona.Version,
+			"avatar_artifact_id": avatarID,
+		}, http.StatusOK, &persona)
+	}
+	checkAvatars := func(want map[string]string) {
+		t.Helper()
+		var list struct {
+			Items []roomDetail `json:"items"`
+		}
+		request(http.MethodGet, "/api/v1/rooms", nil, http.StatusOK, &list)
+		if len(list.Items) != len(want) {
+			t.Fatalf("unexpected room list: %+v", list.Items)
+		}
+		for _, item := range list.Items {
+			avatarID, ok := want[item.Room.ID]
+			if !ok {
+				t.Fatalf("unexpected room %s", item.Room.ID)
+			}
+			roomPath := "/api/v1/rooms/" + item.Room.ID
+			var detail roomDetail
+			request(http.MethodGet, roomPath, nil, http.StatusOK, &detail)
+			for path, got := range map[string]string{
+				"/api/v1/rooms": item.Room.PersonaSnapshot.AvatarArtifactID,
+				roomPath:        detail.Room.PersonaSnapshot.AvatarArtifactID,
+			} {
+				if got != avatarID {
+					t.Errorf("%s: room %s persona avatar = %q, want %q", path, item.Room.ID, got, avatarID)
+				}
+			}
+		}
+	}
+
+	patchAvatar(media.ArtifactID)
+	checkAvatars(map[string]string{roomID: media.ArtifactID})
+	roomWithSnapshot := createRoom("Gallery")
+	patchAvatar("")
+	checkAvatars(map[string]string{roomID: "", roomWithSnapshot: ""})
+	request(http.MethodDelete, personaPath, nil, http.StatusNoContent, nil)
+	checkAvatars(map[string]string{roomID: "", roomWithSnapshot: media.ArtifactID})
+}
+
 func TestPersonaCharacterProfiles(t *testing.T) {
 	ctx := t.Context()
 	a, err := app.Open(ctx, app.Options{DataDir: t.TempDir(), ListenOverride: "127.0.0.1:0"})

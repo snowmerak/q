@@ -7,7 +7,7 @@ import { CharactersView } from "@/features/characters/CharactersView";
 import { KnowledgeView } from "@/features/knowledge/KnowledgeView";
 import { RoomsView } from "@/features/rooms/RoomsView";
 import { SettingsView } from "@/features/settings/SettingsView";
-import { useIsMobileWeb } from "@/lib/mobile";
+import { useIsMobileWeb, useMobileViewportStyle } from "@/lib/mobile";
 import { cn } from "@/lib/utils";
 
 type NavSection = "rooms" | "characters" | "knowledge" | "settings";
@@ -15,6 +15,7 @@ type NavSection = "rooms" | "characters" | "knowledge" | "settings";
 function WorkspaceShell() {
   const client = useMemo(() => new QClient(), []);
   const isMobileWeb = useIsMobileWeb();
+  const mobileViewportStyle = useMobileViewportStyle(isMobileWeb);
   const [section, setSection] = useState<NavSection>("rooms");
   const [healthy, setHealthy] = useState<boolean | null>(null);
 
@@ -46,7 +47,13 @@ function WorkspaceShell() {
   const activeSection: NavSection = isMobileWeb ? "rooms" : section;
 
   return (
-    <div className="flex h-dvh w-screen overflow-hidden bg-background text-foreground">
+    <div
+      className={cn(
+        "fixed inset-x-0 flex overflow-hidden bg-background text-foreground",
+        mobileViewportStyle ? "" : "inset-y-0",
+      )}
+      style={mobileViewportStyle}
+    >
       {!isMobileWeb && (
         <nav className="flex w-16 shrink-0 flex-col items-center justify-between border-r border-border bg-card py-4">
           <div className="flex flex-col items-center gap-3">

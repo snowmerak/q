@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Bot } from "lucide-react";
+import { Bot, User } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const sizes = {
@@ -13,25 +13,31 @@ export function CharacterAvatar({
   name,
   avatarArtifactId,
   mediaUrl = (id) => `/api/v1/media/${encodeURIComponent(id)}`,
+  fallbackIcon = "bot",
   size = "md",
   className,
 }: {
   name: string;
   avatarArtifactId?: string;
   mediaUrl?: (artifactId: string) => string;
+  fallbackIcon?: "bot" | "user";
   size?: keyof typeof sizes;
   className?: string;
 }) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const src = avatarArtifactId ? mediaUrl(avatarArtifactId) : "";
   const showPhoto = src && failedSrc !== src;
+  const FallbackIcon = fallbackIcon === "user" ? User : Bot;
 
   return (
     <span
       className={cn(
         "block shrink-0 overflow-hidden rounded-full",
         sizes[size].container,
-        !showPhoto && "flex items-center justify-center bg-secondary text-secondary-foreground",
+        !showPhoto &&
+          (fallbackIcon === "user"
+            ? "flex items-center justify-center bg-primary/15 text-primary"
+            : "flex items-center justify-center bg-secondary text-secondary-foreground"),
         className,
       )}
     >
@@ -43,7 +49,7 @@ export function CharacterAvatar({
           onError={() => setFailedSrc(src)}
         />
       ) : (
-        <Bot aria-hidden="true" className={sizes[size].icon} />
+        <FallbackIcon aria-hidden="true" className={sizes[size].icon} />
       )}
     </span>
   );

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isMobileRoutePath, isMobileUIModeValue } from "./mobile";
+import { computeVisualViewportStyle, isMobileRoutePath, isMobileUIModeValue } from "./mobile";
 
 describe("isMobileRoutePath", () => {
   it("matches explicit mobile routes", () => {
@@ -26,5 +26,24 @@ describe("isMobileUIModeValue", () => {
     expect(isMobileUIModeValue("desktop")).toBe(false);
     expect(isMobileUIModeValue(null)).toBe(false);
     expect(isMobileUIModeValue(undefined)).toBe(false);
+  });
+});
+
+describe("computeVisualViewportStyle", () => {
+  it("returns rounded height and clamped offsetTop", () => {
+    expect(computeVisualViewportStyle(742.6, 12.4)).toEqual({
+      top: "12px",
+      height: "743px",
+    });
+    expect(computeVisualViewportStyle(600, -18)).toEqual({
+      top: "0px",
+      height: "600px",
+    });
+  });
+
+  it("returns undefined for non-positive or non-finite height", () => {
+    expect(computeVisualViewportStyle(0, 0)).toBeUndefined();
+    expect(computeVisualViewportStyle(-10, 0)).toBeUndefined();
+    expect(computeVisualViewportStyle(Number.NaN, 0)).toBeUndefined();
   });
 });
