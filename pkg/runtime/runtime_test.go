@@ -322,81 +322,108 @@ func TestTurnRetryFromCheckpointAndCompaction(t *testing.T) {
 }
 
 func TestRetryTurnRejectsSupersededTurn(t *testing.T) {
-	var completions atomic.Int32
-	memoryCall := make(chan struct{}, 1)
-	eng, rdb, roomID := newRuntimeFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/v1/models":
-			_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"chat-1"}]}`)
-		case "/v1/chat/completions":
-			call := completions.Add(1)
-			var req struct {
-				Stream bool `json:"stream"`
-			}
-			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-				t.Errorf("decode completion request: %v", err)
-				http.Error(w, "invalid request", http.StatusBadRequest)
-				return
-			}
-			if !req.Stream {
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = io.WriteString(w, `{"choices":[{"index":0,"message":{"role":"assistant","content":"[]"}}]}`)
-				select {
-				case memoryCall <- struct{}{}:
+	for _, scenario := range []struct {
+		name   string
+		status domain.TurnStatus
+	}{
+		{name: "failed", status: domain.TurnStatusFailed},
+		{name: "orphan_running", status: domain.TurnStatusRunning},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			var completions atomic.Int32
+			memoryCall := make(chan struct{}, 1)
+			eng, rdb, roomID := newRuntimeFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v1/models":
+					_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"chat-1"}]}`)
+				case "/v1/chat/completions":
+					call := completions.Add(1)
+					var req struct {
+						Stream bool `json:"stream"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+						t.Errorf("decode completion request: %v", err)
+						http.Error(w, "invalid request", http.StatusBadRequest)
+						return
+					}
+					if !req.Stream {
+						w.Header().Set("Content-Type", "application/json")
+						_, _ = io.WriteString(w, `{"choices":[{"index":0,"message":{"role":"assistant","content":"[]"}}]}`)
+						select {
+						case memoryCall <- struct{}{}:
+						default:
+						}
+						return
+					}
+					if call == 1 {
+						http.Error(w, "first turn failed", http.StatusBadGateway)
+						return
+					}
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = io.WriteString(w, `data: {"choices":[{"index":0,"delta":{"content":"Second turn reply"},"finish_reason":"stop"}]}`+"\n\ndata: [DONE]\n\n")
 				default:
+					http.NotFound(w, r)
 				}
-				return
-			}
-			if call == 1 {
-				http.Error(w, "first turn failed", http.StatusBadGateway)
-				return
-			}
-			w.Header().Set("Content-Type", "text/event-stream")
-			_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Second turn reply\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
-		default:
-			http.NotFound(w, r)
-		}
-	}), nil)
+			}), nil)
 
-	ctx := t.Context()
-	events, unsubscribe := eng.Events().Subscribe(roomID, 0)
-	defer unsubscribe()
-	first, err := eng.SubmitTurn(ctx, roomID, runtime.SubmitTurnRequest{RequestID: "turn-1", Text: "First prompt"})
+			ctx := t.Context()
+			events, unsubscribe := eng.Events().Subscribe(roomID, 0)
+			defer unsubscribe()
+			firstReq := runtime.SubmitTurnRequest{RequestID: "turn-1", Text: "First prompt"}
+			first, err := eng.SubmitTurn(ctx, roomID, firstReq)
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitForEvent(t, events, "turn.failed", 5*time.Second)
+			if scenario.status == domain.TurnStatusRunning {
+				// Simulate a persisted running turn with no active room slot.
+				orphan := first.Turn
+				if err := rdb.Turns().Update(ctx, orphan); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := eng.SubmitTurn(ctx, roomID, runtime.SubmitTurnRequest{RequestID: "turn-2", Text: "Second prompt"}); err != nil {
+				t.Fatal(err)
+			}
+			waitForEvent(t, events, "turn.completed", 5*time.Second)
+			select {
+			case <-memoryCall:
+			case <-time.After(5 * time.Second):
+				t.Fatal("timed out waiting for post-commit memory extraction")
+			}
+
+			messagesBefore := countTurnMessages(t, rdb, roomID, first.Turn.ID)
+			callsBefore := completions.Load()
+			if _, err := eng.RetryTurn(ctx, roomID, first.Turn.ID); !errors.Is(err, runtime.ErrTurnNotRetryable) {
+				t.Errorf("RetryTurn returned %v, want ErrTurnNotRetryable", err)
+			}
+			if _, err := eng.SubmitTurn(ctx, roomID, firstReq); !errors.Is(err, runtime.ErrTurnNotRetryable) {
+				t.Errorf("SubmitTurn replay returned %v, want ErrTurnNotRetryable", err)
+			}
+			eng.Close()
+			if callsAfter := completions.Load(); callsAfter != callsBefore {
+				t.Errorf("LLM calls increased from %d to %d after rejected resumption", callsBefore, callsAfter)
+			}
+			if messagesAfter := countTurnMessages(t, rdb, roomID, first.Turn.ID); messagesAfter != messagesBefore {
+				t.Errorf("message count under first turn changed from %d to %d after rejected resumption", messagesBefore, messagesAfter)
+			}
+		})
+	}
+}
+
+func countTurnMessages(t *testing.T, rdb storage.RDBStore, roomID, turnID string) int {
+	t.Helper()
+	messages, err := rdb.Messages().List(t.Context(), roomID, 0, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitForEvent(t, events, "turn.failed", 5*time.Second)
-	if _, err := eng.SubmitTurn(ctx, roomID, runtime.SubmitTurnRequest{RequestID: "turn-2", Text: "Second prompt"}); err != nil {
-		t.Fatal(err)
-	}
-	waitForEvent(t, events, "turn.completed", 5*time.Second)
-	select {
-	case <-memoryCall:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for post-commit memory extraction")
-	}
-
-	before, err := rdb.Messages().List(ctx, roomID, 0, 20)
-	if err != nil || len(before) == 0 {
-		t.Fatalf("expected committed messages before retry, got %d (err=%v)", len(before), err)
-	}
-	callsBefore := completions.Load()
-	if _, err := eng.RetryTurn(ctx, roomID, first.Turn.ID); !errors.Is(err, runtime.ErrTurnNotRetryable) {
-		t.Fatalf("retry of superseded turn returned %v, want ErrTurnNotRetryable", err)
-	}
-	eng.Close()
-	if callsAfter := completions.Load(); callsAfter != callsBefore {
-		t.Errorf("LLM calls increased from %d to %d after rejected retry", callsBefore, callsAfter)
-	}
-	after, err := rdb.Messages().List(ctx, roomID, 0, 20)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, msg := range after {
-		if msg.TurnID == first.Turn.ID && msg.Seq > before[len(before)-1].Seq {
-			t.Errorf("rejected retry appended message %q under first turn", msg.ID)
+	count := 0
+	for _, msg := range messages {
+		if msg.TurnID == turnID {
+			count++
 		}
 	}
+	return count
 }
 
 func TestInterceptStopAndCutIn(t *testing.T) {

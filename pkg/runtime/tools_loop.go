@@ -126,6 +126,9 @@ func (e *Engine) ResolveApproval(ctx context.Context, roomID, invocationID, deci
 	turn.CompletedAt = nil
 
 	err = e.rdb.Tx(ctx, func(tx storage.RDBTx) error {
+		if err := ensureLatestTurnTx(ctx, tx, roomID, turn.ID, ErrNotAwaiting); err != nil {
+			return err
+		}
 		if err := tx.Tools().UpdateInvocation(ctx, inv); err != nil {
 			return err
 		}
@@ -216,6 +219,9 @@ func (e *Engine) ResolveQuestion(ctx context.Context, roomID, questionID, answer
 	turn.CompletedAt = nil
 
 	err = e.rdb.Tx(ctx, func(tx storage.RDBTx) error {
+		if err := ensureLatestTurnTx(ctx, tx, roomID, turn.ID, ErrNotAwaiting); err != nil {
+			return err
+		}
 		if err := tx.Tools().UpdateQuestion(ctx, q); err != nil {
 			return err
 		}

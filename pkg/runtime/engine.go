@@ -216,6 +216,9 @@ func (e *Engine) SubmitTurn(ctx context.Context, roomID string, req SubmitTurnRe
 				if e.hub.IsTurnActive(roomID, t.ID) {
 					return nil
 				}
+				if err := ensureLatestTurnTx(ctx, tx, roomID, turn.ID, ErrTurnNotRetryable); err != nil {
+					return err
+				}
 				if err := e.fenceInterruptedToolsTx(ctx, tx, &turn); err != nil {
 					return err
 				}
@@ -231,7 +234,9 @@ func (e *Engine) SubmitTurn(ctx context.Context, roomID string, req SubmitTurnRe
 				turn.CompletedAt = nil
 				return tx.Turns().Update(ctx, turn)
 			default:
-				// Resume failed/cancelled turn if room slot is free.
+				if err := ensureLatestTurnTx(ctx, tx, roomID, turn.ID, ErrTurnNotRetryable); err != nil {
+					return err
+				}
 				sc, ok := e.hub.StartTurn(roomID, t.ID)
 				if !ok {
 					return ErrRoomBusy
@@ -406,6 +411,17 @@ func (e *Engine) fenceInterruptedToolsTx(ctx context.Context, tx storage.RDBTx, 
 	return nil
 }
 
+func ensureLatestTurnTx(ctx context.Context, tx storage.RDBTx, roomID, turnID string, sentinel error) error {
+	latest, err := tx.Turns().ListByRoom(ctx, roomID, 1)
+	if err != nil {
+		return err
+	}
+	if len(latest) > 0 && latest[0].ID != turnID {
+		return fmt.Errorf("%w: only the latest turn in a room can be resumed", sentinel)
+	}
+	return nil
+}
+
 // RetryTurn resumes the room's latest turn from its saved checkpoint if the turn
 // failed, was cancelled, or is still running after being orphaned.
 func (e *Engine) RetryTurn(ctx context.Context, roomID, turnID string) (domain.Turn, error) {
@@ -443,12 +459,8 @@ func (e *Engine) RetryTurn(ctx context.Context, roomID, turnID string) (domain.T
 	}
 
 	err = e.rdb.Tx(ctx, func(tx storage.RDBTx) error {
-		latest, err := tx.Turns().ListByRoom(ctx, roomID, 1)
-		if err != nil {
+		if err := ensureLatestTurnTx(ctx, tx, roomID, turn.ID, ErrTurnNotRetryable); err != nil {
 			return err
-		}
-		if len(latest) > 0 && latest[0].ID != turn.ID {
-			return fmt.Errorf("%w: only the latest turn in a room can be retried", ErrTurnNotRetryable)
 		}
 		if isOrphanRunning {
 			if err := e.fenceInterruptedToolsTx(ctx, tx, &turn); err != nil {

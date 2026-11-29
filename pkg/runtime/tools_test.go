@@ -2,6 +2,8 @@ package runtime_test
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -28,7 +30,7 @@ func setupToolRuntime(
 	t *testing.T,
 	mode domain.ApprovalMode,
 	upstream http.Handler,
-) (*runtime.Engine, string, string, string) {
+) (*runtime.Engine, storage.RDBStore, string) {
 	t.Helper()
 	srv := httptest.NewServer(upstream)
 	t.Cleanup(srv.Close)
@@ -92,13 +94,13 @@ func setupToolRuntime(
 	eng.SetTools(reg, dir)
 	t.Cleanup(eng.Close)
 
-	return eng, room.ID, workDir, dir
+	return eng, rdb, room.ID
 }
 
 func TestToolLoopBypassRequestApproveRejectAndAskUser(t *testing.T) {
 	// 1. Bypass mode runs read_file and finishes with final bubble.
 	var step atomic.Int32
-	engBypass, roomBypass, _, _ := setupToolRuntime(t, domain.ApprovalBypass, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	engBypass, _, roomBypass := setupToolRuntime(t, domain.ApprovalBypass, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/models":
 			_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"chat-1"}]}`)
@@ -134,7 +136,7 @@ func TestToolLoopBypassRequestApproveRejectAndAskUser(t *testing.T) {
 
 	// 2. Request mode pauses at awaiting_approval, resumes on approve, rejects cleanly on reject.
 	var reqRound atomic.Int32
-	engReq, roomReq, _, _ := setupToolRuntime(t, domain.ApprovalRequest, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	engReq, _, roomReq := setupToolRuntime(t, domain.ApprovalRequest, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/models":
 			_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"chat-1"}]}`)
@@ -190,7 +192,7 @@ func TestToolLoopBypassRequestApproveRejectAndAskUser(t *testing.T) {
 
 	// 3. Request mode reject sends rejection message cleanly to LLM and completes turn.
 	var rejRound atomic.Int32
-	engRej, roomRej, _, _ := setupToolRuntime(t, domain.ApprovalRequest, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	engRej, _, roomRej := setupToolRuntime(t, domain.ApprovalRequest, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/models":
 			_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"chat-1"}]}`)
@@ -230,7 +232,7 @@ func TestToolLoopBypassRequestApproveRejectAndAskUser(t *testing.T) {
 
 func TestIdempotentSubmitWhileAwaitingApprovalOrUserDoesNotDuplicate(t *testing.T) {
 	var round atomic.Int32
-	eng, roomID, _, _ := setupToolRuntime(t, domain.ApprovalRequest, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	eng, _, roomID := setupToolRuntime(t, domain.ApprovalRequest, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/models":
 			_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"chat-1"}]}`)
@@ -307,6 +309,131 @@ func TestIdempotentSubmitWhileAwaitingApprovalOrUserDoesNotDuplicate(t *testing.
 		t.Fatal(err)
 	}
 	waitForEvent(t, ch, "turn.completed", 5*time.Second)
+}
+
+func TestResolveApprovalAndQuestionRejectSupersededTurn(t *testing.T) {
+	for _, scenario := range []struct {
+		name       string
+		toolName   string
+		arguments  string
+		pauseEvent string
+		status     domain.TurnStatus
+	}{
+		{
+			name:       "approval",
+			toolName:   "read_file",
+			arguments:  `{"path":"hello.txt"}`,
+			pauseEvent: "approval.required",
+			status:     domain.TurnStatusAwaitingApproval,
+		},
+		{
+			name:       "question",
+			toolName:   "ask_to_user",
+			arguments:  `{"prompt":"Continue?"}`,
+			pauseEvent: "question.required",
+			status:     domain.TurnStatusAwaitingUser,
+		},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			var completions atomic.Int32
+			memoryCall := make(chan struct{}, 1)
+			eng, rdb, roomID := setupToolRuntime(t, domain.ApprovalRequest, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v1/models":
+					_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"chat-1"}]}`)
+				case "/v1/chat/completions":
+					call := completions.Add(1)
+					body, _ := io.ReadAll(r.Body)
+					if !strings.Contains(string(body), `"stream":true`) {
+						w.Header().Set("Content-Type", "application/json")
+						_, _ = io.WriteString(w, `{"choices":[{"index":0,"message":{"role":"assistant","content":"[]"}}]}`)
+						select {
+						case memoryCall <- struct{}{}:
+						default:
+						}
+						return
+					}
+					w.Header().Set("Content-Type", "text/event-stream")
+					if call == 1 {
+						_, _ = fmt.Fprintf(w, `data: {"choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":%q,"arguments":%q}}]},"finish_reason":"tool_calls"}]}`+"\n\n", scenario.toolName, scenario.arguments)
+					} else {
+						_, _ = io.WriteString(w, `data: {"choices":[{"index":0,"delta":{"content":"Second turn reply"},"finish_reason":"stop"}]}`+"\n\n")
+					}
+					_, _ = io.WriteString(w, "data: [DONE]\n\n")
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+
+			ctx := t.Context()
+			events, unsubscribe := eng.Events().Subscribe(roomID, 0)
+			defer unsubscribe()
+			first, err := eng.SubmitTurn(ctx, roomID, runtime.SubmitTurnRequest{RequestID: "turn-1", Text: "First prompt"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			paused := waitForEvent(t, events, scenario.pauseEvent, 5*time.Second).Data.(map[string]any)
+			turn, err := rdb.Turns().Get(ctx, first.Turn.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if turn.Status != scenario.status {
+				t.Fatalf("first turn status = %s, want %s", turn.Status, scenario.status)
+			}
+
+			if _, err := eng.SubmitTurn(ctx, roomID, runtime.SubmitTurnRequest{RequestID: "turn-2", Text: "Second prompt"}); err != nil {
+				t.Fatal(err)
+			}
+			waitForEvent(t, events, "turn.completed", 5*time.Second)
+			select {
+			case <-memoryCall:
+			case <-time.After(5 * time.Second):
+				t.Fatal("timed out waiting for post-commit memory extraction")
+			}
+
+			messagesBefore := countTurnMessages(t, rdb, roomID, turn.ID)
+			callsBefore := completions.Load()
+			switch scenario.name {
+			case "approval":
+				inv := paused["invocation"].(domain.ToolInvocation)
+				if inv.TurnID != turn.ID || inv.Status != domain.ToolStatusPendingApproval {
+					t.Fatalf("expected pending approval for first turn, got %+v", inv)
+				}
+				if _, err := eng.ResolveApproval(ctx, roomID, inv.ID, "approve", ""); !errors.Is(err, runtime.ErrNotAwaiting) {
+					t.Errorf("ResolveApproval returned %v, want ErrNotAwaiting", err)
+				}
+				stored, err := rdb.Tools().GetInvocation(ctx, inv.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if stored.Status != domain.ToolStatusPendingApproval {
+					t.Errorf("invocation status = %s, want %s", stored.Status, domain.ToolStatusPendingApproval)
+				}
+			case "question":
+				q := paused["question"].(domain.UserQuestion)
+				if q.TurnID != turn.ID || q.Status != domain.QuestionStatusPending {
+					t.Fatalf("expected pending question for first turn, got %+v", q)
+				}
+				if _, err := eng.ResolveQuestion(ctx, roomID, q.ID, "answer"); !errors.Is(err, runtime.ErrNotAwaiting) {
+					t.Errorf("ResolveQuestion returned %v, want ErrNotAwaiting", err)
+				}
+				stored, err := rdb.Tools().GetQuestion(ctx, q.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if stored.Status != domain.QuestionStatusPending {
+					t.Errorf("question status = %s, want %s", stored.Status, domain.QuestionStatusPending)
+				}
+			}
+			eng.Close()
+			if callsAfter := completions.Load(); callsAfter != callsBefore {
+				t.Errorf("LLM calls increased from %d to %d after rejected resolution", callsBefore, callsAfter)
+			}
+			if messagesAfter := countTurnMessages(t, rdb, roomID, turn.ID); messagesAfter != messagesBefore {
+				t.Errorf("message count under first turn changed from %d to %d after rejected resolution", messagesBefore, messagesAfter)
+			}
+		})
+	}
 }
 
 func TestAppendOnlyPromptPrefixAndCompactionEpoch(t *testing.T) {
