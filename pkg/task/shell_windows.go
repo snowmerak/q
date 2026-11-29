@@ -5,14 +5,34 @@ package task
 import (
 	"os/exec"
 	"strconv"
+	"syscall"
 )
 
-func configureShellCmd(_ *exec.Cmd) {}
+const createNoWindow uint32 = 0x08000000
+
+func hideSubprocessWindow(cmd *exec.Cmd) {
+	if cmd == nil {
+		return
+	}
+	attr := &syscall.SysProcAttr{}
+	if cmd.SysProcAttr != nil {
+		*attr = *cmd.SysProcAttr
+	}
+	attr.HideWindow = true
+	attr.CreationFlags |= createNoWindow
+	cmd.SysProcAttr = attr
+}
+
+func configureShellCmd(cmd *exec.Cmd) {
+	hideSubprocessWindow(cmd)
+}
 
 func killProcessTree(cmd *exec.Cmd) {
 	if cmd == nil || cmd.Process == nil {
 		return
 	}
-	_ = exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(cmd.Process.Pid)).Run()
+	kill := exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(cmd.Process.Pid))
+	hideSubprocessWindow(kill)
+	_ = kill.Run()
 	_ = cmd.Process.Kill()
 }

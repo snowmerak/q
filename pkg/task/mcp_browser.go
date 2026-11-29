@@ -109,6 +109,7 @@ func connectMCPServer(ctx context.Context, srv config.MCPServerConfig) (*mcp.Cli
 	switch srv.Transport {
 	case "stdio":
 		cmd := exec.Command(srv.Command, srv.Args...)
+		hideSubprocessWindow(cmd)
 		if len(srv.Env) > 0 {
 			env := os.Environ()
 			for k, v := range srv.Env {
@@ -273,6 +274,7 @@ func defaultBrowserRunner(ctx context.Context, command string, args []string) (s
 	runCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(runCtx, command, args...)
+	hideSubprocessWindow(cmd)
 	var buf bytes.Buffer
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf
