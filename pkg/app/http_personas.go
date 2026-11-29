@@ -1,10 +1,12 @@
 package app
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
 	"github.com/snowmerak/q/v2/pkg/domain"
+	"github.com/snowmerak/q/v2/pkg/storage"
 )
 
 type personaInput struct {
@@ -201,53 +203,66 @@ func (a *App) handlePatchCharacter(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_input", "invalid approval_policy_override", false, nil)
 		return
 	}
-	cur, err := a.rdb.Characters().Get(r.Context(), id)
-	if err != nil {
-		writeDomainError(w, err)
-		return
-	}
-	if cur.Version != *patch.ExpectedVersion {
-		writeError(w, http.StatusConflict, "version_conflict", "character version mismatch", false, nil)
-		return
-	}
-	if patch.Name != nil {
-		name := strings.TrimSpace(*patch.Name)
-		if name == "" {
-			writeError(w, http.StatusBadRequest, "invalid_input", "character name cannot be empty", false, nil)
-			return
+	errVersionMismatch := errors.New("character version mismatch")
+	errEmptyName := errors.New("character name cannot be empty")
+	ctx := r.Context()
+	var updated domain.Character
+	err := a.rdb.Tx(ctx, func(tx storage.RDBTx) error {
+		characters := tx.Characters()
+		cur, err := characters.Get(ctx, id)
+		if err != nil {
+			return err
 		}
-		cur.Name = name
-	}
-	if patch.AvatarArtifactID != nil {
-		cur.AvatarArtifactID = strings.TrimSpace(*patch.AvatarArtifactID)
-	}
-	if patch.Personality != nil {
-		cur.Personality = *patch.Personality
-	}
-	if patch.Background != nil {
-		cur.Background = *patch.Background
-	}
-	if patch.Appearance != nil {
-		cur.Appearance = *patch.Appearance
-	}
-	if patch.InitialValues != nil {
-		cur.InitialValues = *patch.InitialValues
-	}
-	if patch.InitialState != nil {
-		cur.InitialState = patch.InitialState
-	}
-	if patch.ModelPrefs != nil {
-		cur.ModelPrefs = patch.ModelPrefs
-	}
-	if patch.ApprovalPolicyOverride != nil {
-		cur.ApprovalPolicyOverride = patch.ApprovalPolicyOverride
-	}
-	updated, err := a.rdb.Characters().Update(r.Context(), cur)
-	if err != nil {
+		if cur.Version != *patch.ExpectedVersion {
+			return errVersionMismatch
+		}
+		if patch.Name != nil {
+			name := strings.TrimSpace(*patch.Name)
+			if name == "" {
+				return errEmptyName
+			}
+			cur.Name = name
+		}
+		if patch.AvatarArtifactID != nil {
+			cur.AvatarArtifactID = strings.TrimSpace(*patch.AvatarArtifactID)
+		}
+		if patch.Personality != nil {
+			cur.Personality = *patch.Personality
+		}
+		if patch.Background != nil {
+			cur.Background = *patch.Background
+		}
+		if patch.Appearance != nil {
+			cur.Appearance = *patch.Appearance
+		}
+		if patch.InitialValues != nil {
+			cur.InitialValues = *patch.InitialValues
+		}
+		if patch.InitialState != nil {
+			cur.InitialState = patch.InitialState
+		}
+		if patch.ModelPrefs != nil {
+			cur.ModelPrefs = patch.ModelPrefs
+		}
+		if patch.ApprovalPolicyOverride != nil {
+			cur.ApprovalPolicyOverride = patch.ApprovalPolicyOverride
+		}
+		updated, err = characters.Update(ctx, cur)
+		if err == nil && patch.InitialValues != nil && cur.ValuesRevision == 0 && len(updated.InitialValues) > 0 {
+			updated, err = characters.UpdateValues(ctx, updated.ID, 0, domain.SeedInitialValues(updated.InitialValues))
+		}
+		return err
+	})
+	switch {
+	case errors.Is(err, errVersionMismatch):
+		writeError(w, http.StatusConflict, "version_conflict", err.Error(), false, nil)
+	case errors.Is(err, errEmptyName):
+		writeError(w, http.StatusBadRequest, "invalid_input", err.Error(), false, nil)
+	case err != nil:
 		writeDomainError(w, err)
-		return
+	default:
+		writeJSON(w, http.StatusOK, updated)
 	}
-	writeJSON(w, http.StatusOK, updated)
 }
 
 func (a *App) handleDeleteCharacter(w http.ResponseWriter, r *http.Request) {

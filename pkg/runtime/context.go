@@ -299,6 +299,8 @@ func PrepareAppendOnlyContext(
 				if err := tx.Rooms().UpsertMember(ctx, cur); err != nil {
 					return err
 				}
+				cur.ActorState.Values = member.ActorState.Values
+				cur.ActorState.ValuesRevision = member.ActorState.ValuesRevision
 				member = cur
 				return nil
 			}
@@ -319,10 +321,6 @@ func BuildActorPrompt(
 	allMessages []domain.Message,
 	contextWindow int,
 ) (AssembledPrompt, error) {
-	if err := memory.AssertValuesBudget(member.ActorState.Values, contextWindow, 0.20); err != nil {
-		return AssembledPrompt{}, err
-	}
-
 	var baseline domain.PromptSnapshotState
 	var injections []domain.PromptInjection
 	usedPromptCache := false
@@ -334,6 +332,17 @@ func BuildActorPrompt(
 		usedPromptCache = true
 	} else {
 		baseline = snapshotPromptState(room, member.ActorState)
+	}
+	budgetValues := member.ActorState.Values
+	if usedPromptCache {
+		if member.ActorState.PromptCache.LastEmitted != nil {
+			budgetValues = member.ActorState.PromptCache.LastEmitted.Values
+		} else {
+			budgetValues = baseline.Values
+		}
+	}
+	if err := memory.AssertValuesBudget(budgetValues, contextWindow, 0.20); err != nil {
+		return AssembledPrompt{}, err
 	}
 
 	char := member.CharacterSnapshot
@@ -487,6 +496,26 @@ func BuildActorPrompt(
 	}, nil
 }
 
+// HydrateMemberCharacterValues overlays the current character values onto a room member.
+func HydrateMemberCharacterValues(ctx context.Context, rdb storage.RDBStore, member *domain.RoomMember) {
+	if rdb == nil || member == nil || member.CharacterID == "" {
+		return
+	}
+	ch, err := rdb.Characters().Get(ctx, member.CharacterID)
+	if err != nil {
+		return
+	}
+	if ch.ValuesRevision > 0 {
+		member.ActorState.Values = ch.Values
+		member.ActorState.ValuesRevision = ch.ValuesRevision
+	} else if member.ActorState.ValuesRevision == 0 {
+		vals, _ := domain.EffectiveValues(ch)
+		if len(vals) > 0 {
+			member.ActorState.Values = vals
+		}
+	}
+}
+
 // CompactIfNeeded summarizes older visible messages into CompressedMemo when
 // estimated input tokens exceed 85% of ContextWindow, keeping ~10% raw tail
 // and queueing extracted value candidates for background consolidation.
@@ -501,6 +530,7 @@ func CompactIfNeeded(
 	models ResolvedModels,
 	turnID string,
 ) (domain.RoomMember, bool, error) {
+	HydrateMemberCharacterValues(ctx, rdb, &member)
 	previewMember := member
 	previewMember.ActorState.PromptCache = clonePromptCache(member.ActorState.PromptCache)
 	if prepped, prepErr := PrepareAppendOnlyContext(ctx, nil, room, previewMember, recalled, allMessages); prepErr == nil {
@@ -598,6 +628,17 @@ func CompactIfNeeded(
 				}
 			}
 		}
+		baseRev := cur.ActorState.ValuesRevision
+		if ch, err := tx.Characters().Get(ctx, cur.CharacterID); err == nil && ch.ValuesRevision > 0 {
+			cur.ActorState.Values = ch.Values
+			baseRev = ch.ValuesRevision
+			cur.ActorState.ValuesRevision = baseRev
+		} else if err == nil && cur.ActorState.ValuesRevision == 0 {
+			vals, _ := domain.EffectiveValues(ch)
+			if len(vals) > 0 {
+				cur.ActorState.Values = vals
+			}
+		}
 		cur.ActorState.CompressedMemo = newMemo
 		cur.ActorState.CompactedThroughSeq = newCompactedSeq
 		newSnap := snapshotPromptState(room, cur.ActorState)
@@ -617,7 +658,7 @@ func CompactIfNeeded(
 				RoomID:             room.ID,
 				CharacterID:        cur.CharacterID,
 				SourceTurnID:       turnID,
-				BaseValuesRevision: cur.ActorState.ValuesRevision,
+				BaseValuesRevision: baseRev,
 				CandidatesJSON:     string(candJSON),
 				Status:             domain.ValueJobQueued,
 				NextRunAt:          domain.NowMS(),

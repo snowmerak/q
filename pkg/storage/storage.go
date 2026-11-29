@@ -62,6 +62,7 @@ type CharacterRepo interface {
 	Get(ctx context.Context, id string) (domain.Character, error)
 	List(ctx context.Context) ([]domain.Character, error)
 	Update(ctx context.Context, c domain.Character) (domain.Character, error)
+	UpdateValues(ctx context.Context, id string, expectedValuesRevision int64, values []domain.CharacterValue) (domain.Character, error)
 	Delete(ctx context.Context, id string, deletedAt int64) error
 }
 

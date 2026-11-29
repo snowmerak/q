@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -778,6 +779,204 @@ func TestRoomWorkDirCreatePatchAndClear(t *testing.T) {
 	}
 }
 
+func TestCharacterValuesVisibleAcrossRoomsInDetailAndMemoriesAPI(t *testing.T) {
+	ctx := t.Context()
+	a, err := app.Open(ctx, app.Options{DataDir: t.TempDir(), ListenOverride: "127.0.0.1:0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = a.Close(context.Background()) }()
+	h := a.Handler()
+	request := func(method, path, body string, status int, out any) {
+		t.Helper()
+		req := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != status {
+			t.Fatalf("%s %s returned %d: %s", method, path, rec.Code, rec.Body.String())
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var persona domain.Persona
+	request(http.MethodPost, "/api/v1/personas", `{"name":"Player"}`, http.StatusCreated, &persona)
+	var char domain.Character
+	request(http.MethodPost, "/api/v1/characters", `{"name":"Sora"}`, http.StatusCreated, &char)
+	characterPath := "/api/v1/characters/" + char.ID
+	request(http.MethodPatch, characterPath, `{"expected_version":1,"background":"Archivist","initial_values":[]}`, http.StatusOK, &char)
+	if char.Version != 2 || char.Background != "Archivist" || char.ValuesRevision != 0 || len(char.Values) != 0 {
+		t.Fatalf("empty initial values patch returned version=%d background=%q revision=%d values=%+v", char.Version, char.Background, char.ValuesRevision, char.Values)
+	}
+	request(http.MethodPatch, characterPath, `{"expected_version":2,"initial_values":["First Rule"]}`, http.StatusOK, &char)
+	if char.Version != 3 || char.ValuesRevision != 1 || len(char.Values) != 1 || char.Values[0].Text != "First Rule" {
+		t.Fatalf("initial values patch returned version=%d revision=%d values=%+v", char.Version, char.ValuesRevision, char.Values)
+	}
+	type roomDetail struct {
+		Room    domain.Room         `json:"room"`
+		Members []domain.RoomMember `json:"members"`
+	}
+	rooms := make([]roomDetail, 2)
+	for i, title := range []string{"Room A", "Room B"} {
+		body := fmt.Sprintf(`{"title":%q,"mode":"direct","persona_id":%q,"character_ids":[%q]}`, title, persona.ID, char.ID)
+		request(http.MethodPost, "/api/v1/rooms", body, http.StatusCreated, &rooms[i])
+	}
+	_, err = a.RDB().Characters().UpdateValues(ctx, char.ID, 1, append(char.Values, domain.CharacterValue{
+		ID: "v-shared", Text: "Shared Across Rooms",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request(http.MethodPatch, characterPath, `{"expected_version":3,"initial_values":["New Initial Rule"]}`, http.StatusOK, &char)
+	assertValues := func(path string, revision int64, values []domain.CharacterValue) {
+		t.Helper()
+		if revision != 2 || !slices.ContainsFunc(values, func(value domain.CharacterValue) bool { return value.Text == "Shared Across Rooms" }) {
+			t.Errorf("%s returned values_revision=%d values=%+v", path, revision, values)
+		}
+	}
+	assertValues(characterPath, char.ValuesRevision, char.Values)
+	for _, room := range rooms {
+		path := "/api/v1/rooms/" + room.Room.ID
+		var detail roomDetail
+		request(http.MethodGet, path, "", http.StatusOK, &detail)
+		if len(detail.Members) != 1 || detail.Members[0].CharacterID != char.ID {
+			t.Fatalf("%s returned unexpected members: %+v", path, detail.Members)
+		}
+		state := detail.Members[0].ActorState
+		assertValues(path, state.ValuesRevision, state.Values)
+	}
+	path := "/api/v1/rooms/" + rooms[1].Room.ID + "/memories"
+	var memories struct {
+		Values         map[string][]domain.CharacterValue `json:"values"`
+		ValuesRevision map[string]int64                   `json:"values_revision"`
+	}
+	request(http.MethodGet, path, "", http.StatusOK, &memories)
+	assertValues(path, memories.ValuesRevision[char.ID], memories.Values[char.ID])
+}
+
+func TestValueWorkerUsesMinimumContextWindowAcrossActiveRooms(t *testing.T) {
+	largeCandidate := strings.TrimSpace(strings.Repeat("Preserve detailed records. ", 24))
+	const boundedEdit = "Keep records."
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/models":
+			_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"m1","context_length":16384}]}`)
+		case "/v1/chat/completions":
+			var req struct {
+				Messages []struct{ Content string }
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Messages) < 2 {
+				http.Error(w, "invalid consolidation request", http.StatusBadRequest)
+				return
+			}
+			text := largeCandidate
+			if strings.Contains(req.Messages[0].Content, "Target 40 tokens and stay under 80 tokens total") &&
+				strings.Contains(req.Messages[len(req.Messages)-1].Content, "exceeds limit 80;") {
+				text = boundedEdit
+			}
+			edits := fmt.Sprintf(`[{"id":null,"text":%q}]`, text)
+			_, _ = fmt.Fprintf(w, `{"id":"r1","object":"chat.completion","model":"m1","choices":[{"index":0,"message":{"role":"assistant","content":%q},"finish_reason":"stop"}]}`, edits)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+
+	dataDir := t.TempDir()
+	cfg := config.Default()
+	cfg.LLM.Providers = []gateway.ProviderConfig{{
+		ID: "mock", Type: "openai-compatible", Enabled: true, BaseURL: upstream.URL + "/v1",
+	}}
+	cfg.LLM.Roles.ChatModel = "mock/m1"
+	cfg.LLM.Roles.MemoryModel = "mock/m1"
+	if err := config.Save(filepath.Join(dataDir, config.FileName), cfg); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	a, err := app.Open(ctx, app.Options{DataDir: dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = a.Close(context.Background()) }()
+	rdb := a.RDB()
+	persona, err := rdb.Personas().Create(ctx, domain.Persona{Name: "Player"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	char, err := rdb.Characters().Create(ctx, domain.Character{Name: "Sora", InitialValues: []string{"Initial rule"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	createRoom := func(title string, window int) domain.Room {
+		t.Helper()
+		room, err := rdb.Rooms().Create(ctx, domain.Room{
+			Title: title, Mode: domain.RoomModeDirect, PersonaID: persona.ID,
+			ModelOverrides: &domain.ModelPrefs{ContextWindowOverride: window},
+		}, []domain.RoomMember{{CharacterID: char.ID, CharacterSnapshot: char, Active: true}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return room
+	}
+	roomA := createRoom("Room A", 400)
+	roomB := createRoom("Room B", 4000)
+	candidates, err := json.Marshal([]string{largeCandidate})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rdb.Memories().CreateValueJob(ctx, domain.ValueJob{
+		ID: "cross-room-job", RoomID: roomB.ID, CharacterID: char.ID, BaseValuesRevision: char.ValuesRevision,
+		CandidatesJSON: string(candidates), Status: domain.ValueJobQueued, NextRunAt: domain.NowMS(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
+	var updated domain.Character
+	for {
+		select {
+		case <-waitCtx.Done():
+			t.Fatal("value worker did not consolidate the cross-room job")
+		case <-ticker.C:
+		}
+		updated, err = rdb.Characters().Get(waitCtx, char.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if updated.ValuesRevision > char.ValuesRevision {
+			break
+		}
+	}
+	if len(updated.Values) != 2 || updated.Values[1].Text != boundedEdit {
+		t.Fatalf("expected the 80-token limit to force the bounded edit, got %+v", updated.Values)
+	}
+
+	cleared, err := rdb.Characters().UpdateValues(ctx, char.ID, updated.ValuesRevision, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	a.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/rooms/"+roomA.ID+"/memories", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET memories returned %d: %s", rec.Code, rec.Body.String())
+	}
+	var memories struct {
+		Values         map[string]json.RawMessage `json:"values"`
+		ValuesRevision map[string]int64           `json:"values_revision"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &memories); err != nil {
+		t.Fatal(err)
+	}
+	if got := memories.Values[char.ID]; string(got) != "[]" || memories.ValuesRevision[char.ID] != cleared.ValuesRevision {
+		t.Fatalf("GET memories returned values=%s revision=%d, want [] at revision %d", got, memories.ValuesRevision[char.ID], cleared.ValuesRevision)
+	}
+}
+
 func TestMessagesToolInvocationsAndCompactionFiltering(t *testing.T) {
 	workDir := t.TempDir()
 	if err := writeTestFile(filepath.Join(workDir, "note.txt"), []byte("secret note")); err != nil {
@@ -1231,6 +1430,81 @@ func TestConfigPutPreservesGatewayAndRefCountsRetirement(t *testing.T) {
 		t.Fatal("expected provider config change to install a fresh Gateway")
 	}
 	snap.Close()
+}
+
+func TestPatchRoomRejectsOversizedValuesForNewAndReactivatedMembers(t *testing.T) {
+	ctx := t.Context()
+	a, err := app.Open(ctx, app.Options{DataDir: t.TempDir(), ListenOverride: "127.0.0.1:0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = a.Close(context.Background()) }()
+	rdb := a.RDB()
+	persona, err := rdb.Personas().Create(ctx, domain.Persona{Name: "Player"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	createCharacter := func(name string) domain.Character {
+		t.Helper()
+		ch, err := rdb.Characters().Create(ctx, domain.Character{Name: name, InitialValues: []string{"Keep records."}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ch
+	}
+	active := createCharacter("Active")
+	inactive := createCharacter("Inactive")
+	newcomer := createCharacter("New")
+	room, err := rdb.Rooms().Create(ctx, domain.Room{
+		Title: "Original Title", Mode: domain.RoomModeGroup, PersonaID: persona.ID,
+	}, []domain.RoomMember{
+		{CharacterID: active.ID, CharacterSnapshot: active, Active: true},
+		{
+			CharacterID: inactive.ID, CharacterSnapshot: inactive,
+			ActorState: domain.ActorState{Values: inactive.Values, ValuesRevision: inactive.ValuesRevision},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ch := range []domain.Character{inactive, newcomer} {
+		if _, err := rdb.Characters().UpdateValues(ctx, ch.ID, ch.ValuesRevision, []domain.CharacterValue{{
+			ID: ch.Values[0].ID, Text: strings.Repeat("Keep detailed records. ", 100),
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	h := a.Handler()
+	for _, ch := range []domain.Character{newcomer, inactive} {
+		t.Run(ch.Name, func(t *testing.T) {
+			body := fmt.Sprintf(`{"expected_version":%d,"title":"Should Not Persist","character_ids":[%q,%q],"model_overrides":{"context_window_override":400}}`, room.Version, active.ID, ch.ID)
+			req := httptest.NewRequestWithContext(ctx, http.MethodPatch, "/api/v1/rooms/"+room.ID, strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			var response struct {
+				Error struct {
+					Code string `json:"code"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil || rec.Code != http.StatusUnprocessableEntity || response.Error.Code != "values_too_large" {
+				t.Fatalf("PATCH room returned %d: %s", rec.Code, rec.Body.String())
+			}
+			gotRoom, err := rdb.Rooms().Get(ctx, room.ID)
+			if err != nil || gotRoom.Title != room.Title || gotRoom.Version != room.Version || gotRoom.ModelOverrides != nil {
+				t.Fatalf("room after rejected patch = %+v, err=%v", gotRoom, err)
+			}
+			members, err := rdb.Rooms().ListMembers(ctx, room.ID)
+			if err != nil || len(members) != 2 || !slices.ContainsFunc(members, func(m domain.RoomMember) bool {
+				return m.CharacterID == inactive.ID && !m.Active
+			}) || !slices.ContainsFunc(members, func(m domain.RoomMember) bool {
+				return m.CharacterID == active.ID && m.Active
+			}) {
+				t.Fatalf("members after rejected patch = %+v, err=%v", members, err)
+			}
+		})
+	}
 }
 
 func TestPatchRoomTransactionalRollbackAndOrphanRecoveryOnOpen(t *testing.T) {

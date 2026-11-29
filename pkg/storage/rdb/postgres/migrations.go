@@ -225,6 +225,13 @@ var migrations = []migration{
 			`ALTER TABLE rooms ADD COLUMN IF NOT EXISTS work_dir TEXT NOT NULL DEFAULT ''`,
 		},
 	},
+	{
+		version: 3,
+		stmts: []string{
+			`ALTER TABLE characters ADD COLUMN IF NOT EXISTS values_json TEXT NOT NULL DEFAULT '[]'`,
+			`ALTER TABLE characters ADD COLUMN IF NOT EXISTS values_revision BIGINT NOT NULL DEFAULT 0`,
+		},
+	},
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {

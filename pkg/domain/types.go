@@ -2,7 +2,11 @@
 // for q v2 without external storage or transport dependencies.
 package domain
 
-import "slices"
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
 
 type ApprovalMode string
 
@@ -171,25 +175,60 @@ type ModelPrefs struct {
 }
 
 type Character struct {
-	ID                     string        `json:"id"`
-	Name                   string        `json:"name"`
-	AvatarArtifactID       string        `json:"avatar_artifact_id,omitempty"`
-	Personality            string        `json:"personality,omitempty"`
-	Background             string        `json:"background,omitempty"`
-	Appearance             string        `json:"appearance,omitempty"`
-	InitialValues          []string      `json:"initial_values,omitempty"`
-	InitialState           *InitialState `json:"initial_state,omitempty"`
-	ModelPrefs             *ModelPrefs   `json:"model_prefs,omitempty"`
-	ApprovalPolicyOverride *ApprovalMode `json:"approval_policy_override,omitempty"`
-	Version                int64         `json:"version"`
-	CreatedAt              int64         `json:"created_at"`
-	UpdatedAt              int64         `json:"updated_at"`
-	DeletedAt              *int64        `json:"deleted_at,omitempty"`
+	ID                     string           `json:"id"`
+	Name                   string           `json:"name"`
+	AvatarArtifactID       string           `json:"avatar_artifact_id,omitempty"`
+	Personality            string           `json:"personality,omitempty"`
+	Background             string           `json:"background,omitempty"`
+	Appearance             string           `json:"appearance,omitempty"`
+	InitialValues          []string         `json:"initial_values,omitempty"`
+	Values                 []CharacterValue `json:"values,omitempty"`
+	ValuesRevision         int64            `json:"values_revision"`
+	InitialState           *InitialState    `json:"initial_state,omitempty"`
+	ModelPrefs             *ModelPrefs      `json:"model_prefs,omitempty"`
+	ApprovalPolicyOverride *ApprovalMode    `json:"approval_policy_override,omitempty"`
+	Version                int64            `json:"version"`
+	CreatedAt              int64            `json:"created_at"`
+	UpdatedAt              int64            `json:"updated_at"`
+	DeletedAt              *int64           `json:"deleted_at,omitempty"`
 }
 
 type CharacterValue struct {
 	ID   string `json:"id"`
 	Text string `json:"text"`
+}
+
+// SeedInitialValues converts non-empty initial value lines into initial CharacterValue entries.
+func SeedInitialValues(initial []string) []CharacterValue {
+	if len(initial) == 0 {
+		return nil
+	}
+	out := make([]CharacterValue, 0, len(initial))
+	for _, raw := range initial {
+		txt := strings.TrimSpace(raw)
+		if txt == "" {
+			continue
+		}
+		out = append(out, CharacterValue{
+			ID:   fmt.Sprintf("v-initial-%d", len(out)+1),
+			Text: txt,
+		})
+	}
+	return out
+}
+
+// EffectiveValues returns a character's authoritative values and persisted ValuesRevision.
+func EffectiveValues(c Character) ([]CharacterValue, int64) {
+	if c.ValuesRevision > 0 {
+		return c.Values, c.ValuesRevision
+	}
+	if len(c.Values) > 0 {
+		return c.Values, 0
+	}
+	if len(c.InitialValues) > 0 {
+		return SeedInitialValues(c.InitialValues), 0
+	}
+	return nil, 0
 }
 
 type PromptSnapshotState struct {

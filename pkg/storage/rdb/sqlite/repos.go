@@ -175,6 +175,8 @@ func (r *personaRepo) Delete(ctx context.Context, id string, deletedAt int64) er
 
 type characterRepo struct{ db dbExec }
 
+const characterColumns = `id, name, avatar_artifact_id, personality, background, appearance, initial_values_json, initial_state_json, model_prefs_json, approval_policy_override, version, created_at, updated_at, deleted_at, values_json, values_revision`
+
 func (r *characterRepo) Create(ctx context.Context, c domain.Character) (domain.Character, error) {
 	if c.ID == "" {
 		c.ID = domain.NewID()
@@ -188,6 +190,16 @@ func (r *characterRepo) Create(ctx context.Context, c domain.Character) (domain.
 	}
 	if c.UpdatedAt == 0 {
 		c.UpdatedAt = c.CreatedAt
+	}
+	if c.ValuesRevision == 0 {
+		c.Values, _ = domain.EffectiveValues(c)
+		if len(c.Values) > 0 {
+			c.ValuesRevision = 1
+		}
+	}
+	values, err := marshalJSONString(c.Values, "[]")
+	if err != nil {
+		return domain.Character{}, err
 	}
 	initVals, err := marshalJSONString(c.InitialValues, "[]")
 	if err != nil {
@@ -206,9 +218,8 @@ func (r *characterRepo) Create(ctx context.Context, c domain.Character) (domain.
 		override = string(*c.ApprovalPolicyOverride)
 	}
 	_, err = r.db.ExecContext(ctx,
-		`INSERT INTO characters (id, name, avatar_artifact_id, personality, background, appearance, initial_values_json, initial_state_json, model_prefs_json, approval_policy_override, version, created_at, updated_at, deleted_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		c.ID, c.Name, c.AvatarArtifactID, c.Personality, c.Background, c.Appearance, initVals, initState, modelPrefs, override, c.Version, c.CreatedAt, c.UpdatedAt, c.DeletedAt,
+		`INSERT INTO characters (`+characterColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		c.ID, c.Name, c.AvatarArtifactID, c.Personality, c.Background, c.Appearance, initVals, initState, modelPrefs, override, c.Version, c.CreatedAt, c.UpdatedAt, c.DeletedAt, values, c.ValuesRevision,
 	)
 	if err != nil {
 		return domain.Character{}, mapSQLiteErr(err)
@@ -220,8 +231,12 @@ func scanCharacter(scan func(dest ...any) error) (domain.Character, error) {
 	var c domain.Character
 	var initVals, initState, modelPrefs, override string
 	var deletedAt sql.NullInt64
-	if err := scan(&c.ID, &c.Name, &c.AvatarArtifactID, &c.Personality, &c.Background, &c.Appearance, &initVals, &initState, &modelPrefs, &override, &c.Version, &c.CreatedAt, &c.UpdatedAt, &deletedAt); err != nil {
+	var values sql.NullString
+	if err := scan(&c.ID, &c.Name, &c.AvatarArtifactID, &c.Personality, &c.Background, &c.Appearance, &initVals, &initState, &modelPrefs, &override, &c.Version, &c.CreatedAt, &c.UpdatedAt, &deletedAt, &values, &c.ValuesRevision); err != nil {
 		return domain.Character{}, mapSQLiteErr(err)
+	}
+	if values.Valid && values.String != "" && values.String != "[]" {
+		_ = json.Unmarshal([]byte(values.String), &c.Values)
 	}
 	if initVals != "" && initVals != "[]" {
 		_ = json.Unmarshal([]byte(initVals), &c.InitialValues)
@@ -251,16 +266,14 @@ func scanCharacter(scan func(dest ...any) error) (domain.Character, error) {
 
 func (r *characterRepo) Get(ctx context.Context, id string) (domain.Character, error) {
 	row := r.db.QueryRowContext(ctx,
-		`SELECT id, name, avatar_artifact_id, personality, background, appearance, initial_values_json, initial_state_json, model_prefs_json, approval_policy_override, version, created_at, updated_at, deleted_at
-		 FROM characters WHERE id = ? AND deleted_at IS NULL`, id,
+		`SELECT `+characterColumns+` FROM characters WHERE id = ? AND deleted_at IS NULL`, id,
 	)
 	return scanCharacter(row.Scan)
 }
 
 func (r *characterRepo) List(ctx context.Context) ([]domain.Character, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT id, name, avatar_artifact_id, personality, background, appearance, initial_values_json, initial_state_json, model_prefs_json, approval_policy_override, version, created_at, updated_at, deleted_at
-		 FROM characters WHERE deleted_at IS NULL ORDER BY created_at ASC, id ASC`,
+		`SELECT `+characterColumns+` FROM characters WHERE deleted_at IS NULL ORDER BY created_at ASC, id ASC`,
 	)
 	if err != nil {
 		return nil, err
@@ -310,6 +323,36 @@ func (r *characterRepo) Update(ctx context.Context, c domain.Character) (domain.
 		if _, err := r.Get(ctx, c.ID); errors.Is(err, storage.ErrNotFound) {
 			return domain.Character{}, storage.ErrNotFound
 		}
+		return domain.Character{}, storage.ErrConflict
+	}
+	return r.Get(ctx, c.ID)
+}
+
+func (r *characterRepo) UpdateValues(ctx context.Context, id string, expectedValuesRevision int64, values []domain.CharacterValue) (domain.Character, error) {
+	if id == "" {
+		return domain.Character{}, storage.ErrInvalidInput
+	}
+	valuesJSON, err := marshalJSONString(values, "[]")
+	if err != nil {
+		return domain.Character{}, err
+	}
+	res, err := r.db.ExecContext(ctx,
+		`UPDATE characters SET values_json = ?, values_revision = values_revision + 1, updated_at = ?
+		 WHERE id = ? AND values_revision = ? AND deleted_at IS NULL`,
+		valuesJSON, domain.NowMS(), id, expectedValuesRevision,
+	)
+	if err != nil {
+		return domain.Character{}, mapSQLiteErr(err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return domain.Character{}, err
+	}
+	c, err := r.Get(ctx, id)
+	if err != nil {
+		return domain.Character{}, err
+	}
+	if n == 0 {
 		return domain.Character{}, storage.ErrConflict
 	}
 	return c, nil

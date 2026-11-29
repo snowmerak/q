@@ -669,6 +669,139 @@ func TestAppendOnlyPromptPrefixAndCompactionEpoch(t *testing.T) {
 	}
 }
 
+func TestCharacterValuesSharedAcrossRoomsWithAppendOnlyDelta(t *testing.T) {
+	type wireMessage struct {
+		Role    string `json:"role"`
+		Content string `json:"content"`
+	}
+	requests := make(chan []wireMessage, 2)
+	eng, rdb, fixtureRoomID := newRuntimeFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"chat-1"}]}`)
+		case "/v1/chat/completions":
+			var request struct {
+				Stream   bool          `json:"stream"`
+				Messages []wireMessage `json:"messages"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			if !request.Stream {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"id":"r","object":"chat.completion","model":"chat-1","choices":[{"index":0,"message":{"role":"assistant","content":"[]"},"finish_reason":"stop"}]}`)
+				return
+			}
+			requests <- request.Messages
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, `data: {"id":"c1","object":"chat.completion.chunk","model":"chat-1","choices":[{"index":0,"delta":{"role":"assistant","content":"Understood."},"finish_reason":"stop"}]}`+"\n\ndata: [DONE]\n\n")
+		}
+	}), nil)
+	ctx := t.Context()
+	fixtureRoom, err := rdb.Rooms().Get(ctx, fixtureRoomID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	char, err := rdb.Characters().Create(ctx, domain.Character{Name: "Sora", InitialValues: []string{"Baseline Rule"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	createRoom := func(title string) domain.Room {
+		t.Helper()
+		room, err := rdb.Rooms().Create(ctx, domain.Room{
+			Title: title, Mode: domain.RoomModeDirect,
+			PersonaID: fixtureRoom.PersonaID, PersonaSnapshot: fixtureRoom.PersonaSnapshot,
+		}, []domain.RoomMember{{CharacterID: char.ID, CharacterSnapshot: char, Active: true}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return room
+	}
+	createRoom("Room A")
+	roomB := createRoom("Room B")
+	events, unsub := eng.Events().Subscribe(roomB.ID, 0)
+	defer unsub()
+	runTurn := func(requestID, text string) []wireMessage {
+		t.Helper()
+		if _, err := eng.SubmitTurn(ctx, roomB.ID, runtime.SubmitTurnRequest{RequestID: requestID, Text: text}); err != nil {
+			t.Fatal(err)
+		}
+		waitForEvent(t, events, "turn.completed", 5*time.Second)
+		select {
+		case messages := <-requests:
+			return messages
+		default:
+			t.Fatal("no chat request captured")
+			return nil
+		}
+	}
+	first := runTurn("shared-values-1", "Hello.")
+	if len(first) == 0 || first[0].Role != "system" || !strings.Contains(first[0].Content, "Baseline Rule") {
+		t.Fatalf("expected a system prompt with the baseline value, got %+v", first)
+	}
+	updated, err := rdb.Characters().UpdateValues(ctx, char.ID, 1, append(char.Values, domain.CharacterValue{
+		ID: "v-shared", Text: "Cross-Room Principle",
+	}))
+	if err != nil || updated.ValuesRevision != 2 {
+		t.Fatalf("update values revision=%d err=%v", updated.ValuesRevision, err)
+	}
+	second := runTurn("shared-values-2", "Anything new?")
+	if len(second) <= len(first) || second[0] != first[0] {
+		t.Fatalf("expected the system prompt to stay identical with new messages appended, first=%+v second=%+v", first, second)
+	}
+	for _, msg := range second[len(first):] {
+		if strings.Contains(msg.Content, "<turn_context>") && strings.Contains(msg.Content, "Updated Values:") && strings.Contains(msg.Content, "Cross-Room Principle") {
+			return
+		}
+	}
+	t.Fatalf("expected updated values in appended turn context, got %+v", second[len(first):])
+}
+
+func TestBuildActorPromptChecksCachedValuesBudget(t *testing.T) {
+	const contextWindow = 400
+	short := []domain.CharacterValue{{ID: "v-rule", Text: "Keep records."}}
+	oversized := []domain.CharacterValue{{ID: "v-rule", Text: strings.Repeat("Keep detailed records. ", 100)}}
+	for _, tc := range []struct {
+		name    string
+		cache   *domain.PromptCacheState
+		wantErr error
+	}{
+		{
+			name: "last emitted fits",
+			cache: &domain.PromptCacheState{
+				Baseline:    &domain.PromptSnapshotState{Values: oversized},
+				LastEmitted: &domain.PromptSnapshotState{Values: short},
+			},
+		},
+		{
+			name: "last emitted exceeds budget",
+			cache: &domain.PromptCacheState{
+				Baseline:    &domain.PromptSnapshotState{Values: short},
+				LastEmitted: &domain.PromptSnapshotState{Values: oversized},
+			},
+			wantErr: memory.ErrValuesTooLarge,
+		},
+		{
+			name: "baseline fits without last emission",
+			cache: &domain.PromptCacheState{
+				Baseline: &domain.PromptSnapshotState{Values: short},
+			},
+		},
+		{name: "no cache", wantErr: memory.ErrValuesTooLarge},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			member := domain.RoomMember{ActorState: domain.ActorState{
+				Values: oversized, PromptCache: tc.cache,
+			}}
+			_, err := runtime.BuildActorPrompt(domain.Room{}, member, nil, nil, contextWindow)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("BuildActorPrompt error = %v, want %v", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestCompactIfNeededDropsStaleTailStateDeltas(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

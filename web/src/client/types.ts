@@ -311,6 +311,8 @@ export interface Character {
   background?: string;
   appearance?: string;
   initial_values?: string[];
+  values?: CharacterValue[];
+  values_revision?: number;
   initial_state?: {
     self?: ActorAffect;
     relationships?: Record<string, Relationship>;
@@ -526,6 +528,7 @@ export interface MemoryRecord {
 export interface RoomMemoriesResponse {
   memories: MemoryRecord[];
   values: Record<string, CharacterValue[]>;
+  values_revision: Record<string, number>;
 }
 
 export interface SSEEvent {

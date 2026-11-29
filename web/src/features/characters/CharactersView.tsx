@@ -238,6 +238,8 @@ export function CharactersView({ client }: { client: QClient }) {
     }
   };
 
+  const selectedChar = characters.find((character) => character.id === selectedCharId);
+
   return (
     <div className="flex-1 overflow-auto p-6">
       <div className="mx-auto max-w-5xl space-y-4">
@@ -353,6 +355,18 @@ export function CharactersView({ client }: { client: QClient }) {
                       placeholder="Keep promises carefully.&#10;Verify coordinates before acting."
                     />
                   </div>
+                  {selectedChar && (selectedChar.values?.length ?? 0) > 0 && (
+                    <Card className="space-y-2 p-3">
+                      <CardTitle className="text-sm">
+                        Current Consolidated Values (rev {selectedChar.values_revision ?? 0})
+                      </CardTitle>
+                      <ul className="list-disc space-y-1 pl-5 text-sm">
+                        {selectedChar.values?.map((value) => (
+                          <li key={value.id}>{value.text}</li>
+                        ))}
+                      </ul>
+                    </Card>
+                  )}
                   <div className="grid gap-4 md:grid-cols-2">
                     <div className="space-y-1.5">
                       <Label htmlFor="char-chat-model">Chat Model Override</Label>

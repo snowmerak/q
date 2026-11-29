@@ -273,7 +273,8 @@ func (a *App) handlePatchRoom(w http.ResponseWriter, r *http.Request) {
 		}
 
 		var existing []domain.RoomMember
-		fetchedChars := make(map[string]domain.Character)
+		var existingByID map[string]domain.RoomMember
+		var newMembers map[string]domain.RoomMember
 		if patch.CharacterIDs != nil {
 			if cur.Mode == domain.RoomModeDirect && len(cleanCharIDs) != 1 {
 				validationErr = &apiErr{status: http.StatusBadRequest, code: "invalid_input", msg: "direct room requires exactly 1 character_id"}
@@ -287,37 +288,64 @@ func (a *App) handlePatchRoom(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return err
 			}
-			existingSet := make(map[string]struct{}, len(existing))
+			existingByID = make(map[string]domain.RoomMember, len(existing))
+			newMembers = make(map[string]domain.RoomMember)
 			for _, m := range existing {
-				existingSet[m.CharacterID] = struct{}{}
+				existingByID[m.CharacterID] = m
 			}
+			snap := a.Snapshot()
+			defer snap.Close()
+			var lookup memory.ModelLookup
+			if snap.Gateway != nil {
+				lookup = snap.Gateway
+			}
+			nowMS := domain.NowMS()
 			for _, cid := range cleanCharIDs {
-				if _, ok := existingSet[cid]; ok {
+				member, exists := existingByID[cid]
+				if exists && member.Active {
 					continue
 				}
 				ch, err := tx.Characters().Get(ctx, cid)
-				if err != nil {
+				if err != nil && !(exists && errors.Is(err, storage.ErrNotFound)) {
 					if errors.Is(err, storage.ErrNotFound) {
 						validationErr = &apiErr{status: http.StatusNotFound, code: "not_found", msg: "character " + cid + " not found"}
 					}
 					return err
 				}
-				fetchedChars[cid] = ch
+				state := seedActorState(ch, nowMS)
+				modelChar := ch
+				if exists {
+					modelChar = member.CharacterSnapshot
+					// Match runtime hydration while retaining the inactive member's stored state.
+					if state.ValuesRevision == 0 && (member.ActorState.ValuesRevision > 0 || len(state.Values) == 0) {
+						state.Values = member.ActorState.Values
+					}
+				}
+				models := runtime.ResolveModels(ctx, snap.Config, cur, modelChar, lookup)
+				if budgetErr := memory.AssertValuesBudget(state.Values, models.ContextWindow, 0.20); budgetErr != nil {
+					validationErr = &apiErr{status: http.StatusUnprocessableEntity, code: "values_too_large", msg: budgetErr.Error()}
+					return budgetErr
+				}
+				if !exists {
+					newMembers[cid] = domain.RoomMember{
+						RoomID:            cur.ID,
+						CharacterID:       ch.ID,
+						CharacterSnapshot: ch,
+						BaseSpeed:         10,
+						ActorState:        state,
+						Active:            true,
+						JoinedAt:          nowMS,
+					}
+				}
 			}
 		}
 
-		updated, err := tx.Rooms().Update(ctx, cur)
-		if err != nil {
+		if _, err := tx.Rooms().Update(ctx, cur); err != nil {
 			return err
 		}
 
 		if patch.CharacterIDs != nil {
-			existingByID := make(map[string]domain.RoomMember, len(existing))
-			for _, m := range existing {
-				existingByID[m.CharacterID] = m
-			}
 			wanted := make(map[string]struct{}, len(cleanCharIDs))
-			nowMS := domain.NowMS()
 			for _, cid := range cleanCharIDs {
 				wanted[cid] = struct{}{}
 				if m, ok := existingByID[cid]; ok {
@@ -327,16 +355,7 @@ func (a *App) handlePatchRoom(w http.ResponseWriter, r *http.Request) {
 					}
 					continue
 				}
-				ch := fetchedChars[cid]
-				if err := tx.Rooms().UpsertMember(ctx, domain.RoomMember{
-					RoomID:            updated.ID,
-					CharacterID:       ch.ID,
-					CharacterSnapshot: ch,
-					BaseSpeed:         10,
-					ActorState:        seedActorState(ch, nowMS),
-					Active:            true,
-					JoinedAt:          nowMS,
-				}); err != nil {
+				if err := tx.Rooms().UpsertMember(ctx, newMembers[cid]); err != nil {
 					return err
 				}
 			}
@@ -670,12 +689,21 @@ func (a *App) handleRoomMemories(w http.ResponseWriter, r *http.Request) {
 		mems = []domain.Memory{}
 	}
 	valuesByActor := make(map[string][]domain.CharacterValue, len(members))
-	for _, m := range members {
-		valuesByActor[m.CharacterID] = m.ActorState.Values
+	valuesRevisionByActor := make(map[string]int64, len(members))
+	for i := range members {
+		m := &members[i]
+		runtime.HydrateMemberCharacterValues(r.Context(), a.rdb, m)
+		vals := m.ActorState.Values
+		if vals == nil {
+			vals = []domain.CharacterValue{}
+		}
+		valuesByActor[m.CharacterID] = vals
+		valuesRevisionByActor[m.CharacterID] = m.ActorState.ValuesRevision
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"memories": mems,
-		"values":   valuesByActor,
+		"memories":        mems,
+		"values":          valuesByActor,
+		"values_revision": valuesRevisionByActor,
 	})
 }
 
@@ -690,6 +718,9 @@ func (a *App) loadRoomDetail(ctx context.Context, roomID string) (roomDetailResp
 	}
 	if members == nil {
 		members = []domain.RoomMember{}
+	}
+	for i := range members {
+		runtime.HydrateMemberCharacterValues(ctx, a.rdb, &members[i])
 	}
 	turns, err := a.rdb.Turns().ListByRoom(ctx, roomID, 20)
 	if err != nil {
@@ -754,16 +785,6 @@ func seedActorState(ch domain.Character, nowMS int64) domain.ActorState {
 			}
 		}
 	}
-	if len(ch.InitialValues) > 0 {
-		vals := make([]domain.CharacterValue, len(ch.InitialValues))
-		for i, text := range ch.InitialValues {
-			vals[i] = domain.CharacterValue{
-				ID:   fmt.Sprintf("v-initial-%d", i+1),
-				Text: text,
-			}
-		}
-		state.Values = vals
-		state.ValuesRevision = 1
-	}
+	state.Values, state.ValuesRevision = domain.EffectiveValues(ch)
 	return state
 }

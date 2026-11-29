@@ -3,10 +3,14 @@ package mysql
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 
+	mysqldrv "github.com/go-sql-driver/mysql"
 	"github.com/snowmerak/q/v2/pkg/domain"
 )
+
+const addCharacterValuesColumns = `ALTER TABLE characters ADD COLUMN values_json LONGTEXT NULL, ADD COLUMN values_revision BIGINT NOT NULL DEFAULT 0`
 
 type migration struct {
 	version int
@@ -236,6 +240,13 @@ var migrations = []migration{
 			`ALTER TABLE rooms ADD COLUMN work_dir VARCHAR(1024) NOT NULL DEFAULT ''`,
 		},
 	},
+	{
+		version: 3,
+		stmts: []string{
+			addCharacterValuesColumns,
+			`UPDATE characters SET values_json = '[]' WHERE values_json IS NULL`,
+		},
+	},
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {
@@ -252,6 +263,19 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		}
 		for _, stmt := range m.stmts {
 			if _, err := db.ExecContext(ctx, stmt); err != nil {
+				var myErr *mysqldrv.MySQLError
+				if stmt == addCharacterValuesColumns && errors.As(err, &myErr) && myErr.Number == 1060 {
+					// MySQL commits DDL before the backfill and migration record.
+					var columns int
+					if checkErr := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.COLUMNS
+						WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'characters'
+						AND COLUMN_NAME IN ('values_json', 'values_revision')`).Scan(&columns); checkErr != nil {
+						return fmt.Errorf("mysql migration v%d: verify character values columns: %w", m.version, checkErr)
+					}
+					if columns == 2 {
+						continue
+					}
+				}
 				return fmt.Errorf("mysql migration v%d: %w", m.version, err)
 			}
 		}

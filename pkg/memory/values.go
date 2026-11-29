@@ -23,7 +23,70 @@ const (
 	maxValueEdits            = 256
 	maxValueTextRunes        = 4000
 	maxValueJobAttempts      = 5
+	maxValueRebaseAttempts   = 3
 )
+
+// BackfillCharacterValues migrates legacy per-room values onto characters created
+// prior to schema v3 and seeds initial values for untouched characters.
+func BackfillCharacterValues(ctx context.Context, rdb storage.RDBStore) error {
+	characters := rdb.Characters()
+	chars, err := characters.List(ctx)
+	if err != nil {
+		return err
+	}
+	legacy := make(map[string]domain.RoomMember)
+	for _, ch := range chars {
+		if ch.ValuesRevision == 0 {
+			legacy[ch.ID] = domain.RoomMember{}
+		}
+	}
+	if len(legacy) == 0 {
+		return nil
+	}
+
+	rooms := rdb.Rooms()
+	allRooms, err := rooms.List(ctx)
+	if err != nil {
+		return err
+	}
+	for _, room := range allRooms {
+		members, err := rooms.ListMembers(ctx, room.ID)
+		if err != nil {
+			return fmt.Errorf("list members for room %q: %w", room.ID, err)
+		}
+		for _, member := range members {
+			chosen, ok := legacy[member.CharacterID]
+			rev := member.ActorState.ValuesRevision
+			if !ok || rev <= 0 {
+				continue
+			}
+			chosenRev := chosen.ActorState.ValuesRevision
+			if rev > chosenRev || (rev == chosenRev && (member.JoinedAt > chosen.JoinedAt ||
+				(member.JoinedAt == chosen.JoinedAt && member.RoomID < chosen.RoomID))) {
+				legacy[member.CharacterID] = member
+			}
+		}
+	}
+
+	for _, ch := range chars {
+		chosen, ok := legacy[ch.ID]
+		if !ok {
+			continue
+		}
+		values := chosen.ActorState.Values
+		if chosen.ActorState.ValuesRevision == 0 {
+			if len(ch.InitialValues) == 0 {
+				continue
+			}
+			values = domain.SeedInitialValues(ch.InitialValues)
+		}
+		if _, err := characters.UpdateValues(ctx, ch.ID, 0, values); err != nil &&
+			!errors.Is(err, storage.ErrConflict) && !errors.Is(err, storage.ErrNotFound) {
+			return fmt.Errorf("update values for character %q: %w", ch.ID, err)
+		}
+	}
+	return nil
+}
 
 // ValueEdit expresses one add/update/remove operation returned by consolidation.
 type ValueEdit struct {
@@ -286,18 +349,34 @@ func (w *ValueWorker) ProcessOnce(ctx context.Context) (bool, error) {
 	if job == nil {
 		return false, nil
 	}
-	if err := w.handleJob(ctx, *job); err != nil {
-		nextStatus := domain.ValueJobQueued
-		attempts := job.Attempts + 1
-		if attempts >= maxValueJobAttempts {
-			nextStatus = domain.ValueJobFailed
+	for attempt := 0; attempt < maxValueRebaseAttempts; attempt++ {
+		err = w.handleJob(ctx, *job)
+		if !errors.Is(err, storage.ErrConflict) {
+			break
 		}
-		delay := time.Duration(1<<uint(min(attempts, 5))) * time.Second
-		job.Status = nextStatus
-		job.Attempts = attempts
+	}
+	if err != nil {
+		updateCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
 		job.LastError = err.Error()
-		job.NextRunAt = domain.NowMS() + delay.Milliseconds()
-		_ = w.rdb.Memories().UpdateValueJob(ctx, *job)
+		switch {
+		case ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)):
+			job.Status = domain.ValueJobQueued
+			job.NextRunAt = domain.NowMS()
+		case errors.Is(err, storage.ErrNotFound):
+			job.Status = domain.ValueJobFailed
+		default:
+			job.Attempts++
+			job.Status = domain.ValueJobQueued
+			if job.Attempts >= maxValueJobAttempts {
+				job.Status = domain.ValueJobFailed
+			}
+			delay := time.Duration(1<<uint(min(job.Attempts, 5))) * time.Second
+			job.NextRunAt = domain.NowMS() + delay.Milliseconds()
+		}
+		if updateErr := w.rdb.Memories().UpdateValueJob(updateCtx, *job); updateErr != nil {
+			return true, errors.Join(err, fmt.Errorf("update value job %q: %w", job.ID, updateErr))
+		}
 		return true, err
 	}
 	return true, nil
@@ -306,6 +385,10 @@ func (w *ValueWorker) ProcessOnce(ctx context.Context) (bool, error) {
 func (w *ValueWorker) handleJob(ctx context.Context, job domain.ValueJob) error {
 	if w.resolve == nil {
 		return errors.New("memory: value worker resolver is nil")
+	}
+	char, err := w.rdb.Characters().Get(ctx, job.CharacterID)
+	if err != nil {
+		return err
 	}
 	chat, model, effort, ownBudget, err := w.resolve(ctx, job.RoomID, job.CharacterID)
 	if err != nil {
@@ -328,30 +411,17 @@ func (w *ValueWorker) handleJob(ctx context.Context, job domain.ValueJob) error 
 		return w.rdb.Memories().UpdateValueJob(ctx, job)
 	}
 
-	members, err := w.rdb.Rooms().ListMembers(ctx, job.RoomID)
-	if err != nil {
-		return err
-	}
-	var member *domain.RoomMember
-	for i := range members {
-		if members[i].CharacterID == job.CharacterID {
-			member = &members[i]
-			break
-		}
-	}
-	if member == nil {
-		return fmt.Errorf("memory: character %q not found in room %q", job.CharacterID, job.RoomID)
-	}
-	if member.ActorState.ValuesRevision != job.BaseValuesRevision {
-		return fmt.Errorf("memory: value revision conflict (job=%d, member=%d)", job.BaseValuesRevision, member.ActorState.ValuesRevision)
-	}
+	baseValues, baseRev := domain.EffectiveValues(char)
 
-	targetTokens := max(128, int(float64(ownBudget)*defaultValuesTargetRatio))
-	maxTokens := max(256, int(float64(ownBudget)*defaultValuesMaxRatio))
+	maxTokens := int(float64(ownBudget) * defaultValuesMaxRatio)
+	if maxTokens <= 0 {
+		maxTokens = 256
+	}
+	targetTokens := max(1, min(maxTokens, int(float64(ownBudget)*defaultValuesTargetRatio)))
 
-	identity := buildValueIdentity(member.CharacterSnapshot)
+	identity := buildValueIdentity(char)
 	reqPayload, _ := json.Marshal(map[string]any{
-		"values":     member.ActorState.Values,
+		"values":     baseValues,
 		"candidates": candidates,
 	})
 	messages := []llmprovider.Message{
@@ -395,13 +465,13 @@ func (w *ValueWorker) handleJob(ctx context.Context, job domain.ValueJob) error 
 			lastValidationErr = fmt.Errorf("Return a valid JSON array of {id, text} edits: %v", err)
 			continue
 		}
-		updated, err := ApplyValueEdits(member.ActorState.Values, job.ID, edits)
+		updated, err := ApplyValueEdits(baseValues, job.ID, edits)
 		if err != nil {
 			lastValidationErr = err
 			continue
 		}
 		tokens := EstimateTokens(RenderValues(updated))
-		if tokens > maxTokens {
+		if len(edits) > 0 && tokens > maxTokens {
 			lastValidationErr = fmt.Errorf("Consolidated values use ~%d tokens, which exceeds limit %d; merge or prune further", tokens, maxTokens)
 			continue
 		}
@@ -413,52 +483,43 @@ func (w *ValueWorker) handleJob(ctx context.Context, job domain.ValueJob) error 
 	if lastValidationErr != nil {
 		return lastValidationErr
 	}
+	if len(appliedEdits) == 0 || slices.Equal(nextValues, baseValues) {
+		job.Status = domain.ValueJobCompleted
+		job.LastError = ""
+		return w.rdb.Memories().UpdateValueJob(ctx, job)
+	}
 
 	return w.rdb.Tx(ctx, func(tx storage.RDBTx) error {
-		txMembers, err := tx.Rooms().ListMembers(ctx, job.RoomID)
+		updatedChar, err := tx.Characters().UpdateValues(ctx, job.CharacterID, baseRev, nextValues)
 		if err != nil {
 			return err
 		}
-		var current *domain.RoomMember
-		for i := range txMembers {
-			if txMembers[i].CharacterID == job.CharacterID {
-				current = &txMembers[i]
-				break
+		_, roomErr := tx.Rooms().Get(ctx, job.RoomID)
+		if roomErr != nil && !errors.Is(roomErr, storage.ErrNotFound) {
+			return roomErr
+		}
+		if roomErr == nil {
+			histBytes, _ := json.Marshal(map[string]any{
+				"revision": updatedChar.ValuesRevision,
+				"edits":    appliedEdits,
+				"values":   nextValues,
+			})
+			nowMS := domain.NowMS()
+			if err := tx.Memories().CreateMemory(ctx, domain.Memory{
+				ID:           domain.NewID(),
+				RoomID:       job.RoomID,
+				OwnerID:      job.CharacterID,
+				SourceTurnID: job.SourceTurnID,
+				Kind:         domain.MemoryKindValueHistory,
+				Content:      string(histBytes),
+				ObservedBy:   []string{job.CharacterID},
+				OccurredAt:   nowMS,
+				Status:       domain.MemoryStatusActive,
+				Revision:     updatedChar.ValuesRevision,
+				CreatedAt:    nowMS,
+			}); err != nil {
+				return err
 			}
-		}
-		if current == nil {
-			return fmt.Errorf("memory: character %q disappeared from room %q", job.CharacterID, job.RoomID)
-		}
-		if current.ActorState.ValuesRevision != job.BaseValuesRevision {
-			return fmt.Errorf("memory: concurrent value revision change (job=%d, current=%d)", job.BaseValuesRevision, current.ActorState.ValuesRevision)
-		}
-
-		current.ActorState.Values = nextValues
-		current.ActorState.ValuesRevision++
-		if err := tx.Rooms().UpsertMember(ctx, *current); err != nil {
-			return err
-		}
-
-		histBytes, _ := json.Marshal(map[string]any{
-			"revision": current.ActorState.ValuesRevision,
-			"edits":    appliedEdits,
-			"values":   nextValues,
-		})
-		nowMS := domain.NowMS()
-		if err := tx.Memories().CreateMemory(ctx, domain.Memory{
-			ID:           domain.NewID(),
-			RoomID:       job.RoomID,
-			OwnerID:      job.CharacterID,
-			SourceTurnID: job.SourceTurnID,
-			Kind:         domain.MemoryKindValueHistory,
-			Content:      string(histBytes),
-			ObservedBy:   []string{job.CharacterID},
-			OccurredAt:   nowMS,
-			Status:       domain.MemoryStatusActive,
-			Revision:     current.ActorState.ValuesRevision,
-			CreatedAt:    nowMS,
-		}); err != nil {
-			return err
 		}
 
 		job.Status = domain.ValueJobCompleted

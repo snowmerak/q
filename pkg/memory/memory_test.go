@@ -2,11 +2,14 @@ package memory_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	sdk "github.com/snowmerak/decisions"
 	"github.com/snowmerak/q/v2/pkg/domain"
@@ -261,8 +264,6 @@ func TestExtractMemoriesAppraisalAndValueWorker(t *testing.T) {
 			Relationships: map[string]domain.Relationship{
 				persona.ID: {Valence: 85, Activation: 0, Trust: 95},
 			},
-			Values:         []domain.CharacterValue{{ID: "v-1", Text: char.InitialValues[0]}},
-			ValuesRevision: 1,
 		},
 	}})
 	if err != nil {
@@ -279,11 +280,11 @@ func TestExtractMemoriesAppraisalAndValueWorker(t *testing.T) {
 				},
 			}}}, nil
 		}
-		// Consolidation response: update v-1 and add a new value.
+		// Consolidation response: update the seeded value and add a new value.
 		return &llmprovider.ChatResponse{Choices: []llmprovider.Choice{{
 			Message: llmprovider.Message{
 				Role:    llmprovider.RoleAssistant,
-				Content: `[{"id":"v-1","text":"Protect allies in danger unless they intentionally betray innocents."},{"id":null,"text":"Keep promises made before dark."}]`,
+				Content: `[{"id":"v-initial-1","text":"Protect allies in danger unless they intentionally betray innocents."},{"id":null,"text":"Keep promises made before dark."}]`,
 			},
 		}}}, nil
 	}}
@@ -369,10 +370,331 @@ func TestExtractMemoriesAppraisalAndValueWorker(t *testing.T) {
 		t.Fatalf("ValueWorker.ProcessOnce processed=%v err=%v", processed, err)
 	}
 
-	updatedMembers, _ := rdb.Rooms().ListMembers(ctx, room.ID)
-	vals := updatedMembers[0].ActorState.Values
-	if updatedMembers[0].ActorState.ValuesRevision != 2 || len(vals) != 2 {
-		t.Fatalf("unexpected consolidated values rev=%d vals=%+v", updatedMembers[0].ActorState.ValuesRevision, vals)
+	updatedChar, err := rdb.Characters().Get(ctx, char.ID)
+	if err != nil || updatedChar.ValuesRevision != 2 || len(updatedChar.Values) != 2 {
+		t.Fatalf("unexpected consolidated values rev=%d vals=%+v err=%v", updatedChar.ValuesRevision, updatedChar.Values, err)
+	}
+}
+
+func TestBackfillCharacterValuesPreservesLearnedAndClearedLegacyValues(t *testing.T) {
+	ctx := t.Context()
+	dbPath := filepath.Join(t.TempDir(), "q.sqlite")
+	rdb, err := sqlite.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rdb.Close()
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	persona, err := rdb.Personas().Create(ctx, domain.Persona{Name: "Player"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	createLegacyCharacter := func(name, initial string) domain.Character {
+		t.Helper()
+		ch, err := rdb.Characters().Create(ctx, domain.Character{Name: name, InitialValues: []string{initial}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.ExecContext(ctx, `UPDATE characters SET values_json = '[]', values_revision = 0 WHERE id = ?`, ch.ID); err != nil {
+			t.Fatal(err)
+		}
+		return ch
+	}
+	learned := createLegacyCharacter("Learned", "Original rule")
+	cleared := createLegacyCharacter("Cleared", "Cleared rule")
+	untouched := createLegacyCharacter("Untouched", "Initial rule")
+	earned := domain.CharacterValue{ID: "v-old", Text: "Earned rule"}
+	createRoom := func(id string, updatedAt int64, members ...domain.RoomMember) {
+		t.Helper()
+		if _, err := rdb.Rooms().Create(ctx, domain.Room{
+			ID: id, Title: id, PersonaID: persona.ID, Mode: domain.RoomModeGroup, UpdatedAt: updatedAt,
+		}, members); err != nil {
+			t.Fatal(err)
+		}
+	}
+	createRoom("room-d", 4, domain.RoomMember{
+		CharacterID: learned.ID, CharacterSnapshot: learned, JoinedAt: 30, Active: true,
+		ActorState: domain.ActorState{ValuesRevision: 1, Values: []domain.CharacterValue{{ID: "v-stale", Text: "Stale rule"}}},
+	}, domain.RoomMember{
+		CharacterID: cleared.ID, CharacterSnapshot: cleared, Active: true,
+		ActorState: domain.ActorState{ValuesRevision: 2},
+	})
+	createRoom("room-c", 3, domain.RoomMember{
+		CharacterID: learned.ID, CharacterSnapshot: learned, JoinedAt: 20, Active: true,
+		ActorState: domain.ActorState{ValuesRevision: 3, Values: []domain.CharacterValue{{ID: "v-tied", Text: "Tied rule"}}},
+	})
+	createRoom("room-0", 2, domain.RoomMember{
+		CharacterID: learned.ID, CharacterSnapshot: learned, JoinedAt: 10, Active: true,
+		ActorState: domain.ActorState{ValuesRevision: 3, Values: []domain.CharacterValue{{ID: "v-older", Text: "Earlier rule"}}},
+	})
+	createRoom("room-a", 1, domain.RoomMember{
+		CharacterID: learned.ID, CharacterSnapshot: learned, JoinedAt: 20, Active: true,
+		ActorState: domain.ActorState{ValuesRevision: 3, Values: []domain.CharacterValue{earned}},
+	})
+
+	for range 2 {
+		if err := memory.BackfillCharacterValues(ctx, rdb); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tt := range []struct {
+		char domain.Character
+		want []domain.CharacterValue
+	}{
+		{learned, []domain.CharacterValue{earned}},
+		{cleared, nil},
+		{untouched, []domain.CharacterValue{{ID: "v-initial-1", Text: "Initial rule"}}},
+	} {
+		got, err := rdb.Characters().Get(ctx, tt.char.ID)
+		if err != nil || got.ValuesRevision != 1 || !slices.Equal(got.Values, tt.want) {
+			t.Errorf("%s: revision=%d values=%+v err=%v, want revision=1 values=%+v", tt.char.Name, got.ValuesRevision, got.Values, err, tt.want)
+		}
+	}
+}
+
+func TestValueWorkerNoOpEditDoesNotAdvanceRevisionAndCancellationRequeues(t *testing.T) {
+	ctx := t.Context()
+	dbPath := filepath.Join(t.TempDir(), "q.sqlite")
+	rdb, err := sqlite.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rdb.Close()
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	persona, err := rdb.Personas().Create(ctx, domain.Persona{Name: "Player"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	char, err := rdb.Characters().Create(ctx, domain.Character{Name: "Sora", InitialValues: []string{"Original rule"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	room, err := rdb.Rooms().Create(ctx, domain.Room{
+		Title: "Room", Mode: domain.RoomModeDirect, PersonaID: persona.ID,
+	}, []domain.RoomMember{{CharacterID: char.ID, CharacterSnapshot: char, Active: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	enqueue := func(id string) {
+		t.Helper()
+		if err := rdb.Memories().CreateValueJob(ctx, domain.ValueJob{
+			ID: id, RoomID: room.ID, CharacterID: char.ID, BaseValuesRevision: char.ValuesRevision,
+			CandidatesJSON: `["Candidate rule"]`, Status: domain.ValueJobQueued, NextRunAt: 1,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertJob := func(id string, wantStatus domain.ValueJobStatus, wantAttempts int, wantError string) int64 {
+		t.Helper()
+		var status domain.ValueJobStatus
+		var attempts int
+		var lastError string
+		var nextRunAt int64
+		err := db.QueryRowContext(ctx, `SELECT status, attempts, last_error, next_run_at FROM value_jobs WHERE id = ?`, id).Scan(&status, &attempts, &lastError, &nextRunAt)
+		if err != nil || status != wantStatus || attempts != wantAttempts || lastError != wantError {
+			t.Fatalf("%s: status=%s attempts=%d last_error=%q err=%v, want %s, %d, %q", id, status, attempts, lastError, err, wantStatus, wantAttempts, wantError)
+		}
+		return nextRunAt
+	}
+	respond := func(content string) (*llmprovider.ChatResponse, error) {
+		return &llmprovider.ChatResponse{Choices: []llmprovider.Choice{{
+			Message: llmprovider.Message{Role: llmprovider.RoleAssistant, Content: content},
+		}}}, nil
+	}
+	chat := &stubChat{}
+	worker := memory.NewValueWorker(rdb, func(context.Context, string, string) (memory.ChatCompleter, string, string, int, error) {
+		return chat, "m1", "", 16384, nil
+	})
+	value := char.Values[0]
+	for _, tc := range []struct{ id, edits string }{
+		{"noop", `[]`},
+		{"same-text", fmt.Sprintf(`[{"id":%q,"text":%q}]`, value.ID, value.Text)},
+	} {
+		chat.fn = func(context.Context, llmprovider.ChatRequest) (*llmprovider.ChatResponse, error) {
+			return respond(tc.edits)
+		}
+		enqueue(tc.id)
+		if processed, err := worker.ProcessOnce(ctx); err != nil || !processed {
+			t.Fatalf("%s: processed=%v err=%v", tc.id, processed, err)
+		}
+		assertJob(tc.id, domain.ValueJobCompleted, 0, "")
+		got, err := rdb.Characters().Get(ctx, char.ID)
+		if err != nil || got.ValuesRevision != char.ValuesRevision || !slices.Equal(got.Values, char.Values) {
+			t.Fatalf("%s changed character values: revision=%d values=%+v err=%v", tc.id, got.ValuesRevision, got.Values, err)
+		}
+		history, err := rdb.Memories().ListMemories(ctx, room.ID, char.ID, "", 10)
+		if err != nil || slices.ContainsFunc(history, func(m domain.Memory) bool { return m.Kind == domain.MemoryKindValueHistory }) {
+			t.Fatalf("%s: value history=%+v err=%v", tc.id, history, err)
+		}
+	}
+
+	enqueue("cancelled")
+	callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	started := make(chan struct{})
+	chat.fn = func(ctx context.Context, _ llmprovider.ChatRequest) (*llmprovider.ChatResponse, error) {
+		close(started)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	go func() {
+		select {
+		case <-started:
+			cancel()
+		case <-callCtx.Done():
+		}
+	}()
+	if processed, err := worker.ProcessOnce(callCtx); !errors.Is(err, context.Canceled) || !processed {
+		t.Fatalf("cancelled job processed=%v err=%v", processed, err)
+	}
+	assertJob("cancelled", domain.ValueJobQueued, 0, context.Canceled.Error())
+	chat.fn = func(context.Context, llmprovider.ChatRequest) (*llmprovider.ChatResponse, error) {
+		return respond(`[{"id":null,"text":"Candidate rule"}]`)
+	}
+	if processed, err := worker.ProcessOnce(ctx); err != nil || !processed {
+		t.Fatalf("retried job processed=%v err=%v", processed, err)
+	}
+	assertJob("cancelled", domain.ValueJobCompleted, 0, "")
+	got, err := rdb.Characters().Get(ctx, char.ID)
+	if err != nil || got.ValuesRevision != char.ValuesRevision+1 || len(got.Values) != 2 || got.Values[1].Text != "Candidate rule" {
+		t.Fatalf("retry revision=%d values=%+v err=%v", got.ValuesRevision, got.Values, err)
+	}
+
+	const timeoutJob = "provider-timeout"
+	enqueue(timeoutJob)
+	chat.fn = func(callCtx context.Context, _ llmprovider.ChatRequest) (*llmprovider.ChatResponse, error) {
+		if err := callCtx.Err(); err != nil {
+			t.Fatalf("worker context unexpectedly done: %v", err)
+		}
+		return nil, context.DeadlineExceeded
+	}
+	const maxAttempts = 5
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		startedAt := domain.NowMS()
+		if processed, err := worker.ProcessOnce(ctx); !processed || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("provider timeout attempt %d: processed=%v err=%v", attempt, processed, err)
+		}
+		if attempt == maxAttempts {
+			assertJob(timeoutJob, domain.ValueJobFailed, attempt, context.DeadlineExceeded.Error())
+			break
+		}
+		nextRunAt := assertJob(timeoutJob, domain.ValueJobQueued, attempt, context.DeadlineExceeded.Error())
+		if nextRunAt < startedAt+(1000<<attempt) {
+			t.Fatalf("attempt %d: next_run_at=%d without expected backoff from %d", attempt, nextRunAt, startedAt)
+		}
+		// Make the next attempt due without waiting for the full backoff.
+		if _, err := db.ExecContext(ctx, `UPDATE value_jobs SET next_run_at = 1 WHERE id = ?`, timeoutJob); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestValueWorkerRebasesSequentialCrossRoomJobs(t *testing.T) {
+	testValueWorkerRebasesCrossRoomJobs(t, false)
+}
+
+func TestValueWorkerRebasesOverlappingCrossRoomJobs(t *testing.T) {
+	testValueWorkerRebasesCrossRoomJobs(t, true)
+}
+
+func testValueWorkerRebasesCrossRoomJobs(t *testing.T, overlap bool) {
+	t.Helper()
+	ctx := t.Context()
+	dbPath := filepath.Join(t.TempDir(), "q.sqlite")
+	rdb, err := sqlite.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rdb.Close() })
+	persona, err := rdb.Personas().Create(ctx, domain.Persona{Name: "Player"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	char, err := rdb.Characters().Create(ctx, domain.Character{Name: "Sora", InitialValues: []string{"Rule 1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, label := range []string{"A", "B"} {
+		room, err := rdb.Rooms().Create(ctx, domain.Room{
+			Title: "Room " + label, Mode: domain.RoomModeDirect, PersonaID: persona.ID,
+		}, []domain.RoomMember{{CharacterID: char.ID, CharacterSnapshot: char, Active: true}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		candidates, _ := json.Marshal([]string{"Rule " + label})
+		if err := rdb.Memories().CreateValueJob(ctx, domain.ValueJob{
+			ID: "job-" + label, RoomID: room.ID, CharacterID: char.ID,
+			BaseValuesRevision: 1, CandidatesJSON: string(candidates), Status: domain.ValueJobQueued,
+			NextRunAt: int64(i + 1),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var vw *memory.ValueWorker
+	chat := &stubChat{fn: func(ctx context.Context, req llmprovider.ChatRequest) (*llmprovider.ChatResponse, error) {
+		var payload struct {
+			Values     []domain.CharacterValue
+			Candidates []string
+		}
+		if err := json.Unmarshal([]byte(req.Messages[1].Content), &payload); err != nil {
+			return nil, err
+		}
+		if len(payload.Candidates) != 1 {
+			return nil, fmt.Errorf("expected one candidate, got %v", payload.Candidates)
+		}
+		candidate := payload.Candidates[0]
+		if overlap && candidate == "Rule A" && len(payload.Values) == 1 {
+			// Let job B commit while job A is still consolidating from revision 1.
+			if processed, err := vw.ProcessOnce(ctx); err != nil || !processed {
+				return nil, fmt.Errorf("overlapping ProcessOnce processed=%v err=%v", processed, err)
+			}
+		}
+		edits, _ := json.Marshal([]memory.ValueEdit{{Text: &candidate}})
+		return &llmprovider.ChatResponse{Choices: []llmprovider.Choice{{
+			Message: llmprovider.Message{Role: llmprovider.RoleAssistant, Content: string(edits)},
+		}}}, nil
+	}}
+	vw = memory.NewValueWorker(rdb, func(context.Context, string, string) (memory.ChatCompleter, string, string, int, error) {
+		return chat, "m1", "", 16384, nil
+	})
+	if processed, err := vw.ProcessOnce(ctx); err != nil || !processed {
+		t.Fatalf("first ProcessOnce processed=%v err=%v", processed, err)
+	}
+	if !overlap {
+		if processed, err := vw.ProcessOnce(ctx); err != nil || !processed {
+			t.Fatalf("second ProcessOnce processed=%v err=%v", processed, err)
+		}
+	}
+
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, id := range []string{"job-A", "job-B"} {
+		var status domain.ValueJobStatus
+		if err := db.QueryRowContext(ctx, `SELECT status FROM value_jobs WHERE id = ?`, id).Scan(&status); err != nil || status != domain.ValueJobCompleted {
+			t.Fatalf("%s status=%q err=%v", id, status, err)
+		}
+	}
+	updated, err := rdb.Characters().Get(ctx, char.ID)
+	if err != nil || updated.ValuesRevision != 3 || len(updated.Values) != 3 {
+		t.Fatalf("unexpected consolidated values rev=%d vals=%+v err=%v", updated.ValuesRevision, updated.Values, err)
+	}
+	for _, want := range []string{"Rule 1", "Rule A", "Rule B"} {
+		if !slices.ContainsFunc(updated.Values, func(value domain.CharacterValue) bool { return value.Text == want }) {
+			t.Errorf("missing %q in %+v", want, updated.Values)
+		}
 	}
 }
 

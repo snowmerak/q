@@ -168,6 +168,8 @@ func (r personaRepo) Delete(ctx context.Context, id string, deletedAt int64) err
 
 type characterRepo struct{ repoBase }
 
+const characterColumns = `id, name, avatar_artifact_id, personality, background, appearance, initial_values_json, initial_state_json, model_prefs_json, approval_policy_override, version, created_at, updated_at, deleted_at, values_json, values_revision`
+
 func (r characterRepo) Create(ctx context.Context, c domain.Character) (domain.Character, error) {
 	c.Name = strings.TrimSpace(c.Name)
 	if c.Name == "" {
@@ -185,6 +187,16 @@ func (r characterRepo) Create(ctx context.Context, c domain.Character) (domain.C
 	}
 	if c.UpdatedAt == 0 {
 		c.UpdatedAt = c.CreatedAt
+	}
+	if c.ValuesRevision == 0 {
+		c.Values, _ = domain.EffectiveValues(c)
+		if len(c.Values) > 0 {
+			c.ValuesRevision = 1
+		}
+	}
+	valuesJSON, err := marshalJSONString(c.Values, `[]`)
+	if err != nil {
+		return domain.Character{}, fmt.Errorf("%w: invalid values: %v", storage.ErrInvalidInput, err)
 	}
 	valsJSON, err := marshalJSONString(c.InitialValues, `[]`)
 	if err != nil {
@@ -206,8 +218,8 @@ func (r characterRepo) Create(ctx context.Context, c domain.Character) (domain.C
 	if c.ApprovalPolicyOverride != nil {
 		approvalStr = string(*c.ApprovalPolicyOverride)
 	}
-	q := r.d.Rebind(`INSERT INTO characters (id, name, avatar_artifact_id, personality, background, appearance, initial_values_json, initial_state_json, model_prefs_json, approval_policy_override, version, created_at, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`)
-	if _, err := r.q.ExecContext(ctx, q, c.ID, c.Name, c.AvatarArtifactID, c.Personality, c.Background, c.Appearance, valsJSON, initJSON, prefsArg, approvalStr, c.Version, c.CreatedAt, c.UpdatedAt); err != nil {
+	q := r.d.Rebind(`INSERT INTO characters (` + characterColumns + `) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`)
+	if _, err := r.q.ExecContext(ctx, q, c.ID, c.Name, c.AvatarArtifactID, c.Personality, c.Background, c.Appearance, valsJSON, initJSON, prefsArg, approvalStr, c.Version, c.CreatedAt, c.UpdatedAt, valuesJSON, c.ValuesRevision); err != nil {
 		return domain.Character{}, r.mapErr(err)
 	}
 	return c, nil
@@ -216,10 +228,13 @@ func (r characterRepo) Create(ctx context.Context, c domain.Character) (domain.C
 func scanCharacter(scan func(dest ...any) error) (domain.Character, error) {
 	var c domain.Character
 	var valsJSON, initJSON, approvalStr string
-	var prefsJSON sql.NullString
+	var prefsJSON, valuesJSON sql.NullString
 	var deleted sql.NullInt64
-	if err := scan(&c.ID, &c.Name, &c.AvatarArtifactID, &c.Personality, &c.Background, &c.Appearance, &valsJSON, &initJSON, &prefsJSON, &approvalStr, &c.Version, &c.CreatedAt, &c.UpdatedAt, &deleted); err != nil {
+	if err := scan(&c.ID, &c.Name, &c.AvatarArtifactID, &c.Personality, &c.Background, &c.Appearance, &valsJSON, &initJSON, &prefsJSON, &approvalStr, &c.Version, &c.CreatedAt, &c.UpdatedAt, &deleted, &valuesJSON, &c.ValuesRevision); err != nil {
 		return domain.Character{}, err
+	}
+	if valuesJSON.Valid && valuesJSON.String != "" && valuesJSON.String != "[]" {
+		_ = json.Unmarshal([]byte(valuesJSON.String), &c.Values)
 	}
 	if valsJSON != "" && valsJSON != "[]" {
 		_ = json.Unmarshal([]byte(valsJSON), &c.InitialValues)
@@ -248,7 +263,7 @@ func scanCharacter(scan func(dest ...any) error) (domain.Character, error) {
 }
 
 func (r characterRepo) Get(ctx context.Context, id string) (domain.Character, error) {
-	q := r.d.Rebind(`SELECT id, name, avatar_artifact_id, personality, background, appearance, initial_values_json, initial_state_json, model_prefs_json, approval_policy_override, version, created_at, updated_at, deleted_at FROM characters WHERE id = ? AND deleted_at IS NULL`)
+	q := r.d.Rebind(`SELECT ` + characterColumns + ` FROM characters WHERE id = ? AND deleted_at IS NULL`)
 	c, err := scanCharacter(r.q.QueryRowContext(ctx, q, id).Scan)
 	if err != nil {
 		return domain.Character{}, r.mapErr(err)
@@ -257,7 +272,7 @@ func (r characterRepo) Get(ctx context.Context, id string) (domain.Character, er
 }
 
 func (r characterRepo) List(ctx context.Context) ([]domain.Character, error) {
-	rows, err := r.q.QueryContext(ctx, r.d.Rebind(`SELECT id, name, avatar_artifact_id, personality, background, appearance, initial_values_json, initial_state_json, model_prefs_json, approval_policy_override, version, created_at, updated_at, deleted_at FROM characters WHERE deleted_at IS NULL ORDER BY created_at ASC`))
+	rows, err := r.q.QueryContext(ctx, r.d.Rebind(`SELECT `+characterColumns+` FROM characters WHERE deleted_at IS NULL ORDER BY created_at ASC`))
 	if err != nil {
 		return nil, r.mapErr(err)
 	}
@@ -312,6 +327,34 @@ func (r characterRepo) Update(ctx context.Context, c domain.Character) (domain.C
 		return domain.Character{}, storage.ErrNotFound
 	}
 	return r.Get(ctx, c.ID)
+}
+
+func (r characterRepo) UpdateValues(ctx context.Context, id string, expectedValuesRevision int64, values []domain.CharacterValue) (domain.Character, error) {
+	if id == "" {
+		return domain.Character{}, storage.ErrInvalidInput
+	}
+	valuesJSON, err := marshalJSONString(values, `[]`)
+	if err != nil {
+		return domain.Character{}, fmt.Errorf("%w: invalid values: %v", storage.ErrInvalidInput, err)
+	}
+	q := r.d.Rebind(`UPDATE characters SET values_json = ?, values_revision = values_revision + 1, updated_at = ?
+		 WHERE id = ? AND values_revision = ? AND deleted_at IS NULL`)
+	res, err := r.q.ExecContext(ctx, q, valuesJSON, domain.NowMS(), id, expectedValuesRevision)
+	if err != nil {
+		return domain.Character{}, r.mapErr(err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return domain.Character{}, r.mapErr(err)
+	}
+	c, err := r.Get(ctx, id)
+	if err != nil {
+		return domain.Character{}, err
+	}
+	if n == 0 {
+		return domain.Character{}, storage.ErrConflict
+	}
+	return c, nil
 }
 
 func (r characterRepo) Delete(ctx context.Context, id string, deletedAt int64) error {

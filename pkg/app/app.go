@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/snowmerak/q/v2/internal/fsutil"
 	"github.com/snowmerak/q/v2/pkg/app/config"
+	"github.com/snowmerak/q/v2/pkg/domain"
 	"github.com/snowmerak/q/v2/pkg/knowledge"
 	llmprovider "github.com/snowmerak/q/v2/pkg/llm"
 	"github.com/snowmerak/q/v2/pkg/llm/decisions"
@@ -196,6 +198,9 @@ func Open(ctx context.Context, opts Options) (*App, error) {
 
 	if err := a.openStorage(ctx, cfg); err != nil {
 		return nil, err
+	}
+	if err := memory.BackfillCharacterValues(ctx, a.rdb); err != nil {
+		return nil, fmt.Errorf("backfill character values: %w", err)
 	}
 
 	a.outbox = outbox.NewWorker(a.rdb, a.search, nil, outbox.WithErrorHandler(func(err error) {
@@ -585,12 +590,26 @@ func (a *App) Snapshot() runtime.ProviderSnapshot {
 
 func (a *App) resolveValueModel(ctx context.Context, roomID, characterID string) (memory.ChatCompleter, string, string, int, error) {
 	room, err := a.rdb.Rooms().Get(ctx, roomID)
+	var ch domain.Character
 	if err != nil {
-		return nil, "", "", 0, err
-	}
-	members, err := a.rdb.Rooms().ListMembers(ctx, roomID)
-	if err != nil {
-		return nil, "", "", 0, err
+		if !errors.Is(err, storage.ErrNotFound) {
+			return nil, "", "", 0, err
+		}
+		room = domain.Room{}
+		ch, err = a.rdb.Characters().Get(ctx, characterID)
+		if err != nil {
+			return nil, "", "", 0, err
+		}
+	} else {
+		members, err := a.rdb.Rooms().ListMembers(ctx, roomID)
+		if err != nil {
+			return nil, "", "", 0, err
+		}
+		i := slices.IndexFunc(members, func(m domain.RoomMember) bool { return m.CharacterID == characterID })
+		if i < 0 {
+			return nil, "", "", 0, fmt.Errorf("app: character %q not found in room %q", characterID, roomID)
+		}
+		ch = members[i].CharacterSnapshot
 	}
 	a.providerMu.RLock()
 	mg := a.gateway
@@ -600,13 +619,27 @@ func (a *App) resolveValueModel(ctx context.Context, roomID, characterID string)
 	}
 	defer mg.Release()
 	cfg := a.currentConfig()
-	for _, m := range members {
-		if m.CharacterID == characterID {
-			r := runtime.ResolveModels(ctx, cfg, room, m.CharacterSnapshot, mg.gw)
-			return managedChatCompleter{mg: mg}, r.MemoryModel, r.MemoryReasoningEffort, r.ContextWindow, nil
+	models := runtime.ResolveModels(ctx, cfg, room, ch, mg.gw)
+	minWindow := models.ContextWindow
+	if allRooms, listErr := a.rdb.Rooms().List(ctx); listErr == nil {
+		for _, rm := range allRooms {
+			members, listErr := a.rdb.Rooms().ListMembers(ctx, rm.ID)
+			if listErr != nil {
+				continue
+			}
+			for _, m := range members {
+				if !m.Active || m.CharacterID != characterID {
+					continue
+				}
+				rmModels := runtime.ResolveModels(ctx, cfg, rm, m.CharacterSnapshot, mg.gw)
+				if rmModels.ContextWindow > 0 && (minWindow <= 0 || rmModels.ContextWindow < minWindow) {
+					minWindow = rmModels.ContextWindow
+				}
+				break
+			}
 		}
 	}
-	return nil, "", "", 0, fmt.Errorf("app: character %q not found in room %q", characterID, roomID)
+	return managedChatCompleter{mg: mg}, models.MemoryModel, models.MemoryReasoningEffort, minWindow, nil
 }
 
 // StartAsync binds the HTTP listener synchronously, launches the server in a

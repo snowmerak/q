@@ -669,6 +669,7 @@ func (e *Engine) executeActorStep(
 			// Step 1: Memory Recall (skip redundant recall inside multi-step tool loop).
 			var recalled []memory.RecalledItem
 			if len(cp.ToolHistory) == 0 {
+				HydrateMemberCharacterValues(baseCtx, e.rdb, member)
 				e.events.Publish(roomID, "actor.status", map[string]any{
 					"turn_id":    turn.ID,
 					"actor_id":   member.CharacterID,
@@ -708,8 +709,10 @@ func (e *Engine) executeActorStep(
 
 				// Step 2: 85% budget compaction if needed
 				updatedMember, compacted, compErr := CompactIfNeeded(specCtx, e.rdb, snap.Gateway, room, *member, recalled, allMsgs, models, turn.ID)
-				if compErr == nil && compacted {
+				if compErr == nil {
 					*member = updatedMember
+				}
+				if compErr == nil && compacted {
 					e.events.Publish(roomID, "room.compacted", map[string]any{
 						"turn_id":               turn.ID,
 						"character_id":          updatedMember.CharacterID,
