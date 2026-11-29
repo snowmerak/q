@@ -32,3 +32,4 @@ docs/handoff/.codex_last.log
 
 .vscode
 studio/frontend/node_modules
+studio/frontend/test-results/
