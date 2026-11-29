@@ -104,7 +104,7 @@ export function RoomsView({
   const [liveThinking, setLiveThinking] = useState<ThinkingStream | null>(null);
   const [actorPhase, setActorPhase] = useState<string>("");
   const [composerText, setComposerText] = useState<string>("");
-  const [showInspector, setShowInspector] = useState<boolean>(true);
+  const [showInspector, setShowInspector] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>("");
   const [busySubmit, setBusySubmit] = useState<boolean>(false);
 
