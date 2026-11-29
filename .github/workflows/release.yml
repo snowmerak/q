@@ -94,22 +94,57 @@ jobs:
 
       - name: Install Linux desktop dependencies and nfpm
         if: matrix.goos == 'linux'
+        shell: bash
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgtk-4-dev libwebkitgtk-6.0-dev pkg-config
-          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.41.2
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if sudo apt-get update && sudo apt-get install -y --no-install-recommends -o Acquire::Retries=5 libgtk-4-dev libwebkitgtk-6.0-dev pkg-config; then
+              break
+            fi
+            if [[ "$attempt" -eq 3 ]]; then
+              exit 1
+            fi
+            sleep 10
+          done
+          for attempt in 1 2 3; do
+            if go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.41.2; then
+              break
+            fi
+            if [[ "$attempt" -eq 3 ]]; then
+              exit 1
+            fi
+            sleep 5
+          done
 
       - name: Ensure Wails CLI and NSIS on Windows
         if: matrix.goos == 'windows'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          function Invoke-Retry {
+            param([int]$MaxAttempts, [int]$DelaySeconds, [scriptblock]$Command)
+            for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
+              $global:LASTEXITCODE = 0
+              try {
+                & $Command
+                if ($LASTEXITCODE -eq 0) { return }
+              } catch {
+                if ($attempt -eq $MaxAttempts) { throw }
+              }
+              if ($attempt -eq $MaxAttempts) {
+                throw "Command failed after $MaxAttempts attempts"
+              }
+              Start-Sleep -Seconds $DelaySeconds
+            }
+          }
+          Invoke-Retry -MaxAttempts 3 -DelaySeconds 5 -Command {
+            go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+          }
           $makensis = (Get-Command makensis -ErrorAction SilentlyContinue)?.Source
           if (-not $makensis) {
-            choco install nsis -y
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Invoke-Retry -MaxAttempts 3 -DelaySeconds 10 -Command {
+              choco install nsis -y
+            }
             $candidates = @(
               (Get-Command makensis -ErrorAction SilentlyContinue)?.Source,
               "C:\Program Files (x86)\NSIS\makensis.exe",
@@ -190,6 +225,7 @@ jobs:
 
   publish:
     needs: [prepare, package]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.package.result == 'success' || needs.package.result == 'failure') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -197,12 +233,25 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
+          pattern: release-*
           path: artifacts
           merge-multiple: true
       - name: Generate SHA256SUMS
         shell: bash
+        env:
+          PACKAGE_RESULT: ${{ needs.package.result }}
         run: |
           set -euo pipefail
+          mkdir -p artifacts
+          shopt -s nullglob
+          files=(artifacts/*)
+          if [[ ${#files[@]} -eq 0 ]]; then
+            echo "::error::No release artifacts produced; aborting publish."
+            exit 1
+          fi
+          if [[ "$PACKAGE_RESULT" != "success" ]]; then
+            echo "::warning::Some package targets failed; publishing release with available artifacts only."
+          fi
           cd artifacts
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
