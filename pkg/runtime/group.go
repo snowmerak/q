@@ -216,30 +216,97 @@ func waitedMemberNames(members []domain.RoomMember, waitedIDs []string) []string
 	return names
 }
 
+type groupParticipantContext struct {
+	Name        string `json:"name"`
+	Personality string `json:"personality,omitempty"`
+	Background  string `json:"background,omitempty"`
+	IsSelf      bool   `json:"is_self,omitempty"`
+	Waited      bool   `json:"waited,omitempty"`
+}
+
+func buildParticipantContexts(members []domain.RoomMember, selfID string, waitedIDs []string) []groupParticipantContext {
+	waitedSet := make(map[string]struct{}, len(waitedIDs))
+	for _, id := range waitedIDs {
+		waitedSet[id] = struct{}{}
+	}
+	out := make([]groupParticipantContext, 0, len(members))
+	for _, m := range members {
+		if !m.Active {
+			continue
+		}
+		name := strings.TrimSpace(m.CharacterSnapshot.Name)
+		if name == "" {
+			continue
+		}
+		personality, _ := memory.TruncateRunes(strings.TrimSpace(m.CharacterSnapshot.Personality), 400)
+		background, _ := memory.TruncateRunes(strings.TrimSpace(m.CharacterSnapshot.Background), 400)
+		_, waited := waitedSet[m.CharacterID]
+		out = append(out, groupParticipantContext{
+			Name:        name,
+			Personality: personality,
+			Background:  background,
+			IsSelf:      m.CharacterID == selfID,
+			Waited:      waited,
+		})
+	}
+	return out
+}
+
+func latestVisibleSpeaker(messages []domain.Message, actorID string) string {
+	for i := len(messages) - 1; i >= 0; i-- {
+		m := messages[i]
+		if m.Role == domain.MessageRoleSystem {
+			continue
+		}
+		if actorID != "" && !m.ObservedByActor(actorID) {
+			continue
+		}
+		return strings.TrimSpace(m.AuthorName)
+	}
+	return ""
+}
+
 func (e *Engine) evaluateParticipation(
 	ctx context.Context,
 	dec memory.DecisionEvaluator,
 	modelID string,
 	room domain.Room,
 	member domain.RoomMember,
-	participants []string,
-	waited []string,
+	activeMembers []domain.RoomMember,
+	waitedIDs []string,
 	stepsExecuted int,
-	activeCount int,
 	messages []domain.Message,
 ) bool {
 	if dec == nil || strings.TrimSpace(modelID) == "" {
-		return stepsExecuted < activeCount
+		return stepsExecuted < len(activeMembers)
 	}
+	participants := activeParticipantNames(activeMembers)
+	waited := waitedMemberNames(activeMembers, waitedIDs)
 	state := map[string]any{
-		"room_title":     room.Title,
-		"actor_id":       member.CharacterID,
-		"actor_name":     member.CharacterSnapshot.Name,
-		"personality":    member.CharacterSnapshot.Personality,
-		"user_name":      room.PersonaSnapshot.Name,
-		"participants":   participants,
-		"steps_executed": stepsExecuted,
-		"recent":         recentVisibleExcerpts(messages, member.CharacterID, 8),
+		"room_title":           room.Title,
+		"actor_id":             member.CharacterID,
+		"actor_name":           member.CharacterSnapshot.Name,
+		"personality":          member.CharacterSnapshot.Personality,
+		"user_name":            room.PersonaSnapshot.Name,
+		"participants":         participants,
+		"participant_profiles": buildParticipantContexts(activeMembers, member.CharacterID, waitedIDs),
+		"steps_executed":       stepsExecuted,
+		"recent":               recentVisibleExcerpts(messages, member.CharacterID, 8),
+	}
+	if bg := strings.TrimSpace(member.CharacterSnapshot.Background); bg != "" {
+		state["background"] = bg
+	}
+	if userDesc := strings.TrimSpace(room.PersonaSnapshot.Description); userDesc != "" {
+		state["user_description"] = userDesc
+	}
+	if workDir := strings.TrimSpace(room.WorkDir); workDir != "" {
+		state["room_work_dir"] = workDir
+	}
+	if latestUser := strings.TrimSpace(latestUserMessageText(messages)); latestUser != "" {
+		state["latest_user_message"] = latestUser
+	}
+	if lastSpeaker := latestVisibleSpeaker(messages, member.CharacterID); lastSpeaker != "" {
+		state["last_speaker"] = lastSpeaker
 	}
 	if len(waited) > 0 {
 		state["waited_members"] = waited
@@ -248,10 +315,10 @@ func (e *Engine) evaluateParticipation(
 		State: state,
 	}, sdk.Questions{
 		"participation": sdk.ChoicesQuestion{
-			Instructions: "Decide whether " + member.CharacterSnapshot.Name + " should speak or act right now in this group chat, or wait (stay quiet / yield the floor).",
+			Instructions: "Decide whether " + member.CharacterSnapshot.Name + " should act now or wait in this group chat. Inspect `participant_profiles` (each active member's personality, background, and `waited` status), `latest_user_message`, `last_speaker`, and `recent`. Choose `wait` to yield when another unwaited participant (`waited: false`) is directly addressed or clearly better suited by role/expertise, or when no further reply is needed. Choose `act` when " + member.CharacterSnapshot.Name + " is addressed, is the most relevant role for the request, or has a distinct point to add after the prior speaker.",
 			Choices: []sdk.Choice{
-				{Value: "act", Description: "Speak or perform an action in response to the conversation."},
-				{Value: "wait", Description: "Stay quiet, let another character respond, or yield the floor back to the user when no further reply is needed."},
+				{Value: "act", Description: "Speak or perform an action because this character is addressed, best suited among active participants, or has something useful to add."},
+				{Value: "wait", Description: "Stay quiet or yield the floor to a more suitable unwaited participant, or finish the turn when the conversation can pause for the user."},
 			},
 		},
 	})
@@ -377,7 +444,6 @@ func (e *Engine) executeGroupTurn(roomID string, turn domain.Turn, specCtx conte
 				e.finishFailed(baseCtx, roomID, &turn, "invalid_input", "no active character in room", false)
 				return false
 			}
-			participants := activeParticipantNames(activeMembers)
 
 			maxTurns := room.MaxTurnsPerInput
 			if maxTurns <= 0 {
@@ -445,8 +511,7 @@ func (e *Engine) executeGroupTurn(roomID string, turn domain.Turn, specCtx conte
 				if snap.Decisions != nil {
 					decEval = snap.Decisions
 				}
-				waitedNames := waitedMemberNames(activeMembers, cp.GroupWaited)
-				if !e.evaluateParticipation(specCtx, decEval, models.DecisionModel, room, *member, participants, waitedNames, cp.GroupSteps, len(activeMembers), allMsgs) {
+				if !e.evaluateParticipation(specCtx, decEval, models.DecisionModel, room, *member, activeMembers, cp.GroupWaited, cp.GroupSteps, allMsgs) {
 					if interrupted, nextCtx := e.handlePostCancel(baseCtx, roomID, &turn, room, members); interrupted == interceptStop {
 						return false
 					} else if interrupted == interceptCutIn {

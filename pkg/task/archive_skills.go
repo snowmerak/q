@@ -163,7 +163,7 @@ func isSkillDirEntry(root string, e os.DirEntry) bool {
 	if e.IsDir() {
 		return true
 	}
-	if e.Type()&os.ModeSymlink == 0 {
+	if e.Type().IsRegular() {
 		return false
 	}
 	info, err := os.Stat(filepath.Join(root, e.Name()))

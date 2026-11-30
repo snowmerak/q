@@ -257,11 +257,20 @@ func EffectiveValues(c Character) ([]CharacterValue, int64) {
 	return nil, 0
 }
 
+type RetainedSkill struct {
+	Name     string `json:"name"`
+	Path     string `json:"path,omitempty"`
+	Content  string `json:"content"`
+	Digest   string `json:"digest,omitempty"`
+	LoadedAt int64  `json:"loaded_at,omitempty"`
+}
+
 type PromptSnapshotState struct {
-	Self          ActorAffect             `json:"self"`
-	Relationships map[string]Relationship `json:"relationships,omitempty"`
-	Values        []CharacterValue        `json:"values,omitempty"`
-	WorkDir       string                  `json:"work_dir,omitempty"`
+	Self           ActorAffect             `json:"self"`
+	Relationships  map[string]Relationship `json:"relationships,omitempty"`
+	Values         []CharacterValue        `json:"values,omitempty"`
+	WorkDir        string                  `json:"work_dir,omitempty"`
+	RetainedSkills []RetainedSkill         `json:"retained_skills,omitempty"`
 }
 
 type PromptInjection struct {
@@ -286,6 +295,7 @@ type ActorState struct {
 	Values                 []CharacterValue        `json:"values,omitempty"`
 	ValuesRevision         int64                   `json:"values_revision"`
 	PromptCache            *PromptCacheState       `json:"prompt_cache,omitempty"`
+	RetainedSkills         []RetainedSkill         `json:"retained_skills,omitempty"`
 }
 
 type Room struct {

@@ -1184,10 +1184,22 @@ func testGroupTurnRetry(t *testing.T, superseded bool) {
 }
 
 func TestGroupDecisionsIncludeParticipants(t *testing.T) {
+	type profileState struct {
+		Name        string `json:"name"`
+		Personality string `json:"personality"`
+		Background  string `json:"background"`
+		IsSelf      bool   `json:"is_self"`
+		Waited      bool   `json:"waited"`
+	}
 	var (
 		mu               sync.Mutex
 		partParticipants [][]string
+		partProfiles     [][]profileState
+		actorNames       []string
 		sawWaitedMembers bool
+		sawWaitedProfile bool
+		lastSpeakers     []string
+		latestUserMsgs   []string
 		partCalls        int
 	)
 
@@ -1206,8 +1218,12 @@ func TestGroupDecisionsIncludeParticipants(t *testing.T) {
 				Input string `json:"input"`
 			}
 			var state struct {
-				Participants  []string `json:"participants"`
-				WaitedMembers []string `json:"waited_members"`
+				ActorName           string         `json:"actor_name"`
+				Participants        []string       `json:"participants"`
+				ParticipantProfiles []profileState `json:"participant_profiles"`
+				WaitedMembers       []string       `json:"waited_members"`
+				LastSpeaker         string         `json:"last_speaker"`
+				LatestUserMessage   string         `json:"latest_user_message"`
 			}
 			if err := json.Unmarshal(body, &req); err != nil {
 				t.Errorf("decode decision request: %v", err)
@@ -1224,9 +1240,18 @@ func TestGroupDecisionsIncludeParticipants(t *testing.T) {
 				mu.Lock()
 				partCalls++
 				callN := partCalls
+				actorNames = append(actorNames, state.ActorName)
 				partParticipants = append(partParticipants, state.Participants)
+				partProfiles = append(partProfiles, state.ParticipantProfiles)
+				lastSpeakers = append(lastSpeakers, state.LastSpeaker)
+				latestUserMsgs = append(latestUserMsgs, state.LatestUserMessage)
 				if len(state.WaitedMembers) > 0 {
 					sawWaitedMembers = true
+				}
+				for _, prof := range state.ParticipantProfiles {
+					if prof.Waited {
+						sawWaitedProfile = true
+					}
 				}
 				mu.Unlock()
 				choice, actProb, waitProb := "act", 0.9, 0.1
@@ -1317,10 +1342,10 @@ func TestGroupDecisionsIncludeParticipants(t *testing.T) {
 	}
 
 	ctx := t.Context()
-	persona, _ := rdb.Personas().Create(ctx, domain.Persona{Name: "User"})
-	alice, _ := rdb.Characters().Create(ctx, domain.Character{Name: "Alice"})
-	bob, _ := rdb.Characters().Create(ctx, domain.Character{Name: "Bob"})
-	carol, _ := rdb.Characters().Create(ctx, domain.Character{Name: "Carol"})
+	persona, _ := rdb.Personas().Create(ctx, domain.Persona{Name: "User", Description: "Team lead"})
+	alice, _ := rdb.Characters().Create(ctx, domain.Character{Name: "Alice", Personality: "Architect", Background: "Backend systems"})
+	bob, _ := rdb.Characters().Create(ctx, domain.Character{Name: "Bob", Personality: "Researcher", Background: "Technical docs"})
+	carol, _ := rdb.Characters().Create(ctx, domain.Character{Name: "Carol", Personality: "Designer", Background: "Frontend UI"})
 	dave, _ := rdb.Characters().Create(ctx, domain.Character{Name: "Dave"})
 
 	room, err := rdb.Rooms().Create(ctx, domain.Room{
@@ -1370,8 +1395,33 @@ func TestGroupDecisionsIncludeParticipants(t *testing.T) {
 			t.Errorf("participation[%d] participants = %v, want %v", i, got, want)
 		}
 	}
-	if !sawWaitedMembers {
-		t.Error("expected waited_members to be sent on subsequent participation checks")
+	if !sawWaitedMembers || !sawWaitedProfile {
+		t.Errorf("expected waited state in both waited_members (%v) and participant_profiles (%v)", sawWaitedMembers, sawWaitedProfile)
+	}
+	for i, profiles := range partProfiles {
+		if len(profiles) != 3 {
+			t.Fatalf("participation[%d] participant_profiles len = %d, want 3", i, len(profiles))
+		}
+		selfCount := 0
+		byName := make(map[string]profileState, len(profiles))
+		for _, prof := range profiles {
+			byName[prof.Name] = prof
+			if prof.IsSelf {
+				selfCount++
+			}
+		}
+		if selfCount != 1 {
+			t.Errorf("participation[%d] expected 1 is_self profile, got %d", i, selfCount)
+		}
+		if byName["Bob"].Personality != "Researcher" || byName["Bob"].Background != "Technical docs" {
+			t.Errorf("participation[%d] missing Bob role metadata: %+v", i, byName["Bob"])
+		}
+		if latestUserMsgs[i] != "Hi everyone!" {
+			t.Errorf("participation[%d] latest_user_message = %q, want Hi everyone!", i, latestUserMsgs[i])
+		}
+	}
+	if len(lastSpeakers) < 2 || lastSpeakers[0] != "User" || lastSpeakers[1] != actorNames[0] {
+		t.Errorf("lastSpeakers = %v, actorNames = %v, want first=User second=%q", lastSpeakers, actorNames, actorNames[0])
 	}
 }
 

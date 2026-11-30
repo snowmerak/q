@@ -113,10 +113,11 @@ func snapshotPromptState(room domain.Room, state domain.ActorState) domain.Promp
 		vals = slices.Clone(state.Values)
 	}
 	return domain.PromptSnapshotState{
-		Self:          state.Self,
-		Relationships: rels,
-		Values:        vals,
-		WorkDir:       strings.TrimSpace(room.WorkDir),
+		Self:           state.Self,
+		Relationships:  rels,
+		Values:         vals,
+		WorkDir:        strings.TrimSpace(room.WorkDir),
+		RetainedSkills: slices.Clone(state.RetainedSkills),
 	}
 }
 
@@ -131,6 +132,7 @@ func clonePromptSnapshot(src *domain.PromptSnapshotState) *domain.PromptSnapshot
 	if len(src.Values) > 0 {
 		out.Values = slices.Clone(src.Values)
 	}
+	out.RetainedSkills = slices.Clone(src.RetainedSkills)
 	return &out
 }
 
@@ -238,6 +240,9 @@ func formatStateDelta(room domain.Room, prev, cur domain.PromptSnapshotState) st
 			wd = "(none)"
 		}
 		parts = append(parts, "Updated Room Working Directory: "+wd)
+	}
+	if added := diffRetainedSkills(prev.RetainedSkills, cur.RetainedSkills); len(added) > 0 {
+		parts = append(parts, renderRetainedSkillsBlock(added, "Newly Loaded Agent Skills (follow verbatim):"))
 	}
 	return strings.Join(parts, "\n")
 }
@@ -418,6 +423,11 @@ func BuildActorPrompt(
 	if memo := strings.TrimSpace(member.ActorState.CompressedMemo); memo != "" {
 		stablePrefix.WriteString("\nEarlier Conversation Summary:\n")
 		stablePrefix.WriteString(memo)
+		stablePrefix.WriteByte('\n')
+	}
+	if block := renderRetainedSkillsBlock(baseline.RetainedSkills, "Active Agent Skills (already loaded in context; follow verbatim):"); block != "" {
+		stablePrefix.WriteByte('\n')
+		stablePrefix.WriteString(block)
 		stablePrefix.WriteByte('\n')
 	}
 	stablePrefix.WriteByte('\n')
@@ -677,6 +687,7 @@ func CompactIfNeeded(
 		}
 		cur.ActorState.CompressedMemo = newMemo
 		cur.ActorState.CompactedThroughSeq = newCompactedSeq
+		cur.ActorState.RetainedSkills = retainRecentSkills(cur.ActorState.RetainedSkills, models.ContextWindow)
 		newSnap := snapshotPromptState(room, cur.ActorState)
 		cur.ActorState.PromptCache = &domain.PromptCacheState{
 			EpochSeq:    newCompactedSeq,

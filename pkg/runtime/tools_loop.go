@@ -388,7 +388,14 @@ func (e *Engine) processToolCalls(
 			},
 		}
 
-		out, execErr := toolReg.Execute(specCtx, callCtx, tc.Function.Name, tc.Function.Arguments)
+		var out task.ToolOutput
+		var execErr error
+		if tc.Function.Name == skillToolName && specFound && spec.Source == domain.ToolSourceBuiltin {
+			// The full skill body must reach both the prompt and retained state, even above the Loom spill threshold.
+			out, execErr = spec.Handler(specCtx, callCtx, tc.Function.Arguments)
+		} else {
+			out, execErr = toolReg.Execute(specCtx, callCtx, tc.Function.Name, tc.Function.Arguments)
+		}
 
 		if interrupted, nextCtx := e.handlePostCancel(baseCtx, roomID, turn, room, members); interrupted == interceptStop {
 			inv.Status = domain.ToolStatusCancelled
@@ -429,6 +436,32 @@ func (e *Engine) processToolCalls(
 
 		if execErr != nil {
 			out = task.ToolOutput{Content: execErr.Error(), IsError: true}
+		}
+		skillLoaded := tc.Function.Name == skillToolName && execErr == nil && !out.IsError && strings.TrimSpace(out.Content) != ""
+		if skillLoaded {
+			var args struct {
+				Name string `json:"name"`
+			}
+			_ = json.Unmarshal([]byte(tc.Function.Arguments), &args)
+			canonicalName := strings.TrimSpace(args.Name)
+			if skills := toolReg.Skills(); skills != nil {
+				if sk, _, err := skills.GetSkillForWorkDir(room.WorkDir, args.Name); err == nil {
+					canonicalName = sk.Name
+				}
+			}
+			const skillPath = "SKILL.md"
+			fullContent := out.Content
+			digest := skillContentDigest(fullContent)
+			if hasUnchangedSkillInContext(member, cp.LoadedSkills, canonicalName, skillPath, digest) {
+				out.Content = formatSkillReuseNotice(canonicalName, skillPath, digest)
+			}
+			cp.LoadedSkills = append(cp.LoadedSkills, domain.RetainedSkill{
+				Name:     canonicalName,
+				Path:     skillPath,
+				Content:  fullContent,
+				Digest:   digest,
+				LoadedAt: domain.NowMS(),
+			})
 		}
 		if out.IsError {
 			inv.Status = domain.ToolStatusFailed

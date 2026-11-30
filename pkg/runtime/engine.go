@@ -70,6 +70,7 @@ type turnCheckpoint struct {
 	ActorID             string                 `json:"actor_id,omitempty"`
 	Phase               string                 `json:"phase,omitempty"`
 	ToolHistory         []llmprovider.Message  `json:"tool_history,omitempty"`
+	LoadedSkills        []domain.RetainedSkill `json:"loaded_skills,omitempty"`
 	PendingInvocationID string                 `json:"pending_invocation_id,omitempty"`
 	PendingQuestionID   string                 `json:"pending_question_id,omitempty"`
 	PendingToolCallID   string                 `json:"pending_tool_call_id,omitempty"`
@@ -979,6 +980,7 @@ func (e *Engine) executeActorStep(
 			}
 
 			var committedMsg domain.Message
+			var retainedSkills []domain.RetainedSkill
 			nowMS := domain.NowMS()
 			nextTurn := *turn
 			nextCP := *cp
@@ -989,8 +991,25 @@ func (e *Engine) executeActorStep(
 					return err
 				}
 				committedMsg = msg
+				if len(cp.LoadedSkills) > 0 {
+					cur := *member
+					if freshMembers, listErr := tx.Rooms().ListMembers(baseCtx, roomID); listErr == nil {
+						for _, m := range freshMembers {
+							if m.CharacterID == member.CharacterID {
+								cur = m
+								break
+							}
+						}
+					}
+					cur.ActorState.RetainedSkills = mergeRetainedSkills(cur.ActorState.RetainedSkills, cp.LoadedSkills)
+					if err := tx.Rooms().UpsertMember(baseCtx, cur); err != nil {
+						return err
+					}
+					retainedSkills = cur.ActorState.RetainedSkills
+				}
 				if groupMaxTurns > 0 {
 					nextCP.ToolHistory = nil
+					nextCP.LoadedSkills = nil
 					nextCP.RemainingCalls = nil
 					nextCP.PendingInvocationID = ""
 					nextCP.PendingQuestionID = ""
@@ -1022,6 +1041,9 @@ func (e *Engine) executeActorStep(
 			if err != nil {
 				e.finishFailed(baseCtx, roomID, turn, "internal", err.Error(), true)
 				return actorStepResult{outcome: actorStepFailed}, false
+			}
+			if len(cp.LoadedSkills) > 0 {
+				member.ActorState.RetainedSkills = retainedSkills
 			}
 			*cp = nextCP
 			*turn = nextTurn
