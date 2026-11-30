@@ -14,6 +14,7 @@ import (
 	"github.com/snowmerak/q/v2/pkg/storage"
 	"github.com/snowmerak/q/v2/pkg/storage/contracttest"
 	"github.com/snowmerak/q/v2/pkg/storage/rdb/sqlcommon"
+	"github.com/snowmerak/q/v2/pkg/storage/rdb/sqlite"
 )
 
 type sqliteTestDialect struct{}
@@ -75,7 +76,7 @@ func TestSQLCommonRDBContract(t *testing.T) {
 		stmts := []string{
 			`PRAGMA foreign_keys = ON`,
 			`CREATE TABLE personas (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', avatar_artifact_id TEXT NOT NULL DEFAULT '', character_profiles_json TEXT NOT NULL DEFAULT '{}', is_default INTEGER NOT NULL DEFAULT 0, version INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER)`,
-			`CREATE TABLE characters (id TEXT PRIMARY KEY, name TEXT NOT NULL, avatar_artifact_id TEXT NOT NULL DEFAULT '', personality TEXT NOT NULL DEFAULT '', background TEXT NOT NULL DEFAULT '', appearance TEXT NOT NULL DEFAULT '', initial_values_json TEXT NOT NULL DEFAULT '[]', initial_state_json TEXT NOT NULL DEFAULT '{}', model_prefs_json TEXT, approval_policy_override TEXT NOT NULL DEFAULT '', version INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER, values_json TEXT NOT NULL DEFAULT '[]', values_revision INTEGER NOT NULL DEFAULT 0)`,
+			`CREATE TABLE characters (id TEXT PRIMARY KEY, name TEXT NOT NULL, avatar_artifact_id TEXT NOT NULL DEFAULT '', personality TEXT NOT NULL DEFAULT '', background TEXT NOT NULL DEFAULT '', appearance TEXT NOT NULL DEFAULT '', initial_values_json TEXT NOT NULL DEFAULT '[]', initial_state_json TEXT NOT NULL DEFAULT '{}', model_prefs_json TEXT, approval_policy_override TEXT NOT NULL DEFAULT '', version INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER, values_json TEXT NOT NULL DEFAULT '[]', values_revision INTEGER NOT NULL DEFAULT 0, initial_goals_json TEXT)`,
 			`CREATE TABLE rooms (id TEXT PRIMARY KEY, title TEXT NOT NULL, mode TEXT NOT NULL, persona_id TEXT NOT NULL REFERENCES personas(id), persona_snapshot_json TEXT NOT NULL, approval_mode_override TEXT, model_overrides_json TEXT, max_turns_per_input INTEGER NOT NULL DEFAULT 3, work_dir TEXT NOT NULL DEFAULT '', context_version INTEGER NOT NULL DEFAULT 1, version INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER)`,
 			`CREATE TABLE room_members (room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE, character_id TEXT NOT NULL REFERENCES characters(id), character_snapshot_json TEXT NOT NULL, base_speed INTEGER NOT NULL DEFAULT 50, actor_state_json TEXT NOT NULL DEFAULT '{}', active INTEGER NOT NULL DEFAULT 1, joined_at INTEGER NOT NULL, PRIMARY KEY (room_id, character_id))`,
 			`CREATE TABLE turns (id TEXT PRIMARY KEY, room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE, request_id TEXT NOT NULL, input_hash TEXT NOT NULL, status TEXT NOT NULL, error_code TEXT NOT NULL DEFAULT '', error_message TEXT NOT NULL DEFAULT '', checkpoint_json TEXT NOT NULL DEFAULT '{}', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, completed_at INTEGER, UNIQUE(room_id, request_id))`,
@@ -96,4 +97,66 @@ func TestSQLCommonRDBContract(t *testing.T) {
 		}
 		return sqlcommon.New(db, sqliteTestDialect{})
 	})
+}
+
+func TestSQLCommonInitialGoalsAndUsageSummaries(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "common.sqlite")
+	migrated, err := sqlite.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := migrated.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := sqlcommon.New(db, sqliteTestDialect{})
+	defer st.Close()
+	ch, err := st.Characters().Create(ctx, domain.Character{
+		Name: "Aria", ModelPrefs: &domain.ModelPrefs{}, InitialGoals: domain.InitialGoals{Long: []string{"Establish a library"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch, err = st.Characters().Get(ctx, ch.ID)
+	if err != nil || len(ch.InitialGoals.Long) != 1 || ch.InitialGoals.Long[0] != "Establish a library" {
+		t.Fatalf("stored character = %+v, err=%v", ch, err)
+	}
+	ch.InitialGoals = domain.InitialGoals{Medium: []string{"Find the lost manuscript"}}
+	if _, err := st.Characters().Update(ctx, ch); err != nil {
+		t.Fatal(err)
+	}
+	chars, err := st.Characters().List(ctx)
+	if err != nil || len(chars) != 1 || len(chars[0].InitialGoals.Long) != 0 ||
+		len(chars[0].InitialGoals.Medium) != 1 || chars[0].InitialGoals.Medium[0] != "Find the lost manuscript" {
+		t.Fatalf("updated characters = %+v, err=%v", chars, err)
+	}
+	empty, err := st.Usage().Summarize(ctx, "")
+	if err != nil || empty.Totals != (domain.UsageTotals{}) || empty.ByCategory == nil || empty.ByModel == nil || empty.ByRoom == nil {
+		t.Fatalf("empty usage = %+v, err=%v", empty, err)
+	}
+	for _, ev := range []domain.UsageEvent{
+		{RoomID: "room-a", Category: "chat", Model: "m1", PromptTokens: 10, CompletionTokens: 2, TotalTokens: 12, CachedTokens: 3},
+		{RoomID: "room-a", Category: "recall", Model: "m1", PromptTokens: 8, CompletionTokens: 2, TotalTokens: 10, CacheWriteTokens: 4},
+		{RoomID: "room-b", Category: "chat", Model: "m2", TotalTokens: 2},
+		{Category: "values", Model: "m2", TotalTokens: 3},
+	} {
+		if err := st.Usage().Record(ctx, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	room, err := st.Usage().Summarize(ctx, "room-a")
+	want := domain.UsageTotals{Calls: 2, PromptTokens: 18, CompletionTokens: 4, TotalTokens: 22, CachedTokens: 3, CacheWriteTokens: 4}
+	if err != nil || room.RoomID != "room-a" || room.Totals != want || len(room.ByCategory) != 2 ||
+		len(room.ByModel) != 1 || room.ByModel[0].UsageTotals != want || len(room.ByRoom) != 0 {
+		t.Fatalf("room usage = %+v, err=%v", room, err)
+	}
+	all, err := st.Usage().Summarize(ctx, "")
+	if err != nil || all.Totals.Calls != 4 || all.Totals.TotalTokens != 27 || len(all.ByRoom) != 2 ||
+		all.ByRoom[0].RoomID != "room-a" || all.ByRoom[0].UsageTotals != want {
+		t.Fatalf("global usage = %+v, err=%v", all, err)
+	}
 }

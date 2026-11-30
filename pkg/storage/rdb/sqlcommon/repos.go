@@ -58,6 +58,80 @@ func decodeEmbedding(dim int, blob []byte) []float32 {
 	return out
 }
 
+type usageRepo struct {
+	q      Execer
+	rebind func(string) string
+	mapErr func(error) error
+}
+
+// NewUsageRepo shares the portable usage queries with the embedded SQLite store.
+func NewUsageRepo(q Execer, rebind func(string) string, mapErr func(error) error) storage.UsageRepo {
+	return usageRepo{q: q, rebind: rebind, mapErr: mapErr}
+}
+
+func (r usageRepo) Record(ctx context.Context, ev domain.UsageEvent) error {
+	if ev.ID == "" {
+		ev.ID = domain.NewID()
+	}
+	if ev.CreatedAt == 0 {
+		ev.CreatedAt = domain.NowMS()
+	}
+	_, err := r.q.ExecContext(ctx, r.rebind(`INSERT INTO usage_events
+		(id, room_id, turn_id, character_id, category, model, prompt_tokens, completion_tokens, total_tokens, cached_tokens, cache_write_tokens, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`), ev.ID, ev.RoomID, ev.TurnID, ev.CharacterID, ev.Category, ev.Model,
+		ev.PromptTokens, ev.CompletionTokens, ev.TotalTokens, ev.CachedTokens, ev.CacheWriteTokens, ev.CreatedAt)
+	return r.mapErr(err)
+}
+
+func (r usageRepo) Summarize(ctx context.Context, roomID string) (domain.UsageSummary, error) {
+	summary := domain.UsageSummary{
+		RoomID:     roomID,
+		ByCategory: []domain.UsageCategoryBucket{},
+		ByModel:    []domain.UsageModelBucket{},
+	}
+	const sums = `, COUNT(*), COALESCE(SUM(prompt_tokens), 0), COALESCE(SUM(completion_tokens), 0),
+		COALESCE(SUM(total_tokens), 0), COALESCE(SUM(cached_tokens), 0), COALESCE(SUM(cache_write_tokens), 0) FROM usage_events`
+	var filter string
+	var args []any
+	if roomID != "" {
+		filter = ` WHERE room_id = ?`
+		args = []any{roomID, roomID, roomID}
+	}
+	// Read all breakdowns in one statement so they agree with the total during concurrent writes.
+	query := `SELECT 0 AS bucket, '' AS bucket_key` + sums + filter +
+		` UNION ALL SELECT 1, category` + sums + filter + ` GROUP BY category` +
+		` UNION ALL SELECT 2, model` + sums + filter + ` GROUP BY model`
+	if roomID == "" {
+		summary.ByRoom = []domain.UsageRoomBucket{}
+		query += ` UNION ALL SELECT 3, room_id` + sums + ` WHERE room_id <> '' GROUP BY room_id`
+	}
+	rows, err := r.q.QueryContext(ctx, r.rebind(query+` ORDER BY bucket, bucket_key`), args...)
+	if err != nil {
+		return domain.UsageSummary{}, r.mapErr(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var bucket int
+		var key string
+		var totals domain.UsageTotals
+		if err := rows.Scan(&bucket, &key, &totals.Calls, &totals.PromptTokens, &totals.CompletionTokens,
+			&totals.TotalTokens, &totals.CachedTokens, &totals.CacheWriteTokens); err != nil {
+			return domain.UsageSummary{}, r.mapErr(err)
+		}
+		switch bucket {
+		case 0:
+			summary.Totals = totals
+		case 1:
+			summary.ByCategory = append(summary.ByCategory, domain.UsageCategoryBucket{Category: key, UsageTotals: totals})
+		case 2:
+			summary.ByModel = append(summary.ByModel, domain.UsageModelBucket{Model: key, UsageTotals: totals})
+		case 3:
+			summary.ByRoom = append(summary.ByRoom, domain.UsageRoomBucket{RoomID: key, UsageTotals: totals})
+		}
+	}
+	return summary, r.mapErr(rows.Err())
+}
+
 // --- Personas ---
 
 type personaRepo struct{ repoBase }
@@ -187,7 +261,7 @@ func (r personaRepo) Delete(ctx context.Context, id string, deletedAt int64) err
 
 type characterRepo struct{ repoBase }
 
-const characterColumns = `id, name, avatar_artifact_id, personality, background, appearance, initial_values_json, initial_state_json, model_prefs_json, approval_policy_override, version, created_at, updated_at, deleted_at, values_json, values_revision`
+const characterColumns = `id, name, avatar_artifact_id, personality, background, appearance, initial_values_json, initial_state_json, model_prefs_json, approval_policy_override, version, created_at, updated_at, deleted_at, values_json, values_revision, initial_goals_json`
 
 func (r characterRepo) Create(ctx context.Context, c domain.Character) (domain.Character, error) {
 	c.Name = strings.TrimSpace(c.Name)
@@ -221,6 +295,10 @@ func (r characterRepo) Create(ctx context.Context, c domain.Character) (domain.C
 	if err != nil {
 		return domain.Character{}, fmt.Errorf("%w: invalid initial_values: %v", storage.ErrInvalidInput, err)
 	}
+	goalsJSON, err := marshalJSONString(c.InitialGoals, "{}")
+	if err != nil {
+		return domain.Character{}, err
+	}
 	initJSON, err := marshalJSONString(c.InitialState, `{}`)
 	if err != nil {
 		return domain.Character{}, fmt.Errorf("%w: invalid initial_state: %v", storage.ErrInvalidInput, err)
@@ -237,8 +315,8 @@ func (r characterRepo) Create(ctx context.Context, c domain.Character) (domain.C
 	if c.ApprovalPolicyOverride != nil {
 		approvalStr = string(*c.ApprovalPolicyOverride)
 	}
-	q := r.d.Rebind(`INSERT INTO characters (` + characterColumns + `) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`)
-	if _, err := r.q.ExecContext(ctx, q, c.ID, c.Name, c.AvatarArtifactID, c.Personality, c.Background, c.Appearance, valsJSON, initJSON, prefsArg, approvalStr, c.Version, c.CreatedAt, c.UpdatedAt, valuesJSON, c.ValuesRevision); err != nil {
+	q := r.d.Rebind(`INSERT INTO characters (` + characterColumns + `) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`)
+	if _, err := r.q.ExecContext(ctx, q, c.ID, c.Name, c.AvatarArtifactID, c.Personality, c.Background, c.Appearance, valsJSON, initJSON, prefsArg, approvalStr, c.Version, c.CreatedAt, c.UpdatedAt, valuesJSON, c.ValuesRevision, goalsJSON); err != nil {
 		return domain.Character{}, r.mapErr(err)
 	}
 	return c, nil
@@ -249,8 +327,12 @@ func scanCharacter(scan func(dest ...any) error) (domain.Character, error) {
 	var valsJSON, initJSON, approvalStr string
 	var prefsJSON, valuesJSON sql.NullString
 	var deleted sql.NullInt64
-	if err := scan(&c.ID, &c.Name, &c.AvatarArtifactID, &c.Personality, &c.Background, &c.Appearance, &valsJSON, &initJSON, &prefsJSON, &approvalStr, &c.Version, &c.CreatedAt, &c.UpdatedAt, &deleted, &valuesJSON, &c.ValuesRevision); err != nil {
+	var goalsJSON sql.NullString
+	if err := scan(&c.ID, &c.Name, &c.AvatarArtifactID, &c.Personality, &c.Background, &c.Appearance, &valsJSON, &initJSON, &prefsJSON, &approvalStr, &c.Version, &c.CreatedAt, &c.UpdatedAt, &deleted, &valuesJSON, &c.ValuesRevision, &goalsJSON); err != nil {
 		return domain.Character{}, err
+	}
+	if goalsJSON.Valid {
+		_ = json.Unmarshal([]byte(goalsJSON.String), &c.InitialGoals)
 	}
 	if valuesJSON.Valid && valuesJSON.String != "" && valuesJSON.String != "[]" {
 		_ = json.Unmarshal([]byte(valuesJSON.String), &c.Values)
@@ -317,6 +399,10 @@ func (r characterRepo) Update(ctx context.Context, c domain.Character) (domain.C
 	if err != nil {
 		return domain.Character{}, fmt.Errorf("%w: invalid initial_values: %v", storage.ErrInvalidInput, err)
 	}
+	goalsJSON, err := marshalJSONString(c.InitialGoals, "{}")
+	if err != nil {
+		return domain.Character{}, err
+	}
 	initJSON, err := marshalJSONString(c.InitialState, `{}`)
 	if err != nil {
 		return domain.Character{}, fmt.Errorf("%w: invalid initial_state: %v", storage.ErrInvalidInput, err)
@@ -333,8 +419,8 @@ func (r characterRepo) Update(ctx context.Context, c domain.Character) (domain.C
 	if c.ApprovalPolicyOverride != nil {
 		approvalStr = string(*c.ApprovalPolicyOverride)
 	}
-	q := r.d.Rebind(`UPDATE characters SET name = ?, avatar_artifact_id = ?, personality = ?, background = ?, appearance = ?, initial_values_json = ?, initial_state_json = ?, model_prefs_json = ?, approval_policy_override = ?, version = version + 1, updated_at = ? WHERE id = ? AND version = ? AND deleted_at IS NULL`)
-	res, err := r.q.ExecContext(ctx, q, c.Name, c.AvatarArtifactID, c.Personality, c.Background, c.Appearance, valsJSON, initJSON, prefsArg, approvalStr, c.UpdatedAt, c.ID, c.Version)
+	q := r.d.Rebind(`UPDATE characters SET name = ?, avatar_artifact_id = ?, personality = ?, background = ?, appearance = ?, initial_values_json = ?, initial_state_json = ?, model_prefs_json = ?, approval_policy_override = ?, initial_goals_json = ?, version = version + 1, updated_at = ? WHERE id = ? AND version = ? AND deleted_at IS NULL`)
+	res, err := r.q.ExecContext(ctx, q, c.Name, c.AvatarArtifactID, c.Personality, c.Background, c.Appearance, valsJSON, initJSON, prefsArg, approvalStr, goalsJSON, c.UpdatedAt, c.ID, c.Version)
 	if err != nil {
 		return domain.Character{}, r.mapErr(err)
 	}

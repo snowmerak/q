@@ -226,8 +226,8 @@ func (a *App) handleGetRoom(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) handlePatchRoom(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	if a.engine.Hub().HasActiveTurn(id) {
-		writeError(w, http.StatusConflict, "session_busy", "cannot update room while a turn is running", true, nil)
+	if a.engine.Hub().IsBusy(id) {
+		writeDomainError(w, runtime.ErrRoomBusy)
 		return
 	}
 	var patch patchRoomInput
@@ -590,6 +590,21 @@ func (a *App) handleListMessages(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+func (a *App) handleCompactRoom(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		CharacterID string `json:"character_id,omitempty"`
+	}
+	if r.ContentLength != 0 && !decodeJSONBody(w, r, &in) {
+		return
+	}
+	results, err := a.engine.CompactRoom(r.Context(), r.PathValue("id"), in.CharacterID)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"results": results})
+}
+
 func (a *App) handleSubmitTurn(w http.ResponseWriter, r *http.Request) {
 	roomID := r.PathValue("id")
 	var req runtime.SubmitTurnRequest
@@ -819,5 +834,6 @@ func seedActorState(ch domain.Character, nowMS int64) domain.ActorState {
 		}
 	}
 	state.Values, state.ValuesRevision = domain.EffectiveValues(ch)
+	state.Goals = memory.SeedInitialGoals(ch.InitialGoals, nowMS)
 	return state
 }

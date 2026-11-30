@@ -675,7 +675,8 @@ func (a *App) resolveValueModel(ctx context.Context, roomID, characterID string)
 			}
 		}
 	}
-	return managedChatCompleter{mg: mg}, models.MemoryModel, models.MemoryReasoningEffort, minWindow, nil
+	chat := runtime.NewUsageChat(managedChatCompleter{mg: mg}, a.rdb, roomID, "", characterID, "values")
+	return chat, models.MemoryModel, models.MemoryReasoningEffort, minWindow, nil
 }
 
 // StartAsync binds the HTTP listener synchronously, launches the server in a

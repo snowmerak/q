@@ -15,6 +15,7 @@ import (
 
 	"github.com/snowmerak/q/v2/pkg/app/config"
 	"github.com/snowmerak/q/v2/pkg/domain"
+	"github.com/snowmerak/q/v2/pkg/llm/decisions"
 	"github.com/snowmerak/q/v2/pkg/llm/gateway"
 	"github.com/snowmerak/q/v2/pkg/memory"
 	"github.com/snowmerak/q/v2/pkg/runtime"
@@ -29,7 +30,7 @@ type staticProviders struct {
 
 func (s staticProviders) Snapshot() runtime.ProviderSnapshot { return s.snap }
 
-func newRuntimeFixture(t *testing.T, upstream http.Handler, extraPrefs *domain.ModelPrefs) (*runtime.Engine, storage.RDBStore, string) {
+func newRuntimeFixture(t *testing.T, upstream http.Handler, extraPrefs *domain.ModelPrefs, configure ...func(*config.Config, string)) (*runtime.Engine, storage.RDBStore, string) {
 	t.Helper()
 	srv := httptest.NewServer(upstream)
 	t.Cleanup(srv.Close)
@@ -56,6 +57,13 @@ func newRuntimeFixture(t *testing.T, upstream http.Handler, extraPrefs *domain.M
 	}}
 	cfg.LLM.Roles.ChatModel = "mock/chat-1"
 	cfg.LLM.Roles.MemoryModel = "mock/chat-1"
+	for _, apply := range configure {
+		apply(&cfg, srv.URL+"/v1")
+	}
+	dec, err := decisions.NewRegistry(cfg.Decisions, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	gw, err := gateway.NewContext(t.Context(), cfg.GatewayConfig())
 	if err != nil {
@@ -91,8 +99,9 @@ func newRuntimeFixture(t *testing.T, upstream http.Handler, extraPrefs *domain.M
 	}
 
 	eng := runtime.NewEngine(rdb, idx, staticProviders{snap: runtime.ProviderSnapshot{
-		Config:  cfg,
-		Gateway: gw,
+		Config:    cfg,
+		Gateway:   gw,
+		Decisions: dec,
 	}}, nil)
 	t.Cleanup(eng.Close)
 	return eng, rdb, room.ID
@@ -704,6 +713,190 @@ func TestBuildActorPromptUsesOnlyMatchingPersonaCharacterProfile(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestManualRoomCompactionLocksAndRecordsUsage(t *testing.T) {
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	eng, rdb, roomID := newRuntimeFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			_, _ = io.WriteString(w, `{"data":[{"id":"chat-1","context_length":32768}]}`)
+		case "/v1/chat/completions":
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			text := "[]"
+			if strings.Contains(string(body), "running memory summary") {
+				started <- struct{}{}
+				select {
+				case <-release:
+				case <-r.Context().Done():
+					return
+				}
+				text = "The character found an old map."
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","content":%q}}],"usage":{"prompt_tokens":10,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":3,"cache_write_tokens":4}}}`, text)
+		default:
+			http.NotFound(w, r)
+		}
+	}), nil)
+	ctx := t.Context()
+	members, err := rdb.Rooms().ListMembers(ctx, roomID)
+	if err != nil || len(members) != 1 {
+		t.Fatalf("room members = %+v, err=%v", members, err)
+	}
+	actorID := members[0].CharacterID
+	if _, err := eng.CompactRoom(ctx, "missing", ""); !errors.Is(err, runtime.ErrRoomNotFound) {
+		t.Fatalf("missing room error = %v", err)
+	}
+	if _, err := eng.CompactRoom(ctx, roomID, "missing"); !errors.Is(err, runtime.ErrInvalidInput) {
+		t.Fatalf("missing member error = %v", err)
+	}
+	empty, err := eng.CompactRoom(ctx, roomID, "")
+	if err != nil || len(empty) != 1 || empty[0].Compacted || empty[0].Error != "" {
+		t.Fatalf("no history result = %+v, err=%v", empty, err)
+	}
+	turn, _, err := rdb.Turns().CreateOrGetIdempotent(ctx, domain.Turn{
+		RoomID: roomID, RequestID: "history", InputHash: "history", Status: domain.TurnStatusCompleted,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, content := range []string{"An old map.", "Let's use it."} {
+		if _, err := rdb.Messages().Append(ctx, domain.Message{
+			RoomID: roomID, TurnID: turn.ID, Role: domain.MessageRoleUser, Content: content, ObservedBy: []string{actorID},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, ok := eng.Hub().StartTurn(roomID, "active"); !ok {
+		t.Fatal("could not take the turn slot")
+	}
+	if _, err := eng.CompactRoom(ctx, roomID, actorID); !errors.Is(err, runtime.ErrRoomBusy) {
+		t.Fatalf("compaction during turn error = %v", err)
+	}
+	eng.Hub().FinishTurn(roomID, "active")
+	events, unsubscribe := eng.Events().Subscribe(roomID, 0)
+	defer unsubscribe()
+	type outcome struct {
+		results []runtime.CompactMemberResult
+		err     error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		results, err := eng.CompactRoom(ctx, roomID, actorID)
+		done <- outcome{results, err}
+	}()
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("manual compaction did not reach the summarizer")
+	}
+	if !eng.Hub().IsBusy(roomID) {
+		t.Fatal("room should be busy during manual compaction")
+	}
+	if _, err := eng.CompactRoom(ctx, roomID, ""); !errors.Is(err, runtime.ErrRoomBusy) {
+		t.Fatalf("overlapping compaction error = %v", err)
+	}
+	if _, err := eng.SubmitTurn(ctx, roomID, runtime.SubmitTurnRequest{RequestID: "busy", Text: "Hello"}); !errors.Is(err, runtime.ErrRoomBusy) {
+		t.Fatalf("turn during manual compaction error = %v", err)
+	}
+	close(release)
+	select {
+	case got := <-done:
+		if got.err != nil || len(got.results) != 1 || !got.results[0].Compacted || got.results[0].CompactedThroughSeq != 1 ||
+			got.results[0].CharacterID != actorID || got.results[0].CharacterName != "Noa" || got.results[0].Error != "" {
+			t.Fatalf("manual compaction outcome = %+v", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("manual compaction did not finish")
+	}
+	ev := waitForEvent(t, events, "room.compacted", time.Second)
+	data := ev.Data.(map[string]any)
+	if data["manual"] != true || data["character_id"] != actorID || data["compacted_through_seq"] != int64(1) || eng.Hub().IsBusy(roomID) {
+		t.Fatalf("compaction event = %+v, room busy=%t", data, eng.Hub().IsBusy(roomID))
+	}
+	usage, err := rdb.Usage().Summarize(ctx, roomID)
+	want := domain.UsageTotals{Calls: 2, PromptTokens: 20, CompletionTokens: 4, TotalTokens: 24, CachedTokens: 6, CacheWriteTokens: 8}
+	if err != nil || usage.Totals != want || len(usage.ByCategory) != 1 || usage.ByCategory[0].Category != "compact" ||
+		len(usage.ByModel) != 1 || usage.ByModel[0].Model != "mock/chat-1" {
+		t.Fatalf("manual compaction usage = %+v, err=%v", usage, err)
+	}
+}
+
+func TestPostCommitGoalUpdatePersistsAndPublishes(t *testing.T) {
+	eng, rdb, roomID := newRuntimeFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/models":
+			_, _ = io.WriteString(w, `{"data":[{"id":"chat-1","context_length":32768}]}`)
+		case "/v1/decisions":
+			body, _ := io.ReadAll(r.Body)
+			switch {
+			case strings.Contains(string(body), `"goals_changed"`):
+				_, _ = io.WriteString(w, `{"model":"dec-1","usage":{"input_tokens":5,"output_tokens":1},"answers":[{"name":"goals_changed","type":"choice","choice":"yes","confidence":1,"probabilities":[{"value":"yes","probability":1},{"value":"no","probability":0}]}]}`)
+			case strings.Contains(string(body), `"needs_recall"`):
+				_, _ = io.WriteString(w, `{"model":"dec-1","usage":{"input_tokens":5,"output_tokens":1},"answers":[{"name":"needs_recall","type":"predicate","probability":0}]}`)
+			default:
+				_, _ = io.WriteString(w, `{"model":"dec-1","usage":{"input_tokens":5,"output_tokens":1},"answers":[]}`)
+			}
+		case "/v1/chat/completions":
+			body, _ := io.ReadAll(r.Body)
+			if strings.Contains(string(body), `"stream":true`) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, `data: {"choices":[{"delta":{"content":"I'll restore the old library."},"finish_reason":"stop"}]}`+"\n\ndata: [DONE]\n\n")
+				return
+			}
+			text := "[]"
+			if strings.Contains(string(body), "the character's own long-term and medium-term goals") {
+				text = `[{"op":"add","horizon":"long","text":"Restore the old library"}]`
+			}
+			_, _ = fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","content":%q}}],"usage":{"total_tokens":7}}`, text)
+		default:
+			http.NotFound(w, r)
+		}
+	}), nil, func(cfg *config.Config, baseURL string) {
+		cfg.Decisions = decisions.Config{
+			Providers:      []decisions.ProviderConfig{{ID: "d", Protocol: "openai", BaseURL: baseURL}},
+			Models:         []decisions.ModelConfig{{ID: "d/dec-1", ProviderID: "d", Model: "dec-1"}},
+			DefaultModelID: "d/dec-1",
+		}
+	})
+	ctx := t.Context()
+	events, unsubscribe := eng.Events().Subscribe(roomID, 0)
+	defer unsubscribe()
+	turn, err := eng.SubmitTurn(ctx, roomID, runtime.SubmitTurnRequest{RequestID: "goal", Text: "What will you do next?"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForEvent(t, events, "turn.completed", 5*time.Second)
+	ev := waitForEvent(t, events, "actor.goals_updated", 5*time.Second)
+	members, err := rdb.Rooms().ListMembers(ctx, roomID)
+	if err != nil || len(members) != 1 {
+		t.Fatalf("room members = %+v, err=%v", members, err)
+	}
+	state := members[0].ActorState
+	data := ev.Data.(map[string]any)
+	if state.GoalsRevision != 1 || len(state.Goals) != 1 || state.Goals[0].Text != "Restore the old library" ||
+		data["goals_revision"] != int64(1) || data["turn_id"] != turn.Turn.ID || data["actor_id"] != members[0].CharacterID {
+		t.Fatalf("goal state = %+v, event=%+v", state, data)
+	}
+	usage, err := rdb.Usage().Summarize(ctx, roomID)
+	if err != nil || len(usage.ByCategory) != 2 || usage.ByCategory[0].Category != "goals" || usage.ByCategory[0].TotalTokens != 7 ||
+		usage.ByCategory[1].Category != "memory" || usage.ByCategory[1].TotalTokens != 7 {
+		t.Fatalf("post-commit usage = %+v, err=%v", usage, err)
 	}
 }
 

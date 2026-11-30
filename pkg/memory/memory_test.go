@@ -787,6 +787,13 @@ func TestRecallIncludesScopedKnowledgeAndIsolatesPrivateScopes(t *testing.T) {
 			t.Fatalf("private scoped knowledge %s leaked into recall results: %+v", forbid, items)
 		}
 	}
+	excluded, err := memory.Recall(ctx, rdb, idx, memory.Deps{}, memory.RecallInput{
+		RoomID: room.ID, ActorID: char.ID, CurrentText: "What do we know about quantum_beacon?",
+		OwnBudget: 4000, NowMS: 5000, ExcludeIDs: map[string]struct{}{"k-global-c0": {}},
+	})
+	if err != nil || len(excluded) != 2 || slices.ContainsFunc(excluded, func(it memory.RecalledItem) bool { return it.ID == "k-global-c0" }) {
+		t.Fatalf("recall with an excluded knowledge chunk = %+v, err=%v", excluded, err)
+	}
 }
 
 func TestRecallCrossRoomMemoriesAndSpeechWithObserverIsolation(t *testing.T) {
@@ -900,6 +907,15 @@ func TestRecallCrossRoomMemoriesAndSpeechWithObserverIsolation(t *testing.T) {
 	}
 	if _, leaked := got[msgPriv.ID]; leaked {
 		t.Fatalf("unobserved message leaked across rooms: %+v", items)
+	}
+	for _, id := range []string{"mem-cross-vis", msgVis.ID} {
+		remaining, err := memory.Recall(ctx, rdb, idx, memory.Deps{}, memory.RecallInput{
+			RoomID: room2.ID, ActorID: charA.ID, CurrentText: "What was the harbor lighthouse key code?",
+			OwnBudget: 4000, NowMS: 5000, ExcludeIDs: map[string]struct{}{id: {}},
+		})
+		if err != nil || len(remaining) != 1 || remaining[0].ID == id {
+			t.Fatalf("recall excluding %q = %+v, err=%v", id, remaining, err)
+		}
 	}
 
 	// Verify pagination: append 25 newer unobserved messages in room1 (so older observed msgVis falls outside top 20)

@@ -133,6 +133,8 @@ export function CharactersView({ client }: { client: QClient }) {
   const [background, setBackground] = useState("");
   const [appearance, setAppearance] = useState("");
   const [initialValuesText, setInitialValuesText] = useState("");
+  const [initialLongGoalsText, setInitialLongGoalsText] = useState("");
+  const [initialMediumGoalsText, setInitialMediumGoalsText] = useState("");
   const [chatModel, setChatModel] = useState("");
   const [reasoningEffort, setReasoningEffort] = useState("");
   const [memoryModel, setMemoryModel] = useState("");
@@ -201,6 +203,8 @@ export function CharactersView({ client }: { client: QClient }) {
       setBackground("");
       setAppearance("");
       setInitialValuesText("");
+      setInitialLongGoalsText("");
+      setInitialMediumGoalsText("");
       setChatModel("");
       setReasoningEffort("");
       setMemoryModel("");
@@ -217,6 +221,8 @@ export function CharactersView({ client }: { client: QClient }) {
     setBackground(c.background ?? "");
     setAppearance(c.appearance ?? "");
     setInitialValuesText((c.initial_values ?? []).join("\n"));
+    setInitialLongGoalsText((c.initial_goals?.long ?? []).join("\n"));
+    setInitialMediumGoalsText((c.initial_goals?.medium ?? []).join("\n"));
     setChatModel(c.model_prefs?.chat_model ?? "");
     setReasoningEffort(c.model_prefs?.reasoning_effort ?? "");
     setMemoryModel(c.model_prefs?.memory_model ?? "");
@@ -293,6 +299,16 @@ export function CharactersView({ client }: { client: QClient }) {
       .split("\n")
       .map((s) => s.trim())
       .filter(Boolean);
+    const long = initialLongGoalsText
+      .split("\n")
+      .map((goal) => goal.trim())
+      .filter(Boolean)
+      .slice(0, 6);
+    const medium = initialMediumGoalsText
+      .split("\n")
+      .map((goal) => goal.trim())
+      .filter(Boolean)
+      .slice(0, 8);
     const hasPrefs =
       chatModel ||
       reasoningEffort ||
@@ -315,6 +331,7 @@ export function CharactersView({ client }: { client: QClient }) {
       background,
       appearance,
       initial_values: values,
+      initial_goals: { long, medium },
       model_prefs: hasPrefs
         ? builtPrefs
         : selectedCharId === "__new__"
@@ -563,6 +580,28 @@ export function CharactersView({ client }: { client: QClient }) {
                       onChange={(e) => setInitialValuesText(e.target.value)}
                       placeholder="Keep promises carefully.&#10;Verify coordinates before acting."
                     />
+                  </div>
+                  <div className="grid gap-4 md:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="char-long-goals">
+                        Initial Long-term Goals (one per line, max 6)
+                      </Label>
+                      <Textarea
+                        id="char-long-goals"
+                        value={initialLongGoalsText}
+                        onChange={(e) => setInitialLongGoalsText(e.target.value)}
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="char-medium-goals">
+                        Initial Medium-term Goals (one per line, max 8)
+                      </Label>
+                      <Textarea
+                        id="char-medium-goals"
+                        value={initialMediumGoalsText}
+                        onChange={(e) => setInitialMediumGoalsText(e.target.value)}
+                      />
+                    </div>
                   </div>
                   {selectedChar && (selectedChar.values?.length ?? 0) > 0 && (
                     <Card className="space-y-2 p-3">

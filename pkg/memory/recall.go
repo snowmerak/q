@@ -192,6 +192,9 @@ func Recall(ctx context.Context, rdb storage.RDBStore, search storage.SearchInde
 		}
 
 		for _, hit := range allHits {
+			if _, excluded := input.ExcludeIDs[hit.ID]; excluded {
+				continue
+			}
 			key := hit.EntityType + ":" + hit.ID
 			switch hit.EntityType {
 			case "memory":
@@ -237,9 +240,6 @@ func Recall(ctx context.Context, rdb storage.RDBStore, search storage.SearchInde
 				}
 			case "message":
 				if q.Kind == "memory" || q.Kind == "knowledge" {
-					continue
-				}
-				if _, excluded := input.ExcludeIDs[hit.ID]; excluded {
 					continue
 				}
 				msg, err := rdb.Messages().Get(ctx, hit.ID)

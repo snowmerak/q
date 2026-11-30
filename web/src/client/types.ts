@@ -338,6 +338,23 @@ export interface ModelPrefs {
   context_window_override?: number;
 }
 
+export type GoalHorizon = "long" | "medium";
+export type GoalStatus = "active" | "cleared";
+
+export interface InitialGoals {
+  long?: string[];
+  medium?: string[];
+}
+
+export interface CharacterGoal {
+  id: string;
+  horizon: GoalHorizon;
+  text: string;
+  status: GoalStatus;
+  created_at: number;
+  cleared_at?: number;
+}
+
 export interface Character {
   id: string;
   name: string;
@@ -346,6 +363,7 @@ export interface Character {
   background?: string;
   appearance?: string;
   initial_values?: string[];
+  initial_goals?: InitialGoals;
   values?: CharacterValue[];
   values_revision?: number;
   initial_state?: {
@@ -366,6 +384,7 @@ export interface CharacterInput {
   background?: string;
   appearance?: string;
   initial_values?: string[];
+  initial_goals?: InitialGoals;
   initial_state?: Character["initial_state"];
   model_prefs?: ModelPrefs;
   approval_policy_override?: ApprovalMode;
@@ -389,6 +408,8 @@ export interface ActorState {
   compacted_through_seq?: number;
   values?: CharacterValue[];
   values_revision: number;
+  goals?: CharacterGoal[];
+  goals_revision?: number;
 }
 
 export interface Room {
@@ -528,6 +549,48 @@ export interface RoomDetail {
   pending_questions: UserQuestion[];
   active_tool_invocations?: ToolInvocation[];
   active_turn: boolean;
+}
+
+export interface CompactRoomMemberResult {
+  character_id: string;
+  character_name: string;
+  compacted: boolean;
+  compacted_through_seq: number;
+  error?: string;
+}
+
+export interface CompactRoomResponse {
+  results: CompactRoomMemberResult[];
+}
+
+export interface UsageTotals {
+  calls: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  cached_tokens: number;
+  cache_write_tokens: number;
+}
+
+export interface UsageCategoryBucket extends UsageTotals {
+  category: string;
+}
+
+export interface UsageModelBucket extends UsageTotals {
+  model: string;
+}
+
+export interface UsageRoomBucket extends UsageTotals {
+  room_id: string;
+  room_title?: string;
+}
+
+export interface UsageSummary {
+  room_id?: string;
+  totals: UsageTotals;
+  by_category: UsageCategoryBucket[];
+  by_model: UsageModelBucket[];
+  by_room?: UsageRoomBucket[];
 }
 
 export interface MessageBubble {

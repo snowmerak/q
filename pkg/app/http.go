@@ -66,6 +66,9 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/rooms/{id}/intercept", a.handleInterceptTurn)
 	mux.HandleFunc("GET /api/v1/rooms/{id}/stream", a.handleRoomStream)
 	mux.HandleFunc("GET /api/v1/rooms/{id}/memories", a.handleRoomMemories)
+	mux.HandleFunc("POST /api/v1/rooms/{id}/compact", a.handleCompactRoom)
+	mux.HandleFunc("GET /api/v1/rooms/{id}/usage", a.handleRoomUsage)
+	mux.HandleFunc("GET /api/v1/usage", a.handleUsage)
 
 	// Approvals, Questions, Knowledge, Skills, Media, Artifacts, Reindex
 	mux.HandleFunc("POST /api/v1/rooms/{id}/approvals/{invocationId}", a.handleResolveApproval)
@@ -111,6 +114,8 @@ func (a *App) MobileHandler() http.Handler {
 	mux.HandleFunc("POST /api/v1/rooms/{id}/intercept", a.handleInterceptTurn)
 	mux.HandleFunc("GET /api/v1/rooms/{id}/stream", a.handleRoomStream)
 	mux.HandleFunc("GET /api/v1/rooms/{id}/memories", a.handleRoomMemories)
+	mux.HandleFunc("POST /api/v1/rooms/{id}/compact", a.handleCompactRoom)
+	mux.HandleFunc("GET /api/v1/rooms/{id}/usage", a.handleRoomUsage)
 
 	mux.HandleFunc("POST /api/v1/rooms/{id}/approvals/{invocationId}", a.handleResolveApproval)
 	mux.HandleFunc("POST /api/v1/rooms/{id}/questions/{questionId}", a.handleResolveQuestion)

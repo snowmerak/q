@@ -238,6 +238,28 @@ var migrations = []migration{
 			`ALTER TABLE personas ADD COLUMN IF NOT EXISTS character_profiles_json TEXT NOT NULL DEFAULT '{}'`,
 		},
 	},
+	{
+		version: 5,
+		stmts: []string{
+			`ALTER TABLE characters ADD COLUMN IF NOT EXISTS initial_goals_json TEXT NOT NULL DEFAULT '{}'`,
+			`CREATE TABLE IF NOT EXISTS usage_events (
+				id TEXT PRIMARY KEY,
+				room_id TEXT NOT NULL DEFAULT '',
+				turn_id TEXT NOT NULL DEFAULT '',
+				character_id TEXT NOT NULL DEFAULT '',
+				category TEXT NOT NULL,
+				model TEXT NOT NULL DEFAULT '',
+				prompt_tokens BIGINT NOT NULL DEFAULT 0,
+				completion_tokens BIGINT NOT NULL DEFAULT 0,
+				total_tokens BIGINT NOT NULL DEFAULT 0,
+				cached_tokens BIGINT NOT NULL DEFAULT 0,
+				cache_write_tokens BIGINT NOT NULL DEFAULT 0,
+				created_at BIGINT NOT NULL
+			)`,
+			`CREATE INDEX IF NOT EXISTS idx_usage_events_room_created ON usage_events(room_id, created_at DESC)`,
+			`CREATE INDEX IF NOT EXISTS idx_usage_events_created ON usage_events(created_at DESC)`,
+		},
+	},
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {

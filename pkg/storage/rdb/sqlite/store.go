@@ -44,6 +44,7 @@ type repoSet struct {
 	knowledge  *knowledgeRepo
 	outbox     *outboxRepo
 	artifacts  *artifactRepo
+	usage      storage.UsageRepo
 }
 
 func newRepoSet(exec dbExec) repoSet {
@@ -58,6 +59,7 @@ func newRepoSet(exec dbExec) repoSet {
 		knowledge:  &knowledgeRepo{db: exec},
 		outbox:     &outboxRepo{db: exec},
 		artifacts:  &artifactRepo{db: exec},
+		usage:      newUsageRepo(exec),
 	}
 }
 
@@ -71,6 +73,7 @@ func (r repoSet) Memories() storage.MemoryRepo      { return r.memories }
 func (r repoSet) Knowledge() storage.KnowledgeRepo  { return r.knowledge }
 func (r repoSet) Outbox() storage.OutboxRepo        { return r.outbox }
 func (r repoSet) Artifacts() storage.ArtifactRepo   { return r.artifacts }
+func (r repoSet) Usage() storage.UsageRepo          { return r.usage }
 
 // Open initializes or opens a WAL-mode SQLite database at path and applies schema migrations.
 func Open(ctx context.Context, path string) (*Store, error) {

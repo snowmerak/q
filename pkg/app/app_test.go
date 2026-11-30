@@ -28,6 +28,7 @@ import (
 	"github.com/snowmerak/q/v2/pkg/app/config"
 	"github.com/snowmerak/q/v2/pkg/domain"
 	"github.com/snowmerak/q/v2/pkg/llm/gateway"
+	"github.com/snowmerak/q/v2/pkg/runtime"
 	"github.com/snowmerak/q/v2/web"
 )
 
@@ -1048,6 +1049,116 @@ func TestLivePersonaAvatar(t *testing.T) {
 	checkAvatars(map[string]string{roomID: "", roomWithSnapshot: ""})
 	request(http.MethodDelete, personaPath, nil, http.StatusNoContent, nil)
 	checkAvatars(map[string]string{roomID: "", roomWithSnapshot: media.ArtifactID})
+}
+
+func TestCharacterGoalsAndRoomCompactionUsageRoutes(t *testing.T) {
+	ctx := t.Context()
+	a, err := app.Open(ctx, app.Options{DataDir: t.TempDir(), ListenOverride: "127.0.0.1:0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close(context.Background())
+	desktop, mobile := a.Handler(), a.MobileHandler()
+	request := func(h http.Handler, method, path, body string, status int, output any) {
+		t.Helper()
+		req := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != status {
+			t.Fatalf("%s %s = %d, want %d: %s", method, path, rec.Code, status, rec.Body.String())
+		}
+		if output != nil {
+			if err := json.Unmarshal(rec.Body.Bytes(), output); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	const characters = "/api/v1/characters"
+	var ch, second domain.Character
+	request(desktop, http.MethodPost, characters, `{"name":"Aria","initial_goals":{"long":[" ","  Restore the library  "],"medium":["Find the key"]}}`, http.StatusCreated, &ch)
+	if !slices.Equal(ch.InitialGoals.Long, []string{"Restore the library"}) || !slices.Equal(ch.InitialGoals.Medium, []string{"Find the key"}) {
+		t.Fatalf("created character goals = %+v", ch.InitialGoals)
+	}
+	request(desktop, http.MethodPost, characters, `{"name":"Bryn","initial_goals":{"medium":[" Find a map "]}}`, http.StatusCreated, &second)
+	var persona domain.Persona
+	request(desktop, http.MethodPost, "/api/v1/personas", `{"name":"Player"}`, http.StatusCreated, &persona)
+	var detail struct {
+		Room    domain.Room         `json:"room"`
+		Members []domain.RoomMember `json:"members"`
+	}
+	request(desktop, http.MethodPost, "/api/v1/rooms", fmt.Sprintf(`{"title":"Library","mode":"group","persona_id":%q,"character_ids":[%q,%q]}`, persona.ID, ch.ID, second.ID), http.StatusCreated, &detail)
+	roomPath := "/api/v1/rooms/" + detail.Room.ID
+	assertGoals := func(id string, active bool, want ...string) {
+		t.Helper()
+		for _, m := range detail.Members {
+			if m.CharacterID != id {
+				continue
+			}
+			var texts []string
+			for _, goal := range m.ActorState.Goals {
+				texts = append(texts, goal.Text)
+			}
+			if m.Active != active || !slices.Equal(texts, want) {
+				t.Fatalf("member %q active=%t, goals=%v", id, m.Active, texts)
+			}
+			return
+		}
+		t.Fatalf("missing member %q", id)
+	}
+	assertGoals(ch.ID, true, "Restore the library", "Find the key")
+	assertGoals(second.ID, true, "Find a map")
+	var updated domain.Character
+	request(desktop, http.MethodPatch, characters+"/"+ch.ID,
+		fmt.Sprintf(`{"expected_version":%d,"initial_goals":{"long":["  Open an archive "]}}`, ch.Version), http.StatusOK, &updated)
+	if !slices.Equal(updated.InitialGoals.Long, []string{"Open an archive"}) || len(updated.InitialGoals.Medium) != 0 {
+		t.Fatalf("updated initial goals = %+v", updated.InitialGoals)
+	}
+	request(desktop, http.MethodPatch, roomPath, fmt.Sprintf(`{"expected_version":%d,"character_ids":[%q]}`, detail.Room.Version, second.ID), http.StatusOK, &detail)
+	request(desktop, http.MethodPatch, roomPath, fmt.Sprintf(`{"expected_version":%d,"character_ids":[%q,%q]}`, detail.Room.Version, ch.ID, second.ID), http.StatusOK, &detail)
+	assertGoals(ch.ID, true, "Restore the library", "Find the key")
+	assertGoals(second.ID, true, "Find a map")
+
+	var compact struct {
+		Results []runtime.CompactMemberResult `json:"results"`
+	}
+	request(desktop, http.MethodPost, roomPath+"/compact", "", http.StatusOK, &compact)
+	if len(compact.Results) != 2 || compact.Results[0].Compacted || compact.Results[1].Compacted {
+		t.Fatalf("empty history compaction = %+v", compact)
+	}
+	request(mobile, http.MethodPost, roomPath+"/compact", fmt.Sprintf(`{"character_id":%q}`, ch.ID), http.StatusOK, &compact)
+	if len(compact.Results) != 1 || compact.Results[0].CharacterID != ch.ID || compact.Results[0].Error != "" {
+		t.Fatalf("targeted mobile compaction = %+v", compact)
+	}
+	request(desktop, http.MethodPost, roomPath+"/compact", `{"character_id":"missing"}`, http.StatusBadRequest, nil)
+	if _, ok := a.Engine().Hub().StartTurn(detail.Room.ID, "busy"); !ok {
+		t.Fatal("could not reserve the room for a turn")
+	}
+	var busy struct {
+		Error struct{ Code string }
+	}
+	request(mobile, http.MethodPost, roomPath+"/compact", "", http.StatusConflict, &busy)
+	a.Engine().Hub().FinishTurn(detail.Room.ID, "busy")
+	if busy.Error.Code != "session_busy" {
+		t.Fatalf("busy error code = %q", busy.Error.Code)
+	}
+	if err := a.RDB().Usage().Record(ctx, domain.UsageEvent{RoomID: detail.Room.ID, Category: "chat", Model: "chat-1", TotalTokens: 25}); err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range []http.Handler{desktop, mobile} {
+		var usage domain.UsageSummary
+		request(h, http.MethodGet, roomPath+"/usage", "", http.StatusOK, &usage)
+		if usage.RoomID != detail.Room.ID || usage.Totals.Calls != 1 || usage.Totals.TotalTokens != 25 {
+			t.Fatalf("room usage = %+v", usage)
+		}
+	}
+	var usage domain.UsageSummary
+	request(desktop, http.MethodGet, "/api/v1/usage", "", http.StatusOK, &usage)
+	if usage.Totals.TotalTokens != 25 || len(usage.ByRoom) != 1 || usage.ByRoom[0].RoomTitle != "Library" {
+		t.Fatalf("global usage = %+v", usage)
+	}
+	request(mobile, http.MethodGet, "/api/v1/usage", "", http.StatusNotFound, nil)
+	request(desktop, http.MethodGet, "/api/v1/rooms/missing/usage", "", http.StatusNotFound, nil)
 }
 
 func TestPersonaCharacterProfiles(t *testing.T) {

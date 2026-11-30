@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/snowmerak/q/v2/pkg/domain"
+	"github.com/snowmerak/q/v2/pkg/memory"
 	"github.com/snowmerak/q/v2/pkg/storage"
 )
 
@@ -33,6 +34,7 @@ type characterInput struct {
 	Background             string               `json:"background,omitempty"`
 	Appearance             string               `json:"appearance,omitempty"`
 	InitialValues          []string             `json:"initial_values,omitempty"`
+	InitialGoals           domain.InitialGoals  `json:"initial_goals,omitempty"`
 	InitialState           *domain.InitialState `json:"initial_state,omitempty"`
 	ModelPrefs             *domain.ModelPrefs   `json:"model_prefs,omitempty"`
 	ApprovalPolicyOverride *domain.ApprovalMode `json:"approval_policy_override,omitempty"`
@@ -46,6 +48,7 @@ type characterPatch struct {
 	Background             *string              `json:"background,omitempty"`
 	Appearance             *string              `json:"appearance,omitempty"`
 	InitialValues          *[]string            `json:"initial_values,omitempty"`
+	InitialGoals           *domain.InitialGoals `json:"initial_goals,omitempty"`
 	InitialState           *domain.InitialState `json:"initial_state,omitempty"`
 	ModelPrefs             *domain.ModelPrefs   `json:"model_prefs,omitempty"`
 	ApprovalPolicyOverride *domain.ApprovalMode `json:"approval_policy_override,omitempty"`
@@ -175,6 +178,7 @@ func (a *App) handleCreateCharacter(w http.ResponseWriter, r *http.Request) {
 		Background:             in.Background,
 		Appearance:             in.Appearance,
 		InitialValues:          in.InitialValues,
+		InitialGoals:           memory.NormalizeInitialGoals(in.InitialGoals),
 		InitialState:           in.InitialState,
 		ModelPrefs:             in.ModelPrefs,
 		ApprovalPolicyOverride: in.ApprovalPolicyOverride,
@@ -243,6 +247,9 @@ func (a *App) handlePatchCharacter(w http.ResponseWriter, r *http.Request) {
 		}
 		if patch.InitialValues != nil {
 			cur.InitialValues = *patch.InitialValues
+		}
+		if patch.InitialGoals != nil {
+			cur.InitialGoals = memory.NormalizeInitialGoals(*patch.InitialGoals)
 		}
 		if patch.InitialState != nil {
 			cur.InitialState = patch.InitialState

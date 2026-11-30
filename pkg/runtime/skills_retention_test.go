@@ -190,8 +190,57 @@ func TestSkillRetentionSurvivesCompactionWithinBudget(t *testing.T) {
 	assertSkillReuseNotice(t, results[0], "b", newer)
 }
 
+func TestSkillRetentionReusesEachResourcePathIndependently(t *testing.T) {
+	mock := &skillRetentionGateway{
+		rounds: [][]string{{"garden", "GARDEN", "garden"}, nil, {"Garden", "Garden"}, nil},
+		paths: map[int][]string{
+			0: {"", `references\guide.md`, "./references/guide.md"},
+			2: {"references/guide.md", "."},
+		},
+	}
+	eng, room, skillDir := newSkillRetentionFixture(t, mock, domain.RoomModeDirect)
+	const body = "---\nname: Garden\n---\nPlant seed.\n"
+	const guide = "  Water the seedlings.\r\n"
+	writeRetentionSkill(t, skillDir, "garden", body)
+	refDir := filepath.Join(skillDir, "garden", "references")
+	if err := os.MkdirAll(refDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(refDir, "guide.md"), []byte(guide), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	submitSkillRetentionTurn(t, eng, room.ID, "Get both resources.")
+	usage, err := eng.rdb.Usage().Summarize(t.Context(), room.ID)
+	if err != nil || usage.Totals.Calls != 2 || usage.Totals.TotalTokens != 14 || len(usage.ByCategory) != 1 || usage.ByCategory[0].Category != "chat" {
+		t.Fatalf("usage for the tool and final rounds = %+v, err=%v", usage, err)
+	}
+	requests := mock.streamMessages(t, 2)
+	got := skillToolResults(requests[1])
+	want := []string{body, guide, formatSkillReuseNotice("Garden", "references/guide.md", skillContentDigest(guide))}
+	if !slices.Equal(got, want) {
+		t.Fatalf("first turn resource results = %q, want %q", got, want)
+	}
+	member := skillRetentionMember(t, eng, room.ID)
+	skills := member.ActorState.RetainedSkills
+	if len(skills) != 2 || skills[0].Path != "SKILL.md" || skills[1].Path != "references/guide.md" ||
+		skills[0].Name != "Garden" || skills[1].Name != "Garden" || skills[0].Content != body || skills[1].Content != guide {
+		t.Fatalf("retained resources = %+v", skills)
+	}
+	submitSkillRetentionTurn(t, eng, room.ID, "Reuse both resources.")
+	requests = mock.streamMessages(t, 4)
+	got = skillToolResults(requests[3])
+	want = []string{
+		formatSkillReuseNotice("Garden", "references/guide.md", skillContentDigest(guide)),
+		formatSkillReuseNotice("Garden", "SKILL.md", skillContentDigest(body)),
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("second turn resource results = %q, want %q", got, want)
+	}
+}
+
 type skillRetentionGateway struct {
 	rounds [][]string
+	paths  map[int][]string
 	mu     sync.Mutex
 	index  int
 	chats  []skillRetentionChat
@@ -239,7 +288,11 @@ func (g *skillRetentionGateway) ServeHTTP(w http.ResponseWriter, r *http.Request
 			delta.Content = ""
 			finish = "tool_calls"
 			for i, name := range names {
-				args, _ := json.Marshal(map[string]string{"name": name})
+				argsMap := map[string]string{"name": name}
+				if paths := g.paths[index]; i < len(paths) {
+					argsMap["path"] = paths[i]
+				}
+				args, _ := json.Marshal(argsMap)
 				delta.ToolCalls = append(delta.ToolCalls, llmprovider.ToolCall{
 					Index: i,
 					ID:    fmt.Sprintf("call_%d_%d", index, i),
@@ -252,7 +305,7 @@ func (g *skillRetentionGateway) ServeHTTP(w http.ResponseWriter, r *http.Request
 		}
 		chunk, _ := json.Marshal(delta)
 		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = fmt.Fprintf(w, "data: {\"choices\":[{\"index\":0,\"delta\":%s,\"finish_reason\":%q}]}\n\ndata: [DONE]\n\n", chunk, finish)
+		_, _ = fmt.Fprintf(w, "data: {\"choices\":[{\"index\":0,\"delta\":%s,\"finish_reason\":%q}]}\n\ndata: {\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":2}}\n\ndata: [DONE]\n\n", chunk, finish)
 	default:
 		w.WriteHeader(http.StatusNotFound)
 	}

@@ -441,15 +441,20 @@ func (e *Engine) processToolCalls(
 		if skillLoaded {
 			var args struct {
 				Name string `json:"name"`
+				Path string `json:"path"`
 			}
 			_ = json.Unmarshal([]byte(tc.Function.Arguments), &args)
 			canonicalName := strings.TrimSpace(args.Name)
+			skillPath, err := task.NormalizeSkillResourcePath(args.Path)
+			if err != nil {
+				skillPath = "SKILL.md"
+			}
 			if skills := toolReg.Skills(); skills != nil {
-				if sk, _, err := skills.GetSkillForWorkDir(room.WorkDir, args.Name); err == nil {
+				if sk, _, resolvedPath, err := skills.GetSkillResourceForWorkDir(room.WorkDir, args.Name, args.Path); err == nil {
 					canonicalName = sk.Name
+					skillPath = resolvedPath
 				}
 			}
-			const skillPath = "SKILL.md"
 			fullContent := out.Content
 			digest := skillContentDigest(fullContent)
 			if hasUnchangedSkillInContext(member, cp.LoadedSkills, canonicalName, skillPath, digest) {

@@ -5,6 +5,7 @@ import type {
   Character,
   CharacterInput,
   CharacterPatch,
+  CompactRoomResponse,
   ConfigView,
   DecisionModelInfo,
   FSDirectoryListResponse,
@@ -27,6 +28,7 @@ import type {
   SkillSummary,
   ToolInvocation,
   TurnStatus,
+  UsageSummary,
   UserQuestion,
 } from "./types";
 
@@ -135,6 +137,9 @@ export class QClient {
   reindexStorage() {
     return this.request<{ job_id: string }>("/api/v1/storage/reindex", { method: "POST" });
   }
+  getGlobalUsage(): Promise<UsageSummary> {
+    return this.request<UsageSummary>("/api/v1/usage");
+  }
 
   // Personas
   listPersonas() {
@@ -203,6 +208,15 @@ export class QClient {
   }
   getRoom(id: string) {
     return this.request<RoomDetail>(`/api/v1/rooms/${encodeURIComponent(id)}`);
+  }
+  compactRoom(roomId: string, characterId?: string): Promise<CompactRoomResponse> {
+    return this.request<CompactRoomResponse>(`/api/v1/rooms/${encodeURIComponent(roomId)}/compact`, {
+      method: "POST",
+      body: JSON.stringify({ ...(characterId ? { character_id: characterId } : {}) }),
+    });
+  }
+  getRoomUsage(roomId: string): Promise<UsageSummary> {
+    return this.request<UsageSummary>(`/api/v1/rooms/${encodeURIComponent(roomId)}/usage`);
   }
   patchRoom(
     id: string,

@@ -12,6 +12,7 @@ import (
 
 const addCharacterValuesColumns = `ALTER TABLE characters ADD COLUMN values_json LONGTEXT NULL, ADD COLUMN values_revision BIGINT NOT NULL DEFAULT 0`
 const addPersonaCharacterProfilesColumn = "ALTER TABLE personas ADD COLUMN character_profiles_json LONGTEXT NULL"
+const addCharacterInitialGoalsColumn = `ALTER TABLE characters ADD COLUMN initial_goals_json LONGTEXT NULL`
 
 type migration struct {
 	version int
@@ -255,6 +256,29 @@ var migrations = []migration{
 			`UPDATE personas SET character_profiles_json = '{}' WHERE character_profiles_json IS NULL`,
 		},
 	},
+	{
+		version: 5,
+		stmts: []string{
+			addCharacterInitialGoalsColumn,
+			`UPDATE characters SET initial_goals_json = '{}' WHERE initial_goals_json IS NULL`,
+			`CREATE TABLE IF NOT EXISTS usage_events (
+				id VARCHAR(191) PRIMARY KEY,
+				room_id VARCHAR(191) NOT NULL DEFAULT '',
+				turn_id VARCHAR(191) NOT NULL DEFAULT '',
+				character_id VARCHAR(191) NOT NULL DEFAULT '',
+				category VARCHAR(64) NOT NULL,
+				model VARCHAR(191) NOT NULL DEFAULT '',
+				prompt_tokens BIGINT NOT NULL DEFAULT 0,
+				completion_tokens BIGINT NOT NULL DEFAULT 0,
+				total_tokens BIGINT NOT NULL DEFAULT 0,
+				cached_tokens BIGINT NOT NULL DEFAULT 0,
+				cache_write_tokens BIGINT NOT NULL DEFAULT 0,
+				created_at BIGINT NOT NULL,
+				INDEX idx_usage_events_room_created (room_id, created_at DESC),
+				INDEX idx_usage_events_created (created_at DESC)
+			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+		},
+	},
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {
@@ -276,6 +300,15 @@ func migrate(ctx context.Context, db *sql.DB) error {
 					// MySQL commits DDL before the backfill and migration record.
 					var columns int
 					switch stmt {
+					case addCharacterInitialGoalsColumn:
+						if checkErr := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.COLUMNS
+							WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'characters'
+							AND COLUMN_NAME = 'initial_goals_json'`).Scan(&columns); checkErr != nil {
+							return fmt.Errorf("mysql migration v%d: verify character initial goals column: %w", m.version, checkErr)
+						}
+						if columns == 1 {
+							continue
+						}
 					case addCharacterValuesColumns:
 						if checkErr := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.COLUMNS
 							WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'characters'

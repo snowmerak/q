@@ -32,6 +32,7 @@ import type {
   RoomMode,
   RoomSummary,
   ToolInvocation,
+  UsageSummary,
   UserQuestion,
 } from "@/client/types";
 import { ThemeSwitcher } from "@/components/theme-switcher";
@@ -98,6 +99,7 @@ export function RoomsView({
   const [messages, setMessages] = useState<MessageBubble[]>([]);
   const [nextBeforeSeq, setNextBeforeSeq] = useState<number | undefined>();
   const [memories, setMemories] = useState<RoomMemoriesResponse | null>(null);
+  const [roomUsage, setRoomUsage] = useState<UsageSummary | null>(null);
   const [toolInvocations, setToolInvocations] = useState<ToolInvocation[]>([]);
   const [pendingApprovals, setPendingApprovals] = useState<ToolInvocation[]>([]);
   const [pendingQuestions, setPendingQuestions] = useState<UserQuestion[]>([]);
@@ -108,6 +110,8 @@ export function RoomsView({
   const [composerText, setComposerText] = useState<string>("");
   const [showInspector, setShowInspector] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>("");
+  const [compacting, setCompacting] = useState(false);
+  const [compactionNotice, setCompactionNotice] = useState("");
   const [busySubmit, setBusySubmit] = useState<boolean>(false);
 
   const [createOpen, setCreateOpen] = useState<boolean>(false);
@@ -148,6 +152,8 @@ export function RoomsView({
   const mobileTimelineRef = useRef<HTMLDivElement | null>(null);
   const roomLoadSeqRef = useRef(0);
   const editLoadSeqRef = useRef(0);
+  const selectedRoomIdRef = useRef(selectedRoomId);
+  selectedRoomIdRef.current = selectedRoomId;
 
   const loadRooms = useCallback(async () => {
     try {
@@ -171,11 +177,13 @@ export function RoomsView({
 
   const loadRoomState = useCallback(
     async (roomId: string) => {
+      if (selectedRoomIdRef.current !== roomId) return;
       const seq = ++roomLoadSeqRef.current;
       if (!roomId) {
         setDetail(null);
         setMessages([]);
         setMemories(null);
+        setRoomUsage(null);
         setToolInvocations([]);
         setLiveThinking(null);
         setPendingApprovals([]);
@@ -183,23 +191,31 @@ export function RoomsView({
         return;
       }
       try {
-        const [d, m, mem] = await Promise.all([
+        const roomState = Promise.all([
           client.getRoom(roomId),
           client.listMessages(roomId, { limit: 100 }),
           client.getRoomMemories(roomId),
+        ]).then(([d, m, mem]) => {
+          if (seq !== roomLoadSeqRef.current || selectedRoomIdRef.current !== roomId) return;
+          setDetail(d);
+          setMessages(m.items);
+          setNextBeforeSeq(m.next_before_seq);
+          setMemories(mem);
+          setToolInvocations(
+            mergeToolInvocations(m.tool_invocations ?? [], d.active_tool_invocations ?? []),
+          );
+          setPendingApprovals(d.pending_approvals ?? []);
+          setPendingQuestions(d.pending_questions ?? []);
+        });
+        const [, usage] = await Promise.all([
+          roomState,
+          client.getRoomUsage(roomId).catch(() => null),
         ]);
-        if (seq !== roomLoadSeqRef.current) return;
-        setDetail(d);
-        setMessages(m.items);
-        setNextBeforeSeq(m.next_before_seq);
-        setMemories(mem);
-        setToolInvocations(
-          mergeToolInvocations(m.tool_invocations ?? [], d.active_tool_invocations ?? []),
-        );
-        setPendingApprovals(d.pending_approvals ?? []);
-        setPendingQuestions(d.pending_questions ?? []);
+        if (seq === roomLoadSeqRef.current && selectedRoomIdRef.current === roomId) {
+          setRoomUsage(usage);
+        }
       } catch (err) {
-        if (seq !== roomLoadSeqRef.current) return;
+        if (seq !== roomLoadSeqRef.current || selectedRoomIdRef.current !== roomId) return;
         setErrorMsg(err instanceof Error ? err.message : "Failed to load room");
       }
     },
@@ -217,6 +233,8 @@ export function RoomsView({
     setToolInvocations([]);
     setInspectedMemberId("");
     setMobileInspectorOpen(false);
+    setRoomUsage(null);
+    setCompactionNotice("");
     void loadRoomState(selectedRoomId);
   }, [selectedRoomId, loadRoomState]);
 
@@ -355,27 +373,9 @@ export function RoomsView({
             setToolInvocations((prev) => mergeToolInvocations(prev, [inv]));
             break;
           }
+          case "actor.goals_updated":
           case "room.compacted": {
-            const characterId = String(payload.character_id ?? "");
-            const seq = Number(payload.compacted_through_seq ?? 0);
-            if (!characterId || !seq) break;
-            setDetail((prev) => {
-              if (!prev) return prev;
-              return {
-                ...prev,
-                members: prev.members.map((m) =>
-                  m.character_id === characterId
-                    ? {
-                        ...m,
-                        actor_state: {
-                          ...m.actor_state,
-                          compacted_through_seq: seq,
-                        },
-                      }
-                    : m,
-                ),
-              };
-            });
+            void loadRoomState(selectedRoomId);
             break;
           }
           case "approval.required": {
@@ -591,6 +591,37 @@ export function RoomsView({
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to update room");
+    }
+  };
+
+  const handleCompactRoom = async () => {
+    const roomId = selectedRoomId;
+    if (!roomId || detail?.room.id !== roomId || detail.active_turn || compacting) return;
+
+    setCompacting(true);
+    setCompactionNotice("");
+    setErrorMsg("");
+    try {
+      const { results } = await client.compactRoom(roomId);
+      if (selectedRoomIdRef.current !== roomId) return;
+
+      const compacted = results.some((result) => result.compacted);
+      const errors = results.flatMap(({ character_name, error }) =>
+        error ? [`${character_name}: ${error}`] : [],
+      );
+      if (errors.length > 0) setErrorMsg(errors.join("; "));
+      if (compacted) {
+        setCompactionNotice("Room context compacted.");
+      } else if (errors.length === 0) {
+        setCompactionNotice("No room context needed compaction.");
+      }
+      void loadRoomState(roomId);
+    } catch (err) {
+      if (selectedRoomIdRef.current === roomId) {
+        setErrorMsg(err instanceof Error ? err.message : "Failed to compact room context");
+      }
+    } finally {
+      setCompacting(false);
     }
   };
 
@@ -988,6 +1019,13 @@ export function RoomsView({
         </button>
       </div>
     ) : null;
+
+  const renderCompactionNotice = (marginClass: string) =>
+    compactionNotice && (
+      <p role="status" className={cn(marginClass, "text-xs text-muted-foreground")}>
+        {compactionNotice}
+      </p>
+    );
 
   const renderDialogs = () => (
     <>
@@ -1409,15 +1447,21 @@ export function RoomsView({
                 Actor State &amp; Memory
               </DialogTitle>
               <DialogDescription>
-                Inspect affect, consolidated values, compressed memo, and room memories.
+                Inspect affect, values, goals, room memories, and token usage.
               </DialogDescription>
             </DialogHeader>
+            {renderErrorBanner("mx-0")}
+            {renderCompactionNotice("mx-0")}
             <RoomInspectorBody
               detail={detail}
               primaryMember={primaryMember}
               memories={memories}
               onSelectMember={setInspectedMemberId}
               mediaUrl={getMediaUrl}
+              roomUsage={roomUsage}
+              onCompact={() => void handleCompactRoom()}
+              compacting={compacting}
+              activeTurn={activeTurn}
             />
           </DialogContent>
         </Dialog>
@@ -1646,6 +1690,7 @@ export function RoomsView({
             </header>
 
             {renderErrorBanner("mx-3 mt-2.5")}
+            {!mobileInspectorOpen && renderCompactionNotice("mx-3 mt-2.5")}
 
             {!detail ? (
               <div className="flex flex-1 items-center justify-center p-6 text-xs text-muted-foreground">
@@ -1796,6 +1841,15 @@ export function RoomsView({
                   Room Settings
                 </Button>
                 <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={activeTurn || compacting}
+                  onClick={() => void handleCompactRoom()}
+                >
+                  {compacting ? "Compacting…" : "Compact"}
+                </Button>
+                <Button
                   variant="outline"
                   size="sm"
                   onClick={() => setShowInspector((prev) => !prev)}
@@ -1807,6 +1861,7 @@ export function RoomsView({
             </header>
 
             {renderErrorBanner("mx-5 mt-3")}
+            {renderCompactionNotice("mx-5 mt-3")}
 
             <ScrollArea className="flex-1 px-5 py-4 [&_[data-radix-scroll-area-viewport]>div]:block!">
               {renderTimelineContent()}
@@ -1831,6 +1886,10 @@ export function RoomsView({
               memories={memories}
               onSelectMember={setInspectedMemberId}
               mediaUrl={getMediaUrl}
+              roomUsage={roomUsage}
+              onCompact={() => void handleCompactRoom()}
+              compacting={compacting}
+              activeTurn={activeTurn}
             />
           </ScrollArea>
         </aside>

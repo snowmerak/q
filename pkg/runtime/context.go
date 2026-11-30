@@ -116,9 +116,35 @@ func snapshotPromptState(room domain.Room, state domain.ActorState) domain.Promp
 		Self:           state.Self,
 		Relationships:  rels,
 		Values:         vals,
+		Goals:          cloneGoals(state.Goals),
 		WorkDir:        strings.TrimSpace(room.WorkDir),
 		RetainedSkills: slices.Clone(state.RetainedSkills),
 	}
+}
+
+func cloneGoals(goals []domain.CharacterGoal) []domain.CharacterGoal {
+	out := slices.Clone(goals)
+	for i, goal := range out {
+		if goal.ClearedAt != nil {
+			clearedAt := *goal.ClearedAt
+			out[i].ClearedAt = &clearedAt
+		}
+	}
+	return out
+}
+
+func goalsEqual(a, b []domain.CharacterGoal) bool {
+	return slices.EqualFunc(a, b, func(x, y domain.CharacterGoal) bool {
+		xClearedAt, yClearedAt := x.ClearedAt, y.ClearedAt
+		x.ClearedAt, y.ClearedAt = nil, nil
+		if x != y {
+			return false
+		}
+		if xClearedAt == nil || yClearedAt == nil {
+			return xClearedAt == nil && yClearedAt == nil
+		}
+		return *xClearedAt == *yClearedAt
+	})
 }
 
 func clonePromptSnapshot(src *domain.PromptSnapshotState) *domain.PromptSnapshotState {
@@ -133,6 +159,7 @@ func clonePromptSnapshot(src *domain.PromptSnapshotState) *domain.PromptSnapshot
 		out.Values = slices.Clone(src.Values)
 	}
 	out.RetainedSkills = slices.Clone(src.RetainedSkills)
+	out.Goals = cloneGoals(src.Goals)
 	return &out
 }
 
@@ -144,6 +171,7 @@ func clonePromptCache(src *domain.PromptCacheState) *domain.PromptCacheState {
 		EpochSeq:    src.EpochSeq,
 		Baseline:    clonePromptSnapshot(src.Baseline),
 		LastEmitted: clonePromptSnapshot(src.LastEmitted),
+		RecalledIDs: slices.Clone(src.RecalledIDs),
 	}
 	if len(src.Injections) > 0 {
 		out.Injections = slices.Clone(src.Injections)
@@ -234,6 +262,13 @@ func formatStateDelta(room domain.Room, prev, cur domain.PromptSnapshotState) st
 			parts = append(parts, "Updated Values: (cleared)")
 		}
 	}
+	if !goalsEqual(prev.Goals, cur.Goals) {
+		if goals := memory.RenderGoals(cur.Goals); goals != "" {
+			parts = append(parts, "Updated Goals:\n"+goals)
+		} else {
+			parts = append(parts, "Updated Goals: (none)")
+		}
+	}
 	if prev.WorkDir != cur.WorkDir {
 		wd := cur.WorkDir
 		if wd == "" {
@@ -303,6 +338,18 @@ func PrepareAppendOnlyContext(
 		}
 		if recText := formatRecalledSection(recalled); recText != "" {
 			sections = append(sections, recText)
+		}
+		seen := make(map[string]struct{}, len(pc.RecalledIDs)+len(recalled))
+		for _, id := range pc.RecalledIDs {
+			seen[id] = struct{}{}
+		}
+		for _, item := range recalled {
+			if _, exists := seen[item.ID]; exists || item.ID == "" || item.Kind == "skill" {
+				continue
+			}
+			pc.RecalledIDs = append(pc.RecalledIDs, item.ID)
+			seen[item.ID] = struct{}{}
+			dirty = true
 		}
 		if len(sections) > 0 {
 			pc.Injections = append(pc.Injections, domain.PromptInjection{
@@ -419,6 +466,9 @@ func BuildActorPrompt(
 	if vals := memory.RenderValues(baseline.Values); vals != "" {
 		stablePrefix.WriteByte('\n')
 		stablePrefix.WriteString(vals)
+	}
+	if goals := memory.RenderGoals(baseline.Goals); goals != "" {
+		fmt.Fprintf(&stablePrefix, "\nGoals:\n%s\n", goals)
 	}
 	if memo := strings.TrimSpace(member.ActorState.CompressedMemo); memo != "" {
 		stablePrefix.WriteString("\nEarlier Conversation Summary:\n")
@@ -576,6 +626,34 @@ func CompactIfNeeded(
 	models ResolvedModels,
 	turnID string,
 ) (domain.RoomMember, bool, error) {
+	return compactMember(ctx, rdb, chat, room, member, recalled, allMessages, models, turnID, false)
+}
+
+// CompactMemberNow compacts eligible history without waiting for the token threshold.
+func CompactMemberNow(
+	ctx context.Context,
+	rdb storage.RDBStore,
+	chat memory.ChatCompleter,
+	room domain.Room,
+	member domain.RoomMember,
+	allMessages []domain.Message,
+	models ResolvedModels,
+) (domain.RoomMember, bool, error) {
+	return compactMember(ctx, rdb, chat, room, member, nil, allMessages, models, "", true)
+}
+
+func compactMember(
+	ctx context.Context,
+	rdb storage.RDBStore,
+	chat memory.ChatCompleter,
+	room domain.Room,
+	member domain.RoomMember,
+	recalled []memory.RecalledItem,
+	allMessages []domain.Message,
+	models ResolvedModels,
+	turnID string,
+	force bool,
+) (domain.RoomMember, bool, error) {
 	HydrateMemberCharacterValues(ctx, rdb, &member)
 	previewMember := member
 	previewMember.ActorState.PromptCache = clonePromptCache(member.ActorState.PromptCache)
@@ -587,7 +665,13 @@ func CompactIfNeeded(
 		return member, false, err
 	}
 	threshold := int(float64(models.ContextWindow) * compactionThresholdRate)
-	if assembled.EstimatedInputTokens <= threshold || len(assembled.ActiveMessages) < 2 || chat == nil || models.MemoryModel == "" {
+	if (!force && assembled.EstimatedInputTokens <= threshold) || len(assembled.ActiveMessages) < 2 {
+		return member, false, nil
+	}
+	if chat == nil || models.MemoryModel == "" {
+		if force {
+			return member, false, fmt.Errorf("manual compaction requires a configured memory model")
+		}
 		return member, false, nil
 	}
 
@@ -601,6 +685,9 @@ func CompactIfNeeded(
 		}
 		splitIdx--
 		keptTokens += nextCost
+	}
+	if force && splitIdx == 0 {
+		splitIdx = len(assembled.ActiveMessages) - 1
 	}
 	if splitIdx == 0 {
 		// Cannot split away at least one older message while preserving the latest message.
@@ -655,24 +742,38 @@ func CompactIfNeeded(
 			},
 		},
 	})
-	if err != nil || resp == nil || len(resp.Choices) == 0 {
+	if err != nil {
 		return member, false, err
 	}
-	newMemo := strings.TrimSpace(resp.Choices[0].Message.TextContent())
+	var newMemo string
+	if resp != nil && len(resp.Choices) > 0 {
+		newMemo = strings.TrimSpace(resp.Choices[0].Message.TextContent())
+	}
 	if newMemo == "" {
+		if force {
+			return member, false, fmt.Errorf("memory model returned an empty compaction summary")
+		}
 		return member, false, nil
 	}
 
 	newCompactedSeq := older[len(older)-1].Seq
 	err = rdb.Tx(ctx, func(tx storage.RDBTx) error {
-		cur := member
-		if freshMembers, listErr := tx.Rooms().ListMembers(ctx, room.ID); listErr == nil {
-			for _, m := range freshMembers {
-				if m.CharacterID == member.CharacterID {
-					cur = m
-					break
-				}
+		if force {
+			if _, err := tx.Rooms().Get(ctx, room.ID); err != nil {
+				return err
 			}
+		}
+		freshMembers, err := tx.Rooms().ListMembers(ctx, room.ID)
+		if err != nil {
+			return err
+		}
+		i := slices.IndexFunc(freshMembers, func(m domain.RoomMember) bool { return m.CharacterID == member.CharacterID })
+		if i < 0 || !freshMembers[i].Active {
+			return storage.ErrNotFound
+		}
+		cur := freshMembers[i]
+		if cur.ActorState.CompactedThroughSeq != member.ActorState.CompactedThroughSeq {
+			return storage.ErrConflict
 		}
 		baseRev := cur.ActorState.ValuesRevision
 		if ch, err := tx.Characters().Get(ctx, cur.CharacterID); err == nil && ch.ValuesRevision > 0 {
@@ -687,6 +788,7 @@ func CompactIfNeeded(
 		}
 		cur.ActorState.CompressedMemo = newMemo
 		cur.ActorState.CompactedThroughSeq = newCompactedSeq
+		cur.ActorState.Goals = memory.PurgeClearedGoals(cur.ActorState.Goals)
 		cur.ActorState.RetainedSkills = retainRecentSkills(cur.ActorState.RetainedSkills, models.ContextWindow)
 		newSnap := snapshotPromptState(room, cur.ActorState)
 		cur.ActorState.PromptCache = &domain.PromptCacheState{
@@ -694,6 +796,7 @@ func CompactIfNeeded(
 			Baseline:    &newSnap,
 			LastEmitted: clonePromptSnapshot(&newSnap),
 			Injections:  nil,
+			RecalledIDs: nil,
 		}
 		if err := tx.Rooms().UpsertMember(ctx, cur); err != nil {
 			return err

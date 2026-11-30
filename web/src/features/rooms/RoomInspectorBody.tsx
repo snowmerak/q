@@ -1,5 +1,6 @@
-import type { RoomDetail, RoomMember, RoomMemoriesResponse } from "@/client/types";
+import type { RoomDetail, RoomMember, RoomMemoriesResponse, UsageSummary } from "@/client/types";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { CharacterAvatar } from "@/components/ui/character-avatar";
 import { Separator } from "@/components/ui/separator";
@@ -11,18 +12,31 @@ export function RoomInspectorBody({
   memories,
   onSelectMember,
   mediaUrl,
+  roomUsage,
+  onCompact,
+  compacting,
+  activeTurn,
 }: {
   detail: RoomDetail;
   primaryMember: RoomMember;
   memories: RoomMemoriesResponse | null;
   onSelectMember: (characterId: string) => void;
   mediaUrl?: (artifactId: string) => string;
+  roomUsage?: UsageSummary | null;
+  onCompact?: () => void;
+  compacting?: boolean;
+  activeTurn?: boolean;
 }) {
   const filteredMemories = (memories?.memories ?? []).filter(
     (m) =>
       m.kind !== "value_history" &&
       (detail.members.length <= 1 || m.owner_id === primaryMember.character_id),
   );
+  const goals = primaryMember.actor_state.goals ?? [];
+  const goalGroups = [
+    { title: "Long-term", goals: goals.filter((goal) => goal.horizon === "long") },
+    { title: "Medium-term", goals: goals.filter((goal) => goal.horizon === "medium") },
+  ];
 
   return (
     <div className="space-y-5 text-xs">
@@ -119,6 +133,69 @@ export function RoomInspectorBody({
         )}
       </section>
 
+      <section className="space-y-2">
+        <div className="flex items-center justify-between font-semibold">
+          <span>Goals</span>
+          <Badge variant="outline">rev {primaryMember.actor_state.goals_revision ?? 0}</Badge>
+        </div>
+        {goals.length === 0 ? (
+          <p className="text-muted-foreground">No active goals recorded yet.</p>
+        ) : (
+          goalGroups.map(({ title, goals: groupGoals }) =>
+            groupGoals.length > 0 && (
+              <div key={title} className="space-y-1.5">
+                <h3 className="font-medium text-muted-foreground">{title}</h3>
+                <ul className="space-y-1.5">
+                  {groupGoals.map((goal) => (
+                    <li
+                      key={goal.id}
+                      className="flex items-start justify-between gap-2 rounded-md border border-border bg-background p-2"
+                    >
+                      <span
+                        className={cn(
+                          "min-w-0 break-words",
+                          goal.status === "cleared" && "text-muted-foreground line-through",
+                        )}
+                      >
+                        {goal.text}
+                      </span>
+                      {goal.status === "cleared" && (
+                        <Badge
+                          variant="outline"
+                          className="shrink-0 text-[10px] text-muted-foreground"
+                        >
+                          cleared
+                        </Badge>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ),
+          )
+        )}
+      </section>
+
+      {(roomUsage || onCompact) && (
+        <section className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-semibold">Token Usage &amp; Context</h3>
+            {onCompact && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={activeTurn || compacting}
+                onClick={onCompact}
+              >
+                {compacting ? "Compacting…" : "Compact Context"}
+              </Button>
+            )}
+          </div>
+          {roomUsage && <RoomUsageBreakdown usage={roomUsage} />}
+        </section>
+      )}
+
       {primaryMember.actor_state.compressed_memo && (
         <section className="space-y-2">
           <div className="font-semibold">Compressed Memo</div>
@@ -145,5 +222,59 @@ export function RoomInspectorBody({
         </div>
       </section>
     </div>
+  );
+}
+
+function RoomUsageBreakdown({ usage }: { usage: UsageSummary }) {
+  const totals = usage.totals;
+  const cacheRate =
+    totals.prompt_tokens > 0
+      ? ` (${((totals.cached_tokens / totals.prompt_tokens) * 100).toFixed(1)}% hit rate)`
+      : "";
+  const stats = [
+    { label: "Calls", value: totals.calls.toLocaleString() },
+    { label: "Input", value: totals.prompt_tokens.toLocaleString() },
+    { label: "Output", value: totals.completion_tokens.toLocaleString() },
+    { label: "Total", value: totals.total_tokens.toLocaleString() },
+    { label: "Cached", value: totals.cached_tokens.toLocaleString() + cacheRate },
+  ];
+  const breakdowns = [
+    {
+      title: "By Category",
+      rows: usage.by_category.map((row) => ({ label: row.category, tokens: row.total_tokens })),
+    },
+    {
+      title: "By Model",
+      rows: usage.by_model.map((row) => ({ label: row.model, tokens: row.total_tokens })),
+    },
+  ];
+
+  return (
+    <Card className="space-y-2 bg-background p-3">
+      <dl className="space-y-1">
+        {stats.map(({ label, value }) => (
+          <div key={label} className="flex justify-between gap-2">
+            <dt className="text-muted-foreground">{label}</dt>
+            <dd className="text-right font-mono">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {totals.calls === 0 && <p className="text-muted-foreground">No token usage recorded yet.</p>}
+      {breakdowns.map(({ title, rows }) =>
+        rows.length > 0 && (
+          <div key={title} className="space-y-1 border-t border-border pt-2">
+            <h4 className="font-medium">{title}</h4>
+            <dl className="space-y-1">
+              {rows.map(({ label, tokens }) => (
+                <div key={label} className="flex justify-between gap-2">
+                  <dt className="min-w-0 break-words text-muted-foreground">{label}</dt>
+                  <dd className="shrink-0 font-mono">{tokens.toLocaleString()} tokens</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        ),
+      )}
+    </Card>
   );
 }

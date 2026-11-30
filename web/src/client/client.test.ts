@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { QAPIError, QClient } from "./api";
 import { createSSEParseState, parseSSEChunk } from "./sse";
 
@@ -72,6 +72,63 @@ describe("QClient", () => {
       max_turns_per_input: 5,
     });
     expect(res.room.version).toBe(2);
+  });
+
+  it.each([
+    { characterId: undefined, payload: {} },
+    { characterId: "character-1", payload: { character_id: "character-1" } },
+  ])("posts room compaction with character_id=$characterId", async ({ characterId, payload }) => {
+    const response = {
+      results: [
+        {
+          character_id: "character-1",
+          character_name: "Ari",
+          compacted: true,
+          compacted_through_seq: 12,
+        },
+      ],
+    };
+    const fetchFn = vi.fn<typeof fetch>().mockImplementation(async () => Response.json(response));
+    const client = new QClient({ baseUrl: "http://q.local", fetchFn });
+
+    await expect(client.compactRoom("room/1", characterId)).resolves.toEqual(response);
+
+    expect(fetchFn).toHaveBeenCalledOnce();
+    const request = new Request(...fetchFn.mock.calls[0]);
+    expect(request.url).toBe("http://q.local/api/v1/rooms/room%2F1/compact");
+    expect(request.method).toBe("POST");
+    expect(request.headers.get("Content-Type")).toBe("application/json");
+    await expect(request.json()).resolves.toEqual(payload);
+  });
+
+  it.each([
+    { path: "/api/v1/rooms/room%2F1/usage", roomId: "room/1" },
+    { path: "/api/v1/usage", roomId: undefined },
+  ])("gets usage from $path without a body", async ({ path, roomId }) => {
+    const response = {
+      ...(roomId ? { room_id: roomId } : {}),
+      totals: {
+        calls: 0,
+        prompt_tokens: 0,
+        completion_tokens: 0,
+        total_tokens: 0,
+        cached_tokens: 0,
+        cache_write_tokens: 0,
+      },
+      by_category: [],
+      by_model: [],
+    };
+    const fetchFn = vi.fn<typeof fetch>().mockImplementation(async () => Response.json(response));
+    const client = new QClient({ baseUrl: "http://q.local", fetchFn });
+
+    const usage = roomId ? client.getRoomUsage(roomId) : client.getGlobalUsage();
+    await expect(usage).resolves.toEqual(response);
+
+    expect(fetchFn).toHaveBeenCalledOnce();
+    const request = new Request(...fetchFn.mock.calls[0]);
+    expect(request.url).toBe(`http://q.local${path}`);
+    expect(request.method).toBe("GET");
+    expect(request.body).toBeNull();
   });
 
   it("encodes path and show_hidden query params on listDirectories", async () => {

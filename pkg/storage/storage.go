@@ -31,6 +31,7 @@ type RDBStore interface {
 	Knowledge() KnowledgeRepo
 	Outbox() OutboxRepo
 	Artifacts() ArtifactRepo
+	Usage() UsageRepo
 	Ping(ctx context.Context) error
 	Close() error
 }
@@ -47,6 +48,12 @@ type RDBTx interface {
 	Knowledge() KnowledgeRepo
 	Outbox() OutboxRepo
 	Artifacts() ArtifactRepo
+	Usage() UsageRepo
+}
+
+type UsageRepo interface {
+	Record(ctx context.Context, ev domain.UsageEvent) error
+	Summarize(ctx context.Context, roomID string) (domain.UsageSummary, error)
 }
 
 type PersonaRepo interface {

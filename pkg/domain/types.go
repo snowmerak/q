@@ -208,6 +208,7 @@ type Character struct {
 	Background             string           `json:"background,omitempty"`
 	Appearance             string           `json:"appearance,omitempty"`
 	InitialValues          []string         `json:"initial_values,omitempty"`
+	InitialGoals           InitialGoals     `json:"initial_goals,omitempty"`
 	Values                 []CharacterValue `json:"values,omitempty"`
 	ValuesRevision         int64            `json:"values_revision"`
 	InitialState           *InitialState    `json:"initial_state,omitempty"`
@@ -217,6 +218,34 @@ type Character struct {
 	CreatedAt              int64            `json:"created_at"`
 	UpdatedAt              int64            `json:"updated_at"`
 	DeletedAt              *int64           `json:"deleted_at,omitempty"`
+}
+
+type GoalHorizon string
+
+const (
+	GoalHorizonLong   GoalHorizon = "long"
+	GoalHorizonMedium GoalHorizon = "medium"
+)
+
+type GoalStatus string
+
+const (
+	GoalStatusActive  GoalStatus = "active"
+	GoalStatusCleared GoalStatus = "cleared"
+)
+
+type InitialGoals struct {
+	Long   []string `json:"long,omitempty"`
+	Medium []string `json:"medium,omitempty"`
+}
+
+type CharacterGoal struct {
+	ID        string      `json:"id"`
+	Horizon   GoalHorizon `json:"horizon"`
+	Text      string      `json:"text"`
+	Status    GoalStatus  `json:"status"`
+	CreatedAt int64       `json:"created_at"`
+	ClearedAt *int64      `json:"cleared_at,omitempty"`
 }
 
 type CharacterValue struct {
@@ -269,6 +298,7 @@ type PromptSnapshotState struct {
 	Self           ActorAffect             `json:"self"`
 	Relationships  map[string]Relationship `json:"relationships,omitempty"`
 	Values         []CharacterValue        `json:"values,omitempty"`
+	Goals          []CharacterGoal         `json:"goals,omitempty"`
 	WorkDir        string                  `json:"work_dir,omitempty"`
 	RetainedSkills []RetainedSkill         `json:"retained_skills,omitempty"`
 }
@@ -283,6 +313,7 @@ type PromptCacheState struct {
 	Baseline    *PromptSnapshotState `json:"baseline,omitempty"`
 	LastEmitted *PromptSnapshotState `json:"last_emitted,omitempty"`
 	Injections  []PromptInjection    `json:"injections,omitempty"`
+	RecalledIDs []string             `json:"recalled_ids,omitempty"`
 }
 
 type ActorState struct {
@@ -294,8 +325,58 @@ type ActorState struct {
 	CompactedThroughSeq    int64                   `json:"compacted_through_seq,omitempty"`
 	Values                 []CharacterValue        `json:"values,omitempty"`
 	ValuesRevision         int64                   `json:"values_revision"`
+	Goals                  []CharacterGoal         `json:"goals,omitempty"`
+	GoalsRevision          int64                   `json:"goals_revision,omitempty"`
 	PromptCache            *PromptCacheState       `json:"prompt_cache,omitempty"`
 	RetainedSkills         []RetainedSkill         `json:"retained_skills,omitempty"`
+}
+
+type UsageEvent struct {
+	ID               string `json:"id"`
+	RoomID           string `json:"room_id,omitempty"`
+	TurnID           string `json:"turn_id,omitempty"`
+	CharacterID      string `json:"character_id,omitempty"`
+	Category         string `json:"category"`
+	Model            string `json:"model"`
+	PromptTokens     int64  `json:"prompt_tokens"`
+	CompletionTokens int64  `json:"completion_tokens"`
+	TotalTokens      int64  `json:"total_tokens"`
+	CachedTokens     int64  `json:"cached_tokens"`
+	CacheWriteTokens int64  `json:"cache_write_tokens"`
+	CreatedAt        int64  `json:"created_at"`
+}
+
+type UsageTotals struct {
+	Calls            int64 `json:"calls"`
+	PromptTokens     int64 `json:"prompt_tokens"`
+	CompletionTokens int64 `json:"completion_tokens"`
+	TotalTokens      int64 `json:"total_tokens"`
+	CachedTokens     int64 `json:"cached_tokens"`
+	CacheWriteTokens int64 `json:"cache_write_tokens"`
+}
+
+type UsageCategoryBucket struct {
+	Category string `json:"category"`
+	UsageTotals
+}
+
+type UsageModelBucket struct {
+	Model string `json:"model"`
+	UsageTotals
+}
+
+type UsageRoomBucket struct {
+	RoomID    string `json:"room_id"`
+	RoomTitle string `json:"room_title,omitempty"`
+	UsageTotals
+}
+
+type UsageSummary struct {
+	RoomID     string                `json:"room_id,omitempty"`
+	Totals     UsageTotals           `json:"totals"`
+	ByCategory []UsageCategoryBucket `json:"by_category"`
+	ByModel    []UsageModelBucket    `json:"by_model"`
+	ByRoom     []UsageRoomBucket     `json:"by_room,omitempty"`
 }
 
 type Room struct {

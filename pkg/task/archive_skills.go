@@ -6,7 +6,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -23,6 +25,9 @@ import (
 )
 
 const SkillEntityType = "skill"
+
+const maxSkillResourceBytes = 1 << 20
+const defaultSkillResourcePath = "SKILL.md"
 
 type SkillEmbedder interface {
 	EmbedDocument(ctx context.Context, text string) (model string, dim int, vector []float32, err error)
@@ -190,11 +195,11 @@ func (s *SkillStore) ListSkillsForWorkDir(workDir string) []SkillSummary {
 				continue
 			}
 			skillPath := filepath.Join(root, e.Name(), "SKILL.md")
-			raw, err := os.ReadFile(skillPath)
+			raw, err := readSkillResource(filepath.Dir(skillPath), defaultSkillResourcePath)
 			if err != nil {
 				continue
 			}
-			name, desc := parseSkillFrontmatter(string(raw), e.Name())
+			name, desc := parseSkillFrontmatter(raw, e.Name())
 			key := strings.ToLower(name)
 			if _, dup := seen[key]; dup {
 				continue
@@ -219,17 +224,82 @@ func (s *SkillStore) GetSkill(name string) (SkillSummary, string, error) {
 }
 
 func (s *SkillStore) GetSkillForWorkDir(workDir, name string) (SkillSummary, string, error) {
+	sk, content, _, err := s.GetSkillResourceForWorkDir(workDir, name, defaultSkillResourcePath)
+	return sk, content, err
+}
+
+// NormalizeSkillResourcePath returns the slash-separated path within a skill directory.
+func NormalizeSkillResourcePath(rel string) (string, error) {
+	rel = strings.TrimSpace(rel)
+	if rel == "" || rel == "." {
+		return defaultSkillResourcePath, nil
+	}
+	norm := strings.ReplaceAll(rel, `\`, "/")
+	clean := path.Clean(norm)
+	if strings.ContainsRune(norm, 0) || strings.HasPrefix(norm, "/") || filepath.IsAbs(rel) ||
+		(len(norm) >= 2 && norm[1] == ':') || (len(clean) >= 2 && clean[1] == ':') ||
+		clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
+		return "", fmt.Errorf("invalid skill resource path %q", rel)
+	}
+	return clean, nil
+}
+
+func (s *SkillStore) GetSkillResourceForWorkDir(workDir, name, relPath string) (SkillSummary, string, string, error) {
+	cleanedPath, err := NormalizeSkillResourcePath(relPath)
+	if err != nil {
+		return SkillSummary{}, "", "", err
+	}
 	name = strings.TrimSpace(name)
 	for _, sk := range s.ListSkillsForWorkDir(workDir) {
 		if strings.EqualFold(sk.Name, name) {
-			raw, err := os.ReadFile(sk.Path)
+			content, err := readSkillResource(filepath.Dir(sk.Path), cleanedPath)
 			if err != nil {
-				return SkillSummary{}, "", err
+				return SkillSummary{}, "", "", err
 			}
-			return sk, string(raw), nil
+			return sk, content, cleanedPath, nil
 		}
 	}
-	return SkillSummary{}, "", fmt.Errorf("skill %q not found", name)
+	return SkillSummary{}, "", "", fmt.Errorf("skill %q not found", name)
+}
+
+func readSkillResource(skillDir, cleanedPath string) (string, error) {
+	root, err := os.OpenRoot(skillDir)
+	if err != nil {
+		return "", fmt.Errorf("open skill directory: %w", err)
+	}
+	defer root.Close()
+	return readRootedSkillFile(root, filepath.FromSlash(cleanedPath))
+}
+
+func readRootedSkillFile(root *os.Root, rel string) (string, error) {
+	// Keep the actual open confined if links change after resolution.
+	info, err := root.Stat(rel)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxSkillResourceBytes {
+		return "", fmt.Errorf("skill resource %q must be a regular file of at most %d bytes", rel, maxSkillResourceBytes)
+	}
+	f, err := root.Open(rel)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	info, err = f.Stat()
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxSkillResourceBytes {
+		return "", fmt.Errorf("skill resource %q must be a regular file of at most %d bytes", rel, maxSkillResourceBytes)
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxSkillResourceBytes+1))
+	if err != nil {
+		return "", err
+	}
+	if len(raw) > maxSkillResourceBytes || !utf8.Valid(raw) {
+		return "", fmt.Errorf("skill resource %q must be valid UTF-8 of at most %d bytes", rel, maxSkillResourceBytes)
+	}
+	return string(raw), nil
 }
 
 func (s *SkillStore) currentEmbedder() SkillEmbedder {
@@ -916,13 +986,14 @@ func registerArchiveAndSkillTools(
 
 	r.register(ToolSpec{
 		Name:        "get_skill",
-		Description: "Read the full SKILL.md instructions for an Agent Skill by name.",
+		Description: "Read SKILL.md or a text resource for an Agent Skill by name.",
 		Source:      domain.ToolSourceBuiltin,
 		Risk:        RiskRead,
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"name": map[string]any{"type": "string"},
+				"path": map[string]any{"type": "string", "description": "Optional relative path inside the skill directory (default: SKILL.md, e.g. references/guide.md)"},
 			},
 			"required": []string{"name"},
 		},
@@ -932,11 +1003,12 @@ func registerArchiveAndSkillTools(
 			}
 			var args struct {
 				Name string `json:"name"`
+				Path string `json:"path"`
 			}
 			if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
 				return ToolOutput{Content: "invalid args: " + err.Error(), IsError: true}, nil
 			}
-			_, content, err := skills.GetSkillForWorkDir(call.WorkDir, args.Name)
+			_, content, _, err := skills.GetSkillResourceForWorkDir(call.WorkDir, args.Name, args.Path)
 			if err != nil {
 				return ToolOutput{Content: err.Error(), IsError: true}, nil
 			}

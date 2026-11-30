@@ -65,6 +65,7 @@ func (s *Store) Memories() storage.MemoryRepo      { return memoryRepo{s.base()}
 func (s *Store) Knowledge() storage.KnowledgeRepo  { return knowledgeRepo{s.base()} }
 func (s *Store) Outbox() storage.OutboxRepo        { return outboxRepo{s.base()} }
 func (s *Store) Artifacts() storage.ArtifactRepo   { return artifactRepo{s.base()} }
+func (s *Store) Usage() storage.UsageRepo          { return s.base().usage() }
 
 type txRunner struct {
 	base repoBase
@@ -80,12 +81,17 @@ func (t *txRunner) Memories() storage.MemoryRepo      { return memoryRepo{t.base
 func (t *txRunner) Knowledge() storage.KnowledgeRepo  { return knowledgeRepo{t.base} }
 func (t *txRunner) Outbox() storage.OutboxRepo        { return outboxRepo{t.base} }
 func (t *txRunner) Artifacts() storage.ArtifactRepo   { return artifactRepo{t.base} }
+func (t *txRunner) Usage() storage.UsageRepo          { return t.base.usage() }
 
 type repoBase struct {
 	db *sql.DB
 	tx *sql.Tx
 	q  Execer
 	d  Dialect
+}
+
+func (r repoBase) usage() storage.UsageRepo {
+	return NewUsageRepo(r.q, r.d.Rebind, r.mapErr)
 }
 
 func (r repoBase) mapErr(err error) error {

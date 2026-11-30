@@ -16,13 +16,15 @@ type activeSpeculativeTurn struct {
 // InterceptHub coordinates lock-free real-time cut-in and stop signals against
 // a room's currently executing speculative turn context.
 type InterceptHub struct {
-	mu     sync.Mutex
-	active map[string]*activeSpeculativeTurn
+	mu         sync.Mutex
+	active     map[string]*activeSpeculativeTurn
+	compacting map[string]bool
 }
 
 func NewInterceptHub() *InterceptHub {
 	return &InterceptHub{
-		active: make(map[string]*activeSpeculativeTurn),
+		active:     make(map[string]*activeSpeculativeTurn),
+		compacting: make(map[string]bool),
 	}
 }
 
@@ -35,6 +37,29 @@ func (h *InterceptHub) HasActiveTurn(roomID string) bool {
 	_, ok := h.active[roomID]
 	h.mu.Unlock()
 	return ok
+}
+
+// IsBusy reports whether a turn or manual compaction holds the room.
+func (h *InterceptHub) IsBusy(roomID string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.active[roomID] != nil || h.compacting[roomID]
+}
+
+func (h *InterceptHub) StartCompaction(roomID string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.active[roomID] != nil || h.compacting[roomID] {
+		return false
+	}
+	h.compacting[roomID] = true
+	return true
+}
+
+func (h *InterceptHub) FinishCompaction(roomID string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.compacting, roomID)
 }
 
 // IsTurnActive reports whether turnID is currently registered as active for roomID.
@@ -56,7 +81,7 @@ func (h *InterceptHub) StartTurn(roomID, turnID string) (context.Context, bool) 
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if _, exists := h.active[roomID]; exists {
+	if h.active[roomID] != nil || h.compacting[roomID] {
 		return nil, false
 	}
 	specCtx, specCancel := context.WithCancel(context.Background())

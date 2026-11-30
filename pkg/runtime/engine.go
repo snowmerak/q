@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 
@@ -25,7 +26,7 @@ var (
 	ErrInvalidInput        = errors.New("runtime: invalid input")
 	ErrRoomNotFound        = errors.New("runtime: room not found")
 	ErrTurnNotFound        = errors.New("runtime: turn not found")
-	ErrRoomBusy            = errors.New("runtime: room already has an active turn")
+	ErrRoomBusy            = errors.New("runtime: room already has a turn or compaction in progress")
 	ErrIdempotencyConflict = errors.New("runtime: request_id already exists with different input")
 	ErrTurnNotRetryable    = errors.New("runtime: turn cannot be retried in its current status")
 )
@@ -118,6 +119,76 @@ func NewEngine(rdb storage.RDBStore, search storage.SearchIndex, providers Provi
 
 func (e *Engine) Events() *EventBus  { return e.events }
 func (e *Engine) Hub() *InterceptHub { return e.hub }
+
+type CompactMemberResult struct {
+	CharacterID         string `json:"character_id"`
+	CharacterName       string `json:"character_name"`
+	Compacted           bool   `json:"compacted"`
+	CompactedThroughSeq int64  `json:"compacted_through_seq"`
+	Error               string `json:"error,omitempty"`
+}
+
+// CompactRoom manually compacts each selected active member's visible history.
+func (e *Engine) CompactRoom(ctx context.Context, roomID, characterID string) ([]CompactMemberResult, error) {
+	room, err := e.rdb.Rooms().Get(ctx, roomID)
+	if errors.Is(err, storage.ErrNotFound) {
+		return nil, ErrRoomNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	members, err := e.rdb.Rooms().ListMembers(ctx, roomID)
+	if err != nil {
+		return nil, err
+	}
+	characterID = strings.TrimSpace(characterID)
+	members = slices.DeleteFunc(members, func(m domain.RoomMember) bool {
+		return !m.Active || (characterID != "" && m.CharacterID != characterID)
+	})
+	if characterID != "" && len(members) == 0 {
+		return nil, fmt.Errorf("%w: character %q is not an active room member", ErrInvalidInput, characterID)
+	}
+	if !e.hub.StartCompaction(roomID) {
+		return nil, ErrRoomBusy
+	}
+	defer e.hub.FinishCompaction(roomID)
+	results := make([]CompactMemberResult, 0, len(members))
+	if len(members) == 0 {
+		return results, nil
+	}
+	allMsgs, err := e.rdb.Messages().List(ctx, roomID, 0, 500)
+	if err != nil {
+		return nil, err
+	}
+	snap := e.providers.Snapshot()
+	defer snap.Close()
+	var lookup memory.ModelLookup
+	if snap.Gateway != nil {
+		lookup = snap.Gateway
+	}
+	for _, member := range members {
+		models := ResolveModels(ctx, snap.Config, room, member.CharacterSnapshot, lookup)
+		var chat memory.ChatCompleter
+		if snap.Gateway != nil {
+			chat = NewUsageChat(snap.Gateway, e.rdb, roomID, "", member.CharacterID, "compact")
+		}
+		cur, compacted, err := CompactMemberNow(ctx, e.rdb, chat, room, member, allMsgs, models)
+		res := CompactMemberResult{
+			CharacterID: cur.CharacterID, CharacterName: cur.CharacterSnapshot.Name,
+			Compacted: compacted, CompactedThroughSeq: cur.ActorState.CompactedThroughSeq,
+		}
+		if err != nil {
+			res.Error = err.Error()
+		}
+		if compacted {
+			e.events.Publish(roomID, "room.compacted", map[string]any{
+				"character_id": res.CharacterID, "compacted_through_seq": res.CompactedThroughSeq, "manual": true,
+			})
+		}
+		results = append(results, res)
+	}
+	return results, nil
+}
 
 // Close stops all active turns and waits for in-flight turn & background goroutines.
 func (e *Engine) Close() {
@@ -679,12 +750,17 @@ func (e *Engine) executeActorStep(
 				})
 
 				recentExcerpts, excludeIDs := buildRecentExcerpts(allMsgs, member.CharacterID, 8)
+				if pc := member.ActorState.PromptCache; pc != nil && pc.EpochSeq == member.ActorState.CompactedThroughSeq {
+					for _, id := range pc.RecalledIDs {
+						excludeIDs[id] = struct{}{}
+					}
+				}
 				var decEval memory.DecisionEvaluator
 				if snap.Decisions != nil {
 					decEval = snap.Decisions
 				}
 				memDeps := memory.Deps{
-					Chat:      snap.Gateway,
+					Chat:      NewUsageChat(snap.Gateway, e.rdb, roomID, turn.ID, member.CharacterID, "recall"),
 					Models:    snap.Gateway,
 					Decisions: decEval,
 					Embedder:  snap.Embedder,
@@ -712,7 +788,9 @@ func (e *Engine) executeActorStep(
 					recallWG.Add(1)
 					go func() {
 						defer recallWG.Done()
-						skillHints = recallRelevantSkills(specCtx, toolReg.Skills(), memDeps, SkillRecallInput{
+						skillDeps := memDeps
+						skillDeps.Chat = NewUsageChat(snap.Gateway, e.rdb, roomID, turn.ID, member.CharacterID, "skill_recall")
+						skillHints = recallRelevantSkills(specCtx, toolReg.Skills(), skillDeps, SkillRecallInput{
 							ActorName:          member.CharacterSnapshot.Name,
 							UserName:           room.PersonaSnapshot.Name,
 							WorkDir:            room.WorkDir,
@@ -735,7 +813,8 @@ func (e *Engine) executeActorStep(
 				}
 
 				// Step 2: 85% budget compaction if needed
-				updatedMember, compacted, compErr := CompactIfNeeded(specCtx, e.rdb, snap.Gateway, room, *member, recalled, allMsgs, models, turn.ID)
+				compactChat := NewUsageChat(snap.Gateway, e.rdb, roomID, turn.ID, member.CharacterID, "compact")
+				updatedMember, compacted, compErr := CompactIfNeeded(specCtx, e.rdb, compactChat, room, *member, recalled, allMsgs, models, turn.ID)
 				if compErr == nil {
 					*member = updatedMember
 				}
@@ -807,6 +886,7 @@ func (e *Engine) executeActorStep(
 			toolCallAcc := make(map[int]*llmprovider.ToolCall)
 			var streamErr error
 			var lastUsage *llmprovider.Usage
+			usageModel := models.ChatModel
 			publishThinkingDelta := func(delta, promotedFrom string) {
 				if delta == "" {
 					return
@@ -834,6 +914,9 @@ func (e *Engine) executeActorStep(
 				}
 				if chunk == nil {
 					continue
+				}
+				if chunk.Model != "" {
+					usageModel = chunk.Model
 				}
 				if chunk.Usage != nil {
 					u := *chunk.Usage
@@ -879,6 +962,9 @@ func (e *Engine) executeActorStep(
 				}
 			}
 			_ = stream.Close()
+			if lastUsage != nil {
+				RecordUsage(baseCtx, e.rdb, roomID, turn.ID, member.CharacterID, "chat", usageModel, *lastUsage)
+			}
 
 			// Check intercept first before treating context cancellation as provider error.
 			if interrupted, nextCtx := e.handlePostCancel(baseCtx, roomID, turn, room, members); interrupted == interceptStop {
@@ -1219,7 +1305,8 @@ func (e *Engine) schedulePostCommit(
 		}
 
 		if snap.Gateway != nil && models.MemoryModel != "" {
-			if _, err := memory.ExtractAndStoreMemories(ctx, e.rdb, snap.Gateway, memory.ExtractMemoriesParams{
+			memoryChat := NewUsageChat(snap.Gateway, e.rdb, room.ID, turnID, member.CharacterID, "memory")
+			if _, err := memory.ExtractAndStoreMemories(ctx, e.rdb, memoryChat, memory.ExtractMemoriesParams{
 				RoomID:          room.ID,
 				ActorID:         member.CharacterID,
 				ActorName:       member.CharacterSnapshot.Name,
@@ -1236,6 +1323,11 @@ func (e *Engine) schedulePostCommit(
 		}
 
 		if snap.Decisions != nil && models.DecisionModel != "" {
+			if snap.Gateway != nil && models.MemoryModel != "" {
+				if err := e.updatePostCommitGoals(ctx, snap, room.ID, member.CharacterID, turnID, identity, confirmedText, models); err != nil {
+					e.logger.Warn("post-commit goal update failed", "turn_id", turnID, "actor_id", member.CharacterID, "error", err)
+				}
+			}
 			targetIDs := make([]string, 0, len(members)+1)
 			if room.PersonaID != "" {
 				targetIDs = append(targetIDs, room.PersonaID)
@@ -1276,6 +1368,60 @@ func (e *Engine) schedulePostCommit(
 		}
 		_ = observedBy
 	}()
+}
+
+func (e *Engine) updatePostCommitGoals(ctx context.Context, snap ProviderSnapshot, roomID, characterID, turnID, identity, confirmedText string, models ResolvedModels) error {
+	members, err := e.rdb.Rooms().ListMembers(ctx, roomID)
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(members, func(m domain.RoomMember) bool { return m.CharacterID == characterID && m.Active })
+	if i < 0 {
+		return nil
+	}
+	state := members[i].ActorState
+	deps := memory.Deps{
+		Chat:      NewUsageChat(snap.Gateway, e.rdb, roomID, turnID, characterID, "goals"),
+		Decisions: snap.Decisions,
+	}
+	goals, changed, err := memory.UpdateGoals(ctx, deps, memory.UpdateGoalsParams{
+		Identity: identity, ConfirmedText: confirmedText, CurrentGoals: state.Goals,
+		DecisionModel: models.DecisionModel, MemoryModel: models.MemoryModel,
+		ReasoningEffort: models.MemoryReasoningEffort, NowMS: domain.NowMS(),
+	})
+	if err != nil || !changed {
+		return err
+	}
+	var revision int64
+	err = e.rdb.Tx(ctx, func(tx storage.RDBTx) error {
+		current, err := tx.Rooms().ListMembers(ctx, roomID)
+		if err != nil {
+			return err
+		}
+		for _, cur := range current {
+			if cur.CharacterID != characterID || !cur.Active {
+				continue
+			}
+			// A newer update or compaction can invalidate the goal IDs shown to the model.
+			if cur.ActorState.GoalsRevision != state.GoalsRevision || !goalsEqual(cur.ActorState.Goals, state.Goals) {
+				return nil
+			}
+			cur.ActorState.Goals = goals
+			cur.ActorState.GoalsRevision++
+			revision = cur.ActorState.GoalsRevision
+			return tx.Rooms().UpsertMember(ctx, cur)
+		}
+		return nil
+	})
+	if err == nil && revision > 0 {
+		if goals == nil {
+			goals = []domain.CharacterGoal{}
+		}
+		e.events.Publish(roomID, "actor.goals_updated", map[string]any{
+			"turn_id": turnID, "actor_id": characterID, "goals": goals, "goals_revision": revision,
+		})
+	}
+	return err
 }
 
 func (e *Engine) finishCancelled(ctx context.Context, roomID string, turn *domain.Turn) {
