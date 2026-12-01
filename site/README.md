@@ -1,6 +1,6 @@
 # Q v2 Cloudflare Pages Landing Site
 
-Static landing page for **Q v2** styled with the same OKLCH sapphire/slate design tokens and UI conventions as `web/src/index.css`.
+Static landing page and user manual (`/guide/`) for **Q v2** styled with the same OKLCH sapphire/slate design tokens and UI conventions as `web/src/index.css`.
 
 ## Cloudflare Pages Deployment Settings
 

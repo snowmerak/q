@@ -12,7 +12,7 @@
       "nav.features": "주요 기능",
       "nav.architecture": "아키텍처",
       "nav.download": "다운로드",
-      "nav.docs": "문서",
+      "nav.docs": "가이드",
       "controls.langAria": "언어 선택",
       "controls.themeAria": "테마 전환",
       "controls.copy": "복사",
@@ -22,6 +22,7 @@
       "hero.lead":
         "Q v2는 1:1·멀티캐릭터 채팅 룸의 자연스러운 대화 경험 위에 장기 기억, 공유 가치관, 승인 게이트 기반 내장 도구, 데스크탑 트레이 자동 실행과 모바일 전용 웹 호스팅을 하나로 결합합니다.",
       "hero.ctaDownload": "릴리스 다운로드",
+      "hero.ctaGuide": "매뉴얼 · ACP 가이드",
       "hero.ctaSource": "GitHub (v2 브랜치)",
       "hero.chip1": "Go 코어 + Wails v3 데스크탑",
       "hero.chip2": "SQLite · PostgreSQL · MySQL",
@@ -63,9 +64,9 @@
       "features.f5Title": "조합 가능한 스토리지",
       "features.f5Body":
         "RDB(SQLite · PostgreSQL · MySQL), 검색(Bleve + HNSW · OpenSearch), Blob(Local · S3)을 자유롭게 조합하고 아웃박스 기반으로 동기화합니다.",
-      "features.f6Title": "단일 코어 & 독립 CLI",
+      "features.f6Title": "ACP 에이전트 & 통합 CLI",
       "features.f6Body":
-        "웹 자산이 임베드된 통합 바이너리 q·q-desktop과 함께, 외부 프로젝트에서도 import하거나 단독 실행할 수 있는 llm-provider·cdp-q-driver CLI를 제공합니다.",
+        "AGY · Codex · Grok 등 ACP v1 stdio 에이전트를 캐릭터/룸에 직접 연결하고, 웹 자산이 임베드된 q·q-desktop과 독립 llm-provider·cdp-q-driver CLI를 함께 제공합니다.",
       "arch.title": "단일 인스턴스 인프로세스 아키텍처",
       "arch.lead":
         "동일한 Go 코어(pkg/app)를 CLI 서버와 Wails v3 데스크탑 셸이 공유하고, 설정 변경과 스토리지 색인을 즉시 반영합니다.",
@@ -93,14 +94,15 @@
       "dl.code2Title": "모바일 웹 호스팅 & 부팅 자동 시작 (~/.q/config.json)",
       "footer.note": "Q v2 — 로컬 우선 캐릭터 대화 & 자율 도구 스튜디오",
       "footer.releases": "Releases",
-      "footer.docs": "문서",
+      "footer.docs": "가이드",
+      "footer.specs": "설계 문서",
     },
     en: {
       "nav.aria": "Primary navigation",
       "nav.features": "Features",
       "nav.architecture": "Architecture",
       "nav.download": "Download",
-      "nav.docs": "Docs",
+      "nav.docs": "Guide",
       "controls.langAria": "Select language",
       "controls.themeAria": "Switch theme",
       "controls.copy": "Copy",
@@ -110,6 +112,7 @@
       "hero.lead":
         "Q v2 combines 1:1 and multi-actor chat rooms with persistent memories, character-scoped values, approval-gated tools, boot-ready desktop tray hosting, and a dedicated Rooms-only mobile web endpoint.",
       "hero.ctaDownload": "Download Release",
+      "hero.ctaGuide": "Manual & ACP Guide",
       "hero.ctaSource": "GitHub (v2 branch)",
       "hero.chip1": "Go Core + Wails v3 Desktop",
       "hero.chip2": "SQLite · PostgreSQL · MySQL",
@@ -151,9 +154,9 @@
       "features.f5Title": "Composable Storage",
       "features.f5Body":
         "Mix and match SQLite, PostgreSQL, or MySQL for authority, Bleve+HNSW or OpenSearch for recall/search, and local or S3 blob storage with transactional outbox sync.",
-      "features.f6Title": "Single Core & Standalone CLIs",
+      "features.f6Title": "ACP Agents & Standalone CLIs",
       "features.f6Body":
-        "Distributes embedded web binaries q and q-desktop alongside reusable Go packages and standalone llm-provider and cdp-q-driver CLIs.",
+        "Connect AGY, Codex, Grok, and custom ACP v1 stdio agents per character or room alongside embedded q / q-desktop binaries and standalone llm-provider / cdp-q-driver CLIs.",
       "arch.title": "Single-Instance In-Process Architecture",
       "arch.lead":
         "Both cmd/q and the Wails v3 desktop shell embed pkg/app in-process, hot-reloading providers, listeners, and indexes live.",
@@ -181,14 +184,15 @@
       "dl.code2Title": "Mobile Hosting & Boot Autostart (~/.q/config.json)",
       "footer.note": "Q v2 — Local-first character chat & autonomous tool studio",
       "footer.releases": "Releases",
-      "footer.docs": "Docs",
+      "footer.docs": "Guide",
+      "footer.specs": "Specs",
     },
     ja: {
       "nav.aria": "メインナビゲーション",
       "nav.features": "主な機能",
       "nav.architecture": "アーキテクチャ",
       "nav.download": "ダウンロード",
-      "nav.docs": "ドキュメント",
+      "nav.docs": "ガイド",
       "controls.langAria": "言語を選択",
       "controls.themeAria": "テーマを切り替え",
       "controls.copy": "コピー",
@@ -198,6 +202,7 @@
       "hero.lead":
         "Q v2 は 1対1・マルチキャラクタールームの自然な会話体験に、長期記憶・共有価値観・承認ゲート付き内蔵ツール・起動時トレイ常駐とモバイル専用Webホスティングを統合した AI プラットフォームです。",
       "hero.ctaDownload": "リリースをダウンロード",
+      "hero.ctaGuide": "マニュアル · ACP ガイド",
       "hero.ctaSource": "GitHub (v2 ブランチ)",
       "hero.chip1": "Go コア + Wails v3 デスクトップ",
       "hero.chip2": "SQLite · PostgreSQL · MySQL",
@@ -239,9 +244,9 @@
       "features.f5Title": "組み合わせ可能なストレージ",
       "features.f5Body":
         "権威 RDB (SQLite · PostgreSQL · MySQL)、検索 (Bleve + HNSW · OpenSearch)、Blob (Local · S3) を柔軟に構成し Outbox で非同期同期します。",
-      "features.f6Title": "単一コア & 独立 CLI",
+      "features.f6Title": "ACP エージェント & 独立 CLI",
       "features.f6Body":
-        "Web UI を組み込んだ q・q-desktop バイナリに加え、再利用可能な Go パッケージと単体動作する llm-provider・cdp-q-driver CLI を提供します。",
+        "AGY・Codex・Grok などの ACP v1 stdio エージェントをキャラクターやルームに直接接続でき、Web 組み込みの q・q-desktop と独立 llm-provider・cdp-q-driver CLI も提供します。",
       "arch.title": "シングルインスタンス・インプロセス構成",
       "arch.lead":
         "CLI サーバーと Wails v3 デスクトップシェルが同じ Go コア (pkg/app) を共有し、設定変更やインデックス更新を即時反映します。",
@@ -269,14 +274,15 @@
       "dl.code2Title": "モバイルWeb配信 & 自動起動 (~/.q/config.json)",
       "footer.note": "Q v2 — ローカルファーストなキャラクター対話 & 自律ツールスタジオ",
       "footer.releases": "Releases",
-      "footer.docs": "ドキュメント",
+      "footer.docs": "ガイド",
+      "footer.specs": "設計ドキュメント",
     },
     "zh-cn": {
       "nav.aria": "主导航",
       "nav.features": "核心功能",
       "nav.architecture": "架构设计",
       "nav.download": "下载安装",
-      "nav.docs": "文档",
+      "nav.docs": "使用指南",
       "controls.langAria": "选择语言",
       "controls.themeAria": "切换主题",
       "controls.copy": "复制",
@@ -286,6 +292,7 @@
       "hero.lead":
         "Q v2 将一对一与多角色聊天室的自然互动，与长期记忆、角色级共享价值观、审批门控内置工具、桌面托盘开机自启以及移动端专属网页托管融为一体。",
       "hero.ctaDownload": "下载发行版",
+      "hero.ctaGuide": "使用手册 · ACP 指南",
       "hero.ctaSource": "GitHub (v2 分支)",
       "hero.chip1": "Go 核心 + Wails v3 桌面端",
       "hero.chip2": "SQLite · PostgreSQL · MySQL",
@@ -327,9 +334,9 @@
       "features.f5Title": "可组合存储后端",
       "features.f5Body":
         "自由组合 SQLite / PostgreSQL / MySQL 权威库、Bleve+HNSW / OpenSearch 检索引擎以及本地 / S3 对象存储，通过 Outbox 异步同步。",
-      "features.f6Title": "统一核心与独立 CLI",
+      "features.f6Title": "ACP 智能体与独立 CLI",
       "features.f6Body":
-        "提供内置前端资源的 q 与 q-desktop 一体化二进制，以及可复用的 Go 包和独立运行的 llm-provider、cdp-q-driver CLI。",
+        "支持为角色或房间接入 AGY、Codex、Grok 等 ACP v1 stdio 智能体，同时提供内嵌前端的 q / q-desktop 以及独立的 llm-provider、cdp-q-driver CLI。",
       "arch.title": "单实例进程内架构",
       "arch.lead":
         "CLI 服务与 Wails v3 桌面外壳共用同一 Go 核心 (pkg/app)，实时热重载模型提供方、移动端监听与检索索引。",
@@ -355,7 +362,8 @@
       "dl.code2Title": "移动端托管与开机自启 (~/.q/config.json)",
       "footer.note": "Q v2 — 本地优先的角色对话与自主工具工作室",
       "footer.releases": "Releases",
-      "footer.docs": "文档",
+      "footer.docs": "使用指南",
+      "footer.specs": "设计文档",
     },
   };
 
