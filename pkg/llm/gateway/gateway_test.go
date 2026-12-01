@@ -60,6 +60,100 @@ func TestModelCacheWarmsAtStartupAndServesReadsWithoutDiscovery(t *testing.T) {
 	}
 }
 
+func TestGatewayACPDiscoveryAndModelOverrides(t *testing.T) {
+	command, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gw, err := NewContext(t.Context(), Config{Providers: []ProviderConfig{{
+		ID: "agent", Prefix: "local", Type: "acp", Enabled: true,
+		ACP: ACPConfig{
+			Command: command, Args: []string{"-test.run=^TestGatewayACPAgent$"},
+			WorkingDirectory: t.TempDir(), Environment: map[string]string{"Q_ACP_GATEWAY_AGENT": "1"},
+		},
+		ModelMetadata: map[string]llmprovider.ModelMetadata{
+			"neon": {ContextLength: 8192, Capabilities: &llmprovider.ModelCapabilities{
+				Reasoning: &llmprovider.ReasoningCapabilities{Supported: true, Control: llmprovider.ReasoningControlFixed},
+			}},
+		},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = gw.Close() })
+	if gw.routes["local"].providerKind != "acp" || gw.modelRefreshTimeout != 20*time.Second {
+		t.Fatalf("kind = %s, refresh timeout = %s", gw.routes["local"].providerKind, gw.modelRefreshTimeout)
+	}
+	models, err := gw.Models(t.Context())
+	if err != nil || len(models) != 1 {
+		t.Fatalf("models = %+v, error = %v", models, err)
+	}
+	model := models[0]
+	capabilities := model.Capabilities
+	if model.ID != "local/neon" || model.ContextLength != 8192 || capabilities == nil ||
+		capabilities.ToolCalling == nil || *capabilities.ToolCalling || capabilities.Reasoning == nil ||
+		capabilities.Reasoning.Control != llmprovider.ReasoningControlFixed || capabilities.ACP == nil {
+		t.Fatalf("model = %+v, capabilities = %+v", model, capabilities)
+	}
+	if got := capabilities.ACP; got.AgentName != "gateway-agent" || got.AgentVersion != "1" ||
+		got.DefaultMode != "ask" || !slices.Equal(got.AvailableModes, []string{"ask", "plan"}) {
+		t.Fatalf("ACP metadata = %+v", got)
+	}
+	capabilities.ACP.AvailableModes[0] = "mutated"
+	capabilities.ACP.AgentName = "mutated"
+	cached, err := gw.Model(t.Context(), "local/neon")
+	if err != nil || cached.Capabilities.ACP.AgentName != "gateway-agent" || cached.Capabilities.ACP.AvailableModes[0] != "ask" {
+		t.Fatalf("cached model = %+v, error = %v", cached, err)
+	}
+
+	var acpOnly llmprovider.Model
+	if err := json.Unmarshal([]byte(`{"id":"local/test","capabilities":{"acp":{"default_mode":"ask"}}}`), &acpOnly); err != nil ||
+		acpOnly.Capabilities == nil || acpOnly.Capabilities.ACP == nil || acpOnly.Capabilities.ACP.DefaultMode != "ask" {
+		t.Fatalf("ACP-only model = %+v, error = %v", acpOnly, err)
+	}
+}
+
+func TestGatewayACPAgent(t *testing.T) {
+	if os.Getenv("Q_ACP_GATEWAY_AGENT") != "1" {
+		return
+	}
+	in, out := json.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)
+	for {
+		var message struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+			Params struct {
+				CWD        string   `json:"cwd"`
+				MCPServers []string `json:"mcpServers"`
+			} `json:"params"`
+		}
+		if err := in.Decode(&message); err != nil {
+			return
+		}
+		result := `{}`
+		switch message.Method {
+		case "initialize":
+			result = `{"protocolVersion":1,"agentInfo":{"name":"gateway-agent","version":"1"},
+				"agentCapabilities":{"sessionCapabilities":{"close":{}}}}`
+		case "session/new":
+			actual, actualErr := os.Stat(".")
+			requested, requestedErr := os.Stat(message.Params.CWD)
+			if actualErr != nil || requestedErr != nil || !os.SameFile(actual, requested) ||
+				message.Params.MCPServers == nil || len(message.Params.MCPServers) != 0 {
+				t.Fatalf("invalid session params: %+v, path errors: %v, %v", message.Params, actualErr, requestedErr)
+			}
+			result = `{"sessionId":"probe","models":{"availableModels":[{"modelId":"neon"}]},
+				"modes":{"availableModes":[{"id":"ask"},{"id":"plan"}],"currentModeId":"ask"}}`
+		case "session/close":
+		default:
+			t.Fatalf("unexpected method %q", message.Method)
+		}
+		if err := out.Encode(map[string]any{"jsonrpc": "2.0", "id": message.ID, "result": json.RawMessage(result)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestUnavailableDynamicProviderIsOmitted(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		_, _ = io.WriteString(writer, `{"object":"list","data":[{"id":"healthy-model"}]}`)

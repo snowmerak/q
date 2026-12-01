@@ -37,6 +37,32 @@ describe("QClient", () => {
     expect(QAPIError).toBeDefined();
   });
 
+  it("returns provider summaries and ACP capabilities from listModels", async () => {
+    const provider = { id: "agy", prefix: "agy", enabled: true, type: "acp" };
+    const acp = {
+      available_modes: ["default", "plan"],
+      default_mode: "default",
+      agent_name: "agy",
+      agent_version: "1.0.0",
+    };
+    const response = {
+      models: [{ id: "agy/gemini", capabilities: { acp } }],
+      default_roles: { chat_model: "agy/gemini" },
+      providers: [provider],
+    };
+    const fetchFn = vi.fn<typeof fetch>().mockImplementation(async () => Response.json(response));
+    const client = new QClient({ baseUrl: "http://q.local", fetchFn });
+
+    const catalog = await client.listModels();
+    expect(catalog.providers).toEqual([provider]);
+    expect(catalog.models[0]?.capabilities?.acp).toEqual(acp);
+    expect(catalog.default_roles).toEqual(response.default_roles);
+    expect(fetchFn).toHaveBeenCalledOnce();
+    const request = new Request(...fetchFn.mock.calls[0]);
+    expect(request.url).toBe("http://q.local/api/v1/models");
+    expect(request.method).toBe("GET");
+  });
+
   it("sends PATCH with expected_version on patchRoom", async () => {
     let seenMethod = "";
     let seenPath = "";
@@ -63,6 +89,7 @@ describe("QClient", () => {
       expected_version: 1,
       title: "Updated",
       max_turns_per_input: 5,
+      model_overrides: { acp_mode: "plan" },
     });
     expect(seenMethod).toBe("PATCH");
     expect(seenPath).toBe("/api/v1/rooms/r1");
@@ -70,6 +97,7 @@ describe("QClient", () => {
       expected_version: 1,
       title: "Updated",
       max_turns_per_input: 5,
+      model_overrides: { acp_mode: "plan" },
     });
     expect(res.room.version).toBe(2);
   });

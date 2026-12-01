@@ -14,6 +14,7 @@ import (
 	"time"
 
 	llmprovider "github.com/snowmerak/q/v2/pkg/llm"
+	"github.com/snowmerak/q/v2/pkg/llm/providers/acp"
 	"github.com/snowmerak/q/v2/pkg/llm/providers/anthropic"
 	"github.com/snowmerak/q/v2/pkg/llm/providers/chatgpt"
 	"github.com/snowmerak/q/v2/pkg/llm/providers/codex"
@@ -40,7 +41,7 @@ var defaultResponseHeaders = []string{
 
 const (
 	defaultModelCacheRefreshInterval = 15 * time.Minute
-	defaultModelCacheRefreshTimeout  = 10 * time.Second
+	defaultModelCacheRefreshTimeout  = 20 * time.Second
 	minModelCacheRefreshInterval     = 5 * time.Minute
 	maxModelCacheRefreshInterval     = 30 * time.Minute
 )
@@ -196,6 +197,23 @@ func modelCacheSettings(config Config) (time.Duration, time.Duration, error) {
 
 func buildProvider(config ProviderConfig) (llmprovider.Provider, error) {
 	switch config.Type {
+	case "acp":
+		settings := config.ACP
+		initTimeout, _ := time.ParseDuration(settings.InitTimeout)
+		environment := make([]string, 0, len(settings.Environment))
+		for key, value := range settings.Environment {
+			environment = append(environment, key+"="+value)
+		}
+		sort.Strings(environment)
+		return acp.New(
+			acp.WithCommand(settings.Command, settings.Args...),
+			acp.WithEnvironment(environment...),
+			acp.WithWorkingDirectory(settings.WorkingDirectory),
+			acp.WithModel(settings.Model),
+			acp.WithMode(settings.Mode),
+			acp.WithPermissionPolicy(settings.PermissionPolicy),
+			acp.WithInitTimeout(initTimeout),
+		), nil
 	case "chatgpt":
 		return chatgpt.New(chatgpt.Options{Directory: config.ChatGPT.Directory, AppID: config.ChatGPT.AppID, AppName: config.ChatGPT.AppName})
 	case "anthropic", "claude", "gemini":
@@ -439,6 +457,10 @@ func (g *Gateway) discoverRouteModels(ctx context.Context, route *route) ([]llmp
 			model.MaxOutputTokens = upstream.MaxOutputTokens
 			model.Capabilities = cloneModelCapabilities(upstream.Capabilities)
 		}
+		if route.providerType == "acp" && model.Capabilities == nil {
+			toolCalling := false
+			model.Capabilities = &llmprovider.ModelCapabilities{ToolCalling: &toolCalling}
+		}
 		listed = append(listed, model)
 	}
 	listed = filterRouteModels(route, listed)
@@ -485,6 +507,8 @@ func effectiveProviderKind(config ProviderConfig) string {
 		return "codex"
 	case "chatgpt":
 		return "chatgpt"
+	case "acp":
+		return "acp"
 	case "openai-compatible":
 		if config.BaseURL != "" {
 			endpoint, err := url.Parse(config.BaseURL)
@@ -616,6 +640,9 @@ func applyModelOverrides(route *route, models []llmprovider.Model) {
 				if capabilities.Reasoning == nil {
 					capabilities.Reasoning = discovered.Reasoning
 				}
+				if capabilities.ACP == nil {
+					capabilities.ACP = discovered.ACP
+				}
 			}
 			models[index].Capabilities = capabilities
 		}
@@ -651,6 +678,11 @@ func cloneModelCapabilities(source *llmprovider.ModelCapabilities) *llmprovider.
 			reasoning.DefaultEnabled = &value
 		}
 		result.Reasoning = &reasoning
+	}
+	if source.ACP != nil {
+		acp := *source.ACP
+		acp.AvailableModes = append([]string(nil), source.ACP.AvailableModes...)
+		result.ACP = &acp
 	}
 	return result
 }

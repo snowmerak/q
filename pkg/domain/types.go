@@ -196,6 +196,7 @@ type ModelPrefs struct {
 	RecallPlannerModel    string `json:"recall_planner_model,omitempty"`
 	DecisionModel         string `json:"decision_model,omitempty"`
 	ReasoningEffort       string `json:"reasoning_effort,omitempty"`
+	ACPMode               string `json:"acp_mode,omitempty"`
 	MemoryReasoningEffort string `json:"memory_reasoning_effort,omitempty"`
 	ContextWindowOverride int    `json:"context_window_override,omitempty"`
 }

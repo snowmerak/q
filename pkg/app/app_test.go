@@ -102,6 +102,62 @@ func TestAppLifecycleEndpointsAndSingleInstanceLock(t *testing.T) {
 	}
 }
 
+func TestModelsEndpointListsEnabledProviders(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, `{"data":[{"id":"chat"}]}`)
+	}))
+	defer upstream.Close()
+	dataDir := t.TempDir()
+	cfg := config.Default()
+	cfg.LLM.Providers = []gateway.ProviderConfig{
+		{ID: "http", Prefix: "cloud", Type: "openai-compatible", Enabled: true, BaseURL: upstream.URL + "/v1"},
+		{ID: "agent", Type: "acp", Enabled: true, Models: []string{"default"},
+			ACP: gateway.ACPConfig{Command: filepath.Join(dataDir, "missing-agent")}},
+		{ID: "hidden", Type: "acp"},
+	}
+	cfg.LLM.Roles.ChatModel = "cloud/chat"
+	if err := config.Save(filepath.Join(dataDir, "config.json"), cfg); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	a, err := app.Open(ctx, app.Options{DataDir: dataDir, ListenOverride: "127.0.0.1:0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = a.Close(ctx) }()
+
+	rec := httptest.NewRecorder()
+	a.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/models", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("models status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var got struct {
+		Models []struct {
+			ID string `json:"id"`
+		} `json:"models"`
+		DefaultRoles config.LLMRolesConfig `json:"default_roles"`
+		Providers    []map[string]any      `json:"providers"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Models) != 2 || got.Models[0].ID != "agent/default" || got.Models[1].ID != "cloud/chat" ||
+		got.DefaultRoles.ChatModel != "cloud/chat" {
+		t.Fatalf("models/default roles = %+v / %+v", got.Models, got.DefaultRoles)
+	}
+	want := []map[string]any{
+		{"id": "http", "prefix": "cloud", "type": "openai-compatible", "enabled": true},
+		{"id": "agent", "prefix": "agent", "type": "acp", "enabled": true},
+	}
+	if !slices.EqualFunc(got.Providers, want, maps.Equal) {
+		t.Fatalf("providers = %+v, want %+v", got.Providers, want)
+	}
+}
+
 func TestAppEndToEndRoomTurnsSSEMediaAndReindex(t *testing.T) {
 	var holdStream atomic.Bool
 	streamHeld := make(chan struct{}, 2)

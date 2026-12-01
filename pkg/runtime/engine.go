@@ -862,12 +862,16 @@ func (e *Engine) executeActorStep(
 				"phase":      "thinking",
 			})
 
+			effectiveApprovalMode := task.EffectiveMode(snap.Config.Tools.ApprovalMode, room.ApprovalModeOverride, member.CharacterSnapshot.ApprovalPolicyOverride, nil, "")
 			stream, err := snap.Gateway.ChatStream(specCtx, llmprovider.ChatRequest{
-				Model:           models.ChatModel,
-				Messages:        reqMessages,
-				Tools:           toolDefs,
-				ConversationID:  fmt.Sprintf("cache_%s_%s_%d", room.ID, member.CharacterID, member.ActorState.CompactedThroughSeq),
-				ReasoningEffort: models.ReasoningEffort,
+				Model:               models.ChatModel,
+				Messages:            reqMessages,
+				Tools:               toolDefs,
+				ConversationID:      fmt.Sprintf("cache_%s_%s_%d", room.ID, member.CharacterID, member.ActorState.CompactedThroughSeq),
+				ReasoningEffort:     models.ReasoningEffort,
+				WorkingDirectory:    room.WorkDir,
+				ACPMode:             models.ACPMode,
+				ACPPermissionPolicy: string(effectiveApprovalMode),
 			})
 			if err != nil {
 				if interrupted, nextCtx := e.handlePostCancel(baseCtx, roomID, turn, room, members); interrupted == interceptStop {

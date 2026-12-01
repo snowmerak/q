@@ -1,9 +1,15 @@
 package gateway
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
 
 func TestNativeProviderKindValidation(t *testing.T) {
-	canonicalKinds := []string{"openai", "openrouter", "grok", "anthropic", "codex", "generic"}
+	canonicalKinds := []string{"openai", "openrouter", "grok", "anthropic", "codex", "generic", "acp"}
 	tests := []struct {
 		providerType string
 		allowedKind  string
@@ -15,6 +21,7 @@ func TestNativeProviderKindValidation(t *testing.T) {
 		{providerType: "codex", allowedKind: "codex"},
 		{providerType: "codex-app-server", allowedKind: "codex"},
 		{providerType: "openrouter", allowedKind: "openrouter"},
+		{providerType: "acp", allowedKind: "acp"},
 	}
 
 	for _, test := range tests {
@@ -89,5 +96,56 @@ func validProviderConfig(providerType, kind string) ProviderConfig {
 		Enabled: true,
 		BaseURL: "https://gateway.example/v1",
 		APIKey:  "test-key",
+		ACP:     ACPConfig{Command: "agent"},
+	}
+}
+
+func TestACPConfigExpansionAndValidation(t *testing.T) {
+	t.Setenv("Q_ACP_CONFIG_COMMAND", "local-agent")
+	t.Setenv("Q_ACP_CONFIG_VALUE", "expanded")
+	t.Setenv("Q_ACP_CONFIG_TIMEOUT", "18s")
+	path := filepath.Join(t.TempDir(), "gateway.json")
+	raw := `{"providers":[{"id":"local","type":"acp","kind":"acp","enabled":true,"acp":{
+		"command":"${Q_ACP_CONFIG_COMMAND}","args":["stdio","${Q_ACP_CONFIG_VALUE}"],
+		"environment":{"AGENT_SETTING":"${Q_ACP_CONFIG_VALUE}"},"working_directory":"${Q_ACP_CONFIG_VALUE}",
+		"model":"neon","mode":"plan","permission_policy":"inherit","init_timeout":"${Q_ACP_CONFIG_TIMEOUT}"
+	}}]}`
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config, err := LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := config.Providers[0]
+	if err := provider.validate(); err != nil {
+		t.Fatal(err)
+	}
+	acp := provider.ACP
+	if acp.Command != "local-agent" || !slices.Equal(acp.Args, []string{"stdio", "expanded"}) ||
+		acp.Environment["AGENT_SETTING"] != "expanded" || acp.WorkingDirectory != "expanded" ||
+		acp.InitTimeout != "18s" || acp.Model != "neon" || acp.Mode != "plan" || acp.PermissionPolicy != "inherit" {
+		t.Fatalf("ACP config = %+v", acp)
+	}
+
+	for _, check := range []struct {
+		field  string
+		change func(*ACPConfig)
+	}{
+		{"acp.command", func(a *ACPConfig) { a.Command = " \t" }},
+		{"acp.permission_policy", func(a *ACPConfig) { a.PermissionPolicy = "bypass" }},
+		{"acp.init_timeout", func(a *ACPConfig) { a.InitTimeout = "invalid" }},
+		{"acp.init_timeout", func(a *ACPConfig) { a.InitTimeout = "0s" }},
+		{"acp.init_timeout", func(a *ACPConfig) { a.InitTimeout = "-1s" }},
+	} {
+		candidate := provider
+		check.change(&candidate.ACP)
+		if err := candidate.validate(); err == nil || !strings.Contains(err.Error(), check.field) {
+			t.Errorf("expected %s validation error, got %v", check.field, err)
+		}
+		candidate.Enabled = false
+		if err := candidate.validate(); err != nil {
+			t.Errorf("disabled provider: %v", err)
+		}
 	}
 }

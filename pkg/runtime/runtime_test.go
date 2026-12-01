@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -123,6 +124,161 @@ func waitForEvent(t *testing.T, ch <-chan runtime.Event, target string, timeout 
 		case <-timer.C:
 			t.Fatalf("timed out waiting for event %s", target)
 		}
+	}
+}
+
+func TestActorTurnPassesACPPreferencesAndApproval(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	roomDir := t.TempDir()
+	eng, rdb, roomID := newRuntimeFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models" {
+			_, _ = io.WriteString(w, `{"data":[{"id":"chat-1"}]}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"[]"},"finish_reason":"stop"}]}`)
+	}), &domain.ModelPrefs{ACPMode: "character"}, func(cfg *config.Config, _ string) {
+		cfg.LLM.Providers = append(cfg.LLM.Providers, gateway.ProviderConfig{
+			ID: "agent", Type: "acp", Enabled: true,
+			ACP: gateway.ACPConfig{
+				Command: executable, Args: []string{"-test.run=^TestRuntimeACPAgent$"},
+				WorkingDirectory: t.TempDir(), Mode: "default-mode", PermissionPolicy: "inherit",
+				Environment: map[string]string{"Q_RUNTIME_ACP_CWD": roomDir},
+			},
+		})
+		cfg.LLM.Roles.ChatModel = "agent/default"
+		cfg.Tools.ApprovalMode = domain.ApprovalBypass
+	})
+
+	ctx := t.Context()
+	members, err := rdb.Rooms().ListMembers(ctx, roomID)
+	if err != nil || len(members) != 1 {
+		t.Fatalf("members = %+v, error = %v", members, err)
+	}
+	auto := domain.ApprovalAutoDetection
+	members[0].CharacterSnapshot.ApprovalPolicyOverride = &auto
+	if err := rdb.Rooms().UpsertMember(ctx, members[0]); err != nil {
+		t.Fatal(err)
+	}
+	room, err := rdb.Rooms().Get(ctx, roomID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := domain.ApprovalRequest
+	room.WorkDir = roomDir
+	room.ApprovalModeOverride = &request
+	room.ModelOverrides = &domain.ModelPrefs{ACPMode: "room-mode"}
+	if _, err := rdb.Rooms().Update(ctx, room); err != nil {
+		t.Fatal(err)
+	}
+
+	events, unsubscribe := eng.Events().Subscribe(roomID, 0)
+	defer unsubscribe()
+	if _, err := eng.SubmitTurn(ctx, roomID, runtime.SubmitTurnRequest{RequestID: "acp", Text: "Check the station."}); err != nil {
+		t.Fatal(err)
+	}
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	for {
+		select {
+		case event := <-events:
+			switch event.Type {
+			case "turn.failed":
+				t.Fatalf("actor turn failed: %+v", event.Data)
+			case "turn.completed":
+				messages, err := rdb.Messages().List(ctx, roomID, 0, 10)
+				if err != nil || len(messages) != 2 || messages[1].Content != "ACP settings applied." {
+					t.Fatalf("messages = %+v, error = %v", messages, err)
+				}
+				return
+			}
+		case <-timer.C:
+			t.Fatal("timed out waiting for ACP actor turn")
+		}
+	}
+}
+
+func TestRuntimeACPAgent(t *testing.T) {
+	roomCWD := os.Getenv("Q_RUNTIME_ACP_CWD")
+	if roomCWD == "" {
+		return
+	}
+	in, out := json.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)
+	write := func(fields map[string]any) {
+		t.Helper()
+		fields["jsonrpc"] = "2.0"
+		if err := out.Encode(fields); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	modeSet := false
+	for {
+		var message struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+			Params struct {
+				CWD        string `json:"cwd"`
+				SessionID  string `json:"sessionId"`
+				ConfigID   string `json:"configId"`
+				Value      string `json:"value"`
+				MCPServers []any  `json:"mcpServers"`
+				Prompt     []struct {
+					Text string `json:"text"`
+				} `json:"prompt"`
+			} `json:"params"`
+		}
+		if err := in.Decode(&message); err != nil {
+			return
+		}
+		result := `{}`
+		switch message.Method {
+		case "initialize":
+			result = `{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"close":{}}}}`
+		case "session/new":
+			sessionID := "probe"
+			if message.Params.CWD == roomCWD {
+				sessionID = "actor"
+			}
+			if message.Params.MCPServers == nil || len(message.Params.MCPServers) != 0 {
+				t.Fatalf("mcpServers = %v", message.Params.MCPServers)
+			}
+			result = fmt.Sprintf(`{"sessionId":%q,"configOptions":[
+				{"id":"mode","category":"mode","currentValue":"ask","options":[{"value":"room-mode"}]}]}`, sessionID)
+		case "session/set_config_option":
+			if message.Params.SessionID != "actor" || message.Params.ConfigID != "mode" || message.Params.Value != "room-mode" {
+				t.Fatalf("unexpected ACP session configuration: %+v", message.Params)
+			}
+			modeSet = true
+		case "session/prompt":
+			if !modeSet || message.Params.SessionID != "actor" || len(message.Params.Prompt) != 1 ||
+				!strings.Contains(message.Params.Prompt[0].Text, "Check the station.") {
+				t.Fatalf("unexpected actor prompt: %+v", message.Params)
+			}
+			write(map[string]any{"id": "permission", "method": "session/request_permission", "params": json.RawMessage(`{
+				"sessionId":"actor","toolCall":{"kind":"read","title":"Read notes"},
+				"options":[{"optionId":"approve","kind":"allow_once"},{"optionId":"deny","kind":"reject_once"}]}`)})
+			var permission struct {
+				ID     string `json:"id"`
+				Result struct {
+					Outcome struct {
+						OptionID string `json:"optionId"`
+					} `json:"outcome"`
+				} `json:"result"`
+			}
+			if err := in.Decode(&permission); err != nil || permission.ID != "permission" || permission.Result.Outcome.OptionID != "deny" {
+				t.Fatalf("unexpected permission decision: %+v, error = %v", permission, err)
+			}
+			write(map[string]any{"method": "session/update", "params": json.RawMessage(`{"sessionId":"actor",
+				"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ACP settings applied."}}}`)})
+			result = `{"stopReason":"end_turn"}`
+		case "session/close":
+		default:
+			t.Fatalf("unexpected ACP method %q", message.Method)
+		}
+		write(map[string]any{"id": message.ID, "result": json.RawMessage(result)})
 	}
 }
 

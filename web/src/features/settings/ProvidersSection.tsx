@@ -1,5 +1,8 @@
+import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import type {
+  ACPPermissionPolicy,
+  ACPProviderConfig,
   ConfigView,
   DecisionModelConfig,
   DecisionModelInfo,
@@ -13,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ModelSelect } from "@/components/ui/model-select";
 import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
 
 const LLM_PRESETS: Array<{ label: string; build: (n: number) => ProviderConfig }> = [
   {
@@ -94,6 +98,51 @@ const LLM_PRESETS: Array<{ label: string; build: (n: number) => ProviderConfig }
     }),
   },
   {
+    label: "AGY ACP",
+    build: () => ({
+      id: "agy",
+      type: "acp",
+      prefix: "agy",
+      enabled: true,
+      acp: { command: "agy", args: ["acp"], permission_policy: "inherit" },
+    }),
+  },
+  {
+    label: "Codex ACP",
+    build: () => ({
+      id: "codex-acp",
+      type: "acp",
+      prefix: "codex-acp",
+      enabled: true,
+      acp: {
+        command: "npx",
+        args: ["-y", "@agentclientprotocol/codex-acp"],
+        permission_policy: "inherit",
+        init_timeout: "60s",
+      },
+    }),
+  },
+  {
+    label: "Grok ACP",
+    build: () => ({
+      id: "grok-acp",
+      type: "acp",
+      prefix: "grok-acp",
+      enabled: true,
+      acp: { command: "grok", args: ["agent", "stdio"], permission_policy: "inherit" },
+    }),
+  },
+  {
+    label: "ACP (Custom)",
+    build: () => ({
+      id: "acp",
+      type: "acp",
+      prefix: "acp",
+      enabled: true,
+      acp: { command: "", args: [], permission_policy: "inherit" },
+    }),
+  },
+  {
     label: "Custom",
     build: (n) => ({
       id: `provider-${n}`,
@@ -159,6 +208,140 @@ function parseIntOpt(raw: string): number | undefined {
   if (!trimmed) return undefined;
   const parsed = Number(trimmed);
   return Number.isFinite(parsed) ? Math.trunc(parsed) : undefined;
+}
+
+function parseACPEnvironment(raw: string): Record<string, string> | undefined {
+  const entries: Array<[string, string]> = [];
+  for (const line of raw.split(/\r?\n/)) {
+    const separator = line.indexOf("=");
+    if (separator < 0) continue;
+    const key = line.slice(0, separator).trim();
+    if (key) entries.push([key, line.slice(separator + 1)]);
+  }
+  return entries.length ? Object.fromEntries(entries) : undefined;
+}
+
+function ACPProviderSettings({
+  id,
+  acp,
+  onChange,
+}: {
+  id: string;
+  acp?: ACPProviderConfig;
+  onChange: (patch: Partial<ACPProviderConfig>) => void;
+}) {
+  // Keep incomplete arguments and environment lines while the user types.
+  const [argsDraft, setArgsDraft] = useState<string | null>(null);
+  const [envDraft, setEnvDraft] = useState<string | null>(null);
+  const environment = Object.entries(acp?.environment ?? {})
+    .map(([key, value]) => `${key}=${value}`)
+    .join("\n");
+
+  return (
+    <div className="grid gap-3 md:grid-cols-2">
+      <div className="space-y-1">
+        <Label htmlFor={`${id}-command`} className="text-xs">
+          ACP Command
+        </Label>
+        <Input
+          id={`${id}-command`}
+          value={acp?.command ?? ""}
+          placeholder="agy"
+          onChange={(e) => onChange({ command: e.target.value || undefined })}
+        />
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor={`${id}-args`} className="text-xs">
+          ACP Args (comma-separated)
+        </Label>
+        <Input
+          id={`${id}-args`}
+          value={argsDraft ?? (acp?.args ?? []).join(", ")}
+          placeholder="agent, stdio"
+          onChange={(e) => {
+            const raw = e.target.value;
+            setArgsDraft(raw);
+            onChange({ args: raw.split(",").map((arg) => arg.trim()).filter(Boolean) });
+          }}
+          onBlur={() => setArgsDraft(null)}
+        />
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor={`${id}-workdir`} className="text-xs">
+          Working Directory
+        </Label>
+        <Input
+          id={`${id}-workdir`}
+          value={acp?.working_directory ?? ""}
+          placeholder="Optional default workspace dir"
+          onChange={(e) => onChange({ working_directory: e.target.value || undefined })}
+        />
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor={`${id}-policy`} className="text-xs">
+          Permission Policy
+        </Label>
+        <select
+          id={`${id}-policy`}
+          className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+          value={acp?.permission_policy || "inherit"}
+          onChange={(e) => onChange({ permission_policy: e.target.value as ACPPermissionPolicy })}
+        >
+          <option value="inherit">Inherit room/character approval policy</option>
+          <option value="allow">Allow tool permissions</option>
+          <option value="reject">Reject tool permissions</option>
+        </select>
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor={`${id}-model`} className="text-xs">
+          Fallback Model
+        </Label>
+        <Input
+          id={`${id}-model`}
+          value={acp?.model ?? ""}
+          placeholder="Optional default model ID"
+          onChange={(e) => onChange({ model: e.target.value || undefined })}
+        />
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor={`${id}-mode`} className="text-xs">
+          Default ACP Mode
+        </Label>
+        <Input
+          id={`${id}-mode`}
+          value={acp?.mode ?? ""}
+          placeholder="Optional mode, e.g. default, plan, auto"
+          onChange={(e) => onChange({ mode: e.target.value || undefined })}
+        />
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor={`${id}-timeout`} className="text-xs">
+          Init Timeout
+        </Label>
+        <Input
+          id={`${id}-timeout`}
+          value={acp?.init_timeout ?? ""}
+          placeholder="15s (default)"
+          onChange={(e) => onChange({ init_timeout: e.target.value || undefined })}
+        />
+      </div>
+      <div className="space-y-1 md:col-span-2">
+        <Label htmlFor={`${id}-env`} className="text-xs">
+          Environment Variables (KEY=VALUE, one per line)
+        </Label>
+        <Textarea
+          id={`${id}-env`}
+          value={envDraft ?? environment}
+          onChange={(e) => {
+            const raw = e.target.value;
+            setEnvDraft(raw);
+            onChange({ environment: parseACPEnvironment(raw) });
+          }}
+          onBlur={() => setEnvDraft(null)}
+        />
+      </div>
+    </div>
+  );
 }
 
 export function ProvidersSection({
@@ -253,7 +436,7 @@ export function ProvidersSection({
         <CardHeader>
           <CardTitle>LLM Providers ({providers.length})</CardTitle>
           <CardDescription>
-            Configure upstream providers visually using environment variable names (<code>*_env</code>) so secrets never live in <code>config.json</code>. Save to reload models.
+            Configure LLM providers and save to reload models. Set HTTP API keys through their environment variable names.
           </CardDescription>
           <div className="flex flex-wrap gap-1.5 pt-2">
             {LLM_PRESETS.map((preset) => (
@@ -319,7 +502,15 @@ export function ProvidersSection({
                     <select
                       className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
                       value={p.type}
-                      onChange={(e) => updateProvider(idx, { type: e.target.value })}
+                      onChange={(e) => {
+                        const type = e.target.value;
+                        updateProvider(
+                          idx,
+                          type === "acp"
+                            ? { type, kind: undefined, acp: p.acp ?? { permission_policy: "inherit" } }
+                            : { type },
+                        );
+                      }}
                     >
                       <option value="openai-compatible">openai-compatible</option>
                       <option value="openrouter">openrouter</option>
@@ -328,6 +519,7 @@ export function ProvidersSection({
                       <option value="grok">grok</option>
                       <option value="codex">codex</option>
                       <option value="chatgpt">chatgpt</option>
+                      <option value="acp">acp</option>
                     </select>
                   </div>
                   <div className="space-y-1">
@@ -358,7 +550,13 @@ export function ProvidersSection({
                   )}
                 </div>
 
-                {p.type === "codex" ? (
+                {p.type === "acp" ? (
+                  <ACPProviderSettings
+                    id={`provider-${idx}-acp`}
+                    acp={p.acp}
+                    onChange={(patch) => updateProvider(idx, { acp: { ...p.acp, ...patch } })}
+                  />
+                ) : p.type === "codex" ? (
                   <div className="grid gap-3 md:grid-cols-2">
                     <div className="space-y-1">
                       <Label className="text-xs">Codex Command</Label>

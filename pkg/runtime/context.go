@@ -32,6 +32,7 @@ type ResolvedModels struct {
 	RecallPlannerModel    string
 	DecisionModel         string
 	ReasoningEffort       string
+	ACPMode               string
 	MemoryReasoningEffort string
 	ContextWindow         int
 }
@@ -66,6 +67,9 @@ func ResolveModels(ctx context.Context, cfg config.Config, room domain.Room, cha
 		}
 		if v := strings.TrimSpace(p.ReasoningEffort); v != "" {
 			res.ReasoningEffort = v
+		}
+		if v := strings.TrimSpace(p.ACPMode); v != "" {
+			res.ACPMode = v
 		}
 		if v := strings.TrimSpace(p.MemoryReasoningEffort); v != "" {
 			res.MemoryReasoningEffort = v

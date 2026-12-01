@@ -53,6 +53,24 @@ func TestResolveModelsReasoningEffortHierarchy(t *testing.T) {
 	}
 }
 
+func TestResolveModelsACPMode(t *testing.T) {
+	cfg := config.Default()
+	char := domain.Character{ModelPrefs: &domain.ModelPrefs{ACPMode: " character "}}
+	for _, tt := range []struct {
+		prefs *domain.ModelPrefs
+		want  string
+	}{
+		{nil, "character"},
+		{&domain.ModelPrefs{ACPMode: "  "}, "character"},
+		{&domain.ModelPrefs{ACPMode: " room "}, "room"},
+	} {
+		room := domain.Room{ModelOverrides: tt.prefs}
+		if got := ResolveModels(t.Context(), cfg, room, char, nil).ACPMode; got != tt.want {
+			t.Errorf("ACP mode with room prefs %+v = %q, want %q", tt.prefs, got, tt.want)
+		}
+	}
+}
+
 type compactTestChat struct{}
 
 func (compactTestChat) Chat(_ context.Context, req llmprovider.ChatRequest) (*llmprovider.ChatResponse, error) {

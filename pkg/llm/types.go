@@ -36,10 +36,10 @@ type Message struct {
 	ContentParts []MessageContentPart `json:"-"`
 	// Reasoning stores provider-supplied thinking/reasoning text on incoming
 	// responses/chunks. Chat wire serialization intentionally omits it.
-	Reasoning    string               `json:"-"`
-	Name         string               `json:"name,omitempty"`
-	ToolCallID   string               `json:"tool_call_id,omitempty"`
-	ToolCalls    []ToolCall           `json:"tool_calls,omitempty"`
+	Reasoning  string     `json:"-"`
+	Name       string     `json:"name,omitempty"`
+	ToolCallID string     `json:"tool_call_id,omitempty"`
+	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
 	// ResponseOutput retains native Responses items for stateless replay. Chat
 	// requests and user-facing message archives never serialize these items.
 	ResponseOutput []json.RawMessage `json:"-"`
@@ -203,10 +203,12 @@ type ChatRequest struct {
 	// WorkingDirectory and OutputSchema are optional provider-specific turn
 	// overrides. ReasoningEffort is forwarded using each provider's native
 	// request shape when supported.
-	WorkingDirectory string      `json:"-"`
-	ReasoningEffort  string      `json:"reasoning_effort,omitempty"`
-	OutputSchema     any         `json:"-"`
-	ToolHandler      ToolHandler `json:"-"`
+	WorkingDirectory    string      `json:"-"`
+	ReasoningEffort     string      `json:"reasoning_effort,omitempty"`
+	OutputSchema        any         `json:"-"`
+	ToolHandler         ToolHandler `json:"-"`
+	ACPMode             string      `json:"-"`
+	ACPPermissionPolicy string      `json:"-"`
 }
 
 // NamedToolChoice returns an OpenAI-compatible choice that forces one
@@ -290,6 +292,15 @@ type ModelCapabilities struct {
 	// ToolCalling is nil when the catalog does not report tool support.
 	ToolCalling *bool                  `json:"tool_calling,omitempty"`
 	Reasoning   *ReasoningCapabilities `json:"reasoning,omitempty"`
+	ACP         *ACPCapabilities       `json:"acp,omitempty"`
+}
+
+// ACPCapabilities describes the agent and its available session modes.
+type ACPCapabilities struct {
+	AvailableModes []string `json:"available_modes,omitempty"`
+	DefaultMode    string   `json:"default_mode,omitempty"`
+	AgentName      string   `json:"agent_name,omitempty"`
+	AgentVersion   string   `json:"agent_version,omitempty"`
 }
 
 // UnmarshalJSON accepts both q's structured capability metadata and the flat
@@ -396,7 +407,7 @@ func (m *Model) UnmarshalJSON(data []byte) error {
 			capabilities.Reasoning = reasoning
 		}
 	}
-	if capabilities.ToolCalling != nil || capabilities.Reasoning != nil {
+	if capabilities.ToolCalling != nil || capabilities.Reasoning != nil || capabilities.ACP != nil {
 		m.Capabilities = capabilities
 	}
 	return nil

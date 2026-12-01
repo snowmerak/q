@@ -10,6 +10,7 @@ import type {
   ModelInfo,
   Persona,
   PersonaCharacterProfile,
+  ProviderSummary,
 } from "@/client/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -18,13 +19,24 @@ import { CharacterAvatar } from "@/components/ui/character-avatar";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ModelSelect } from "@/components/ui/model-select";
-import { ReasoningSelect, reconcileReasoningEffort } from "@/components/ui/reasoning-select";
+import {
+  findDiscoveredModel,
+  ReasoningSelect,
+  reconcileReasoningEffort,
+} from "@/components/ui/reasoning-select";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+import {
+  acpModeOptions,
+  chatModelForProvider,
+  filterModelsByProvider,
+  findProviderForModel,
+  isACPModel,
+} from "./acpHelpers";
 
 function cleanPersonaCharacterProfile(
   profile?: PersonaCharacterProfile,
@@ -117,6 +129,7 @@ export function CharactersView({ client }: { client: QClient }) {
   const [characters, setCharacters] = useState<Character[]>([]);
   const [personas, setPersonas] = useState<Persona[]>([]);
   const [models, setModels] = useState<ModelInfo[]>([]);
+  const [providers, setProviders] = useState<ProviderSummary[]>([]);
   const [defaultRoles, setDefaultRoles] = useState<LLMRolesConfig>({});
   const [decisionModels, setDecisionModels] = useState<DecisionModelInfo[]>([]);
   const [selectedCharId, setSelectedCharId] = useState<string>("__new__");
@@ -136,7 +149,10 @@ export function CharactersView({ client }: { client: QClient }) {
   const [initialLongGoalsText, setInitialLongGoalsText] = useState("");
   const [initialMediumGoalsText, setInitialMediumGoalsText] = useState("");
   const [chatModel, setChatModel] = useState("");
+  const [chatProviderFilter, setChatProviderFilter] = useState("");
+  const [chatProviderFilterEdited, setChatProviderFilterEdited] = useState(false);
   const [reasoningEffort, setReasoningEffort] = useState("");
+  const [acpMode, setACPMode] = useState("");
   const [memoryModel, setMemoryModel] = useState("");
   const [memoryReasoningEffort, setMemoryReasoningEffort] = useState("");
   const [recallPlannerModel, setRecallPlannerModel] = useState("");
@@ -157,6 +173,15 @@ export function CharactersView({ client }: { client: QClient }) {
     Record<string, PersonaCharacterProfile>
   >({});
   const [selectedProfileCharId, setSelectedProfileCharId] = useState("");
+
+  const effectiveChatModel = chatModel || defaultRoles.chat_model || "";
+  const chatACP = findDiscoveredModel(effectiveChatModel, models)?.capabilities?.acp;
+  const enabledProviders = providers.filter((provider) => provider.enabled);
+  // The selected character's model can identify its provider as soon as the catalog arrives.
+  const chatProvider = chatProviderFilterEdited
+    ? enabledProviders.find((provider) => provider.prefix === chatProviderFilter)
+    : findProviderForModel(chatModel, enabledProviders);
+  const activeChatProviderFilter = chatProvider?.prefix ?? "";
 
   const activeProfileCharacter =
     characters.find((character) => character.id === selectedProfileCharId) ?? characters[0];
@@ -181,6 +206,7 @@ export function CharactersView({ client }: { client: QClient }) {
       setCharacters(cRes.items);
       setPersonas(pRes.items);
       setModels(mRes.models);
+      setProviders(mRes.providers ?? []);
       setDefaultRoles(mRes.default_roles ?? {});
       setDecisionModels(dRes.models);
     } catch (err) {
@@ -196,6 +222,10 @@ export function CharactersView({ client }: { client: QClient }) {
     characterSelection.current++;
     setBanner("");
     setCharAvatarArtifactId(c?.avatar_artifact_id ?? "");
+    setChatModel(c?.model_prefs?.chat_model ?? "");
+    setChatProviderFilter("");
+    setChatProviderFilterEdited(false);
+    setACPMode(c?.model_prefs?.acp_mode ?? "");
     if (!c) {
       setSelectedCharId("__new__");
       setCharName("");
@@ -205,7 +235,6 @@ export function CharactersView({ client }: { client: QClient }) {
       setInitialValuesText("");
       setInitialLongGoalsText("");
       setInitialMediumGoalsText("");
-      setChatModel("");
       setReasoningEffort("");
       setMemoryModel("");
       setMemoryReasoningEffort("");
@@ -223,7 +252,6 @@ export function CharactersView({ client }: { client: QClient }) {
     setInitialValuesText((c.initial_values ?? []).join("\n"));
     setInitialLongGoalsText((c.initial_goals?.long ?? []).join("\n"));
     setInitialMediumGoalsText((c.initial_goals?.medium ?? []).join("\n"));
-    setChatModel(c.model_prefs?.chat_model ?? "");
     setReasoningEffort(c.model_prefs?.reasoning_effort ?? "");
     setMemoryModel(c.model_prefs?.memory_model ?? "");
     setMemoryReasoningEffort(c.model_prefs?.memory_reasoning_effort ?? "");
@@ -231,6 +259,17 @@ export function CharactersView({ client }: { client: QClient }) {
     setDecisionModel(c.model_prefs?.decision_model ?? "");
     setApprovalOverride(c.approval_policy_override ?? "");
     setCharVersion(c.version);
+  };
+
+  const changeChatModel = (modelId: string) => {
+    setChatModel(modelId);
+    const nextEffectiveChatModel = modelId || defaultRoles.chat_model || "";
+    setReasoningEffort((cur) => reconcileReasoningEffort(nextEffectiveChatModel, cur, models));
+    if (!isACPModel(nextEffectiveChatModel, models, providers)) setACPMode("");
+    if (!memoryModel) {
+      const nextEffectiveMemoryModel = defaultRoles.memory_model || nextEffectiveChatModel;
+      setMemoryReasoningEffort((cur) => reconcileReasoningEffort(nextEffectiveMemoryModel, cur, models));
+    }
   };
 
   const selectPersona = (p: Persona | null) => {
@@ -312,6 +351,7 @@ export function CharactersView({ client }: { client: QClient }) {
     const hasPrefs =
       chatModel ||
       reasoningEffort ||
+      acpMode ||
       memoryModel ||
       memoryReasoningEffort ||
       recallPlannerModel ||
@@ -319,6 +359,7 @@ export function CharactersView({ client }: { client: QClient }) {
     const builtPrefs = {
       ...(chatModel ? { chat_model: chatModel } : {}),
       ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
+      ...(acpMode ? { acp_mode: acpMode } : {}),
       ...(memoryModel ? { memory_model: memoryModel } : {}),
       ...(memoryReasoningEffort ? { memory_reasoning_effort: memoryReasoningEffort } : {}),
       ...(recallPlannerModel ? { recall_planner_model: recallPlannerModel } : {}),
@@ -616,42 +657,88 @@ export function CharactersView({ client }: { client: QClient }) {
                     </Card>
                   )}
                   <div className="grid gap-4 md:grid-cols-2">
+                    <div className="space-y-1.5 md:col-span-2">
+                      <Label htmlFor="char-chat-provider">Chat Provider Filter</Label>
+                      <select
+                        id="char-chat-provider"
+                        className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+                        value={activeChatProviderFilter}
+                        onChange={(e) => {
+                          const prefix = e.target.value;
+                          setChatProviderFilterEdited(true);
+                          setChatProviderFilter(prefix);
+                          const modelId = chatModelForProvider(models, prefix, chatModel);
+                          if (modelId !== chatModel) changeChatModel(modelId);
+                        }}
+                      >
+                        <option value="">All providers</option>
+                        {enabledProviders.map((provider) => (
+                          <option key={provider.prefix} value={provider.prefix}>
+                            {`${provider.id} (${provider.prefix}/)${provider.type === "acp" ? " [ACP]" : ""}`}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                     <div className="space-y-1.5">
                       <Label htmlFor="char-chat-model">Chat Model Override</Label>
                       <ModelSelect
+                        key={`${selectedCharId}:${activeChatProviderFilter}`}
                         id="char-chat-model"
                         value={chatModel}
-                        onChange={(v) => {
-                          setChatModel(v);
-                          const effChat = v || defaultRoles.chat_model || "";
-                          setReasoningEffort((cur) => reconcileReasoningEffort(effChat, cur, models));
-                          if (!memoryModel) {
-                            const effMem =
-                              defaultRoles.memory_model || v || defaultRoles.chat_model || "";
-                            setMemoryReasoningEffort((cur) =>
-                              reconcileReasoningEffort(effMem, cur, models),
-                            );
-                          }
+                        onChange={(modelId) => {
+                          setChatProviderFilterEdited(true);
+                          setChatProviderFilter(activeChatProviderFilter);
+                          changeChatModel(modelId);
                         }}
-                        options={models.map((m) => ({
+                        options={filterModelsByProvider(models, activeChatProviderFilter).map((m) => ({
                           id: m.id,
                           label: m.owned_by ? `${m.id} (${m.owned_by})` : m.id,
                         }))}
                         emptyLabel="Default global role"
-                        customPlaceholder="provider/chat-model"
+                        customPlaceholder={`${activeChatProviderFilter || "provider"}/chat-model`}
                       />
                     </div>
                     <div className="space-y-1.5">
                       <Label htmlFor="char-chat-effort">Chat Reasoning Effort</Label>
                       <ReasoningSelect
                         id="char-chat-effort"
-                        modelId={chatModel || defaultRoles.chat_model || ""}
+                        modelId={effectiveChatModel}
                         models={models}
                         value={reasoningEffort}
                         emptyLabel="Inherit global role default"
                         onChange={setReasoningEffort}
                       />
                     </div>
+                    {(isACPModel(effectiveChatModel, models, providers) || acpMode) && (
+                      <div className="space-y-1.5 md:col-span-2">
+                        <Label htmlFor="char-acp-mode">ACP Mode</Label>
+                        <select
+                          id="char-acp-mode"
+                          className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+                          value={acpMode}
+                          onChange={(e) => setACPMode(e.target.value)}
+                        >
+                          <option value="">
+                            {chatACP?.default_mode
+                              ? `Inherit provider default (${chatACP.default_mode})`
+                              : "Inherit provider default"}
+                          </option>
+                          {acpModeOptions(effectiveChatModel, acpMode, models).map((mode) => (
+                            <option key={mode} value={mode}>
+                              {mode}
+                            </option>
+                          ))}
+                        </select>
+                        {!chatACP?.available_modes?.length && (
+                          <Input
+                            aria-label="Custom ACP mode"
+                            placeholder="Custom ACP mode"
+                            value={acpMode}
+                            onChange={(e) => setACPMode(e.target.value)}
+                          />
+                        )}
+                      </div>
+                    )}
                     <div className="space-y-1.5">
                       <Label htmlFor="char-mem-model">Memory Model Override</Label>
                       <ModelSelect

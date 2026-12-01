@@ -502,6 +502,13 @@ export function SettingsView({ client }: { client: QClient }) {
                             {m.capabilities?.tool_calling && (
                               <Badge variant="outline">tools</Badge>
                             )}
+                            {m.capabilities?.acp && (
+                              <Badge variant="secondary">
+                                {m.capabilities.acp.available_modes?.length
+                                  ? `ACP (modes: ${m.capabilities.acp.available_modes.join(", ")})`
+                                  : "ACP"}
+                              </Badge>
+                            )}
                             {m.capabilities?.reasoning?.supported && (
                               <Badge variant="outline">
                                 {m.capabilities.reasoning.supported_efforts?.length

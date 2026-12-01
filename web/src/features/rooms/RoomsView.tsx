@@ -27,6 +27,7 @@ import type {
   MessageBubble,
   ModelInfo,
   Persona,
+  ProviderSummary,
   RoomDetail,
   RoomMemoriesResponse,
   RoomMode,
@@ -51,9 +52,20 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { MarkdownContent } from "@/components/ui/markdown-content";
 import { ModelSelect } from "@/components/ui/model-select";
-import { ReasoningSelect, reconcileReasoningEffort } from "@/components/ui/reasoning-select";
+import {
+  findDiscoveredModel,
+  ReasoningSelect,
+  reconcileReasoningEffort,
+} from "@/components/ui/reasoning-select";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  acpModeOptions,
+  chatModelForProvider,
+  filterModelsByProvider,
+  findProviderForModel,
+  isACPModel,
+} from "@/features/characters/acpHelpers";
 import { RoomInspectorBody } from "@/features/rooms/RoomInspectorBody";
 import {
   ApprovalRequestCard,
@@ -133,6 +145,7 @@ export function RoomsView({
     mode: RoomMode;
     directChatModel?: string;
     directMemoryModel?: string;
+    directACPMode?: string;
   } | null>(null);
   const [editTitle, setEditTitle] = useState<string>("");
   const [editWorkDir, setEditWorkDir] = useState<string>("");
@@ -140,10 +153,13 @@ export function RoomsView({
   const [editCharacterIds, setEditCharacterIds] = useState<string[]>([]);
   const [editMaxTurns, setEditMaxTurns] = useState<number>(3);
   const [models, setModels] = useState<ModelInfo[]>([]);
+  const [providers, setProviders] = useState<ProviderSummary[]>([]);
   const [defaultRoles, setDefaultRoles] = useState<LLMRolesConfig>({});
   const [decisionModels, setDecisionModels] = useState<DecisionModelInfo[]>([]);
   const [editChatModel, setEditChatModel] = useState<string>("");
+  const [editChatProviderFilter, setEditChatProviderFilter] = useState("");
   const [editChatReasoning, setEditChatReasoning] = useState<string>("");
+  const [editACPMode, setEditACPMode] = useState("");
   const [editMemoryModel, setEditMemoryModel] = useState<string>("");
   const [editMemoryReasoning, setEditMemoryReasoning] = useState<string>("");
   const [editDecisionModel, setEditDecisionModel] = useState<string>("");
@@ -515,8 +531,12 @@ export function RoomsView({
         snapDetail.room.mode === "direct"
           ? snapDetail.members.find((m) => m.active)?.character_snapshot.model_prefs
           : undefined;
+      const chatModel = snapDetail.room.model_overrides?.chat_model ?? "";
+      const catalogProviders = mRes.providers ?? [];
+      const chatProvider = findProviderForModel(chatModel, catalogProviders);
       setCharacters(cRes.items);
       setModels(mRes.models);
+      setProviders(catalogProviders);
       setDefaultRoles(mRes.default_roles ?? {});
       setDecisionModels(dRes.models);
       setEditRoomTarget({
@@ -525,14 +545,17 @@ export function RoomsView({
         mode: snapDetail.room.mode,
         directChatModel: directPrefs?.chat_model,
         directMemoryModel: directPrefs?.memory_model,
+        directACPMode: directPrefs?.acp_mode,
       });
       setEditTitle(snapDetail.room.title);
       setEditWorkDir(snapDetail.room.work_dir ?? "");
       setEditApprovalOverride(snapDetail.room.approval_mode_override ?? "");
       setEditCharacterIds(snapDetail.members.filter((m) => m.active).map((m) => m.character_id));
       setEditMaxTurns(snapDetail.room.max_turns_per_input || 3);
-      setEditChatModel(snapDetail.room.model_overrides?.chat_model ?? "");
+      setEditChatModel(chatModel);
+      setEditChatProviderFilter(chatProvider?.enabled ? chatProvider.prefix : "");
       setEditChatReasoning(snapDetail.room.model_overrides?.reasoning_effort ?? "");
+      setEditACPMode(snapDetail.room.model_overrides?.acp_mode ?? "");
       setEditMemoryModel(snapDetail.room.model_overrides?.memory_model ?? "");
       setEditMemoryReasoning(snapDetail.room.model_overrides?.memory_reasoning_effort ?? "");
       setEditDecisionModel(snapDetail.room.model_overrides?.decision_model ?? "");
@@ -541,6 +564,14 @@ export function RoomsView({
       if (seq !== editLoadSeqRef.current) return;
       setErrorMsg(err instanceof Error ? err.message : "Failed to load room settings");
     }
+  };
+
+  const changeEditChatModel = (modelId: string) => {
+    setEditChatModel(modelId);
+    const nextEffectiveChatModel =
+      modelId || editRoomTarget?.directChatModel || defaultRoles.chat_model || "";
+    setEditChatReasoning((cur) => reconcileReasoningEffort(nextEffectiveChatModel, cur, models));
+    if (!isACPModel(nextEffectiveChatModel, models, providers)) setEditACPMode("");
   };
 
   const toggleEditCharacter = (charId: string) => {
@@ -558,6 +589,7 @@ export function RoomsView({
     const hasModelOverrides =
       editChatModel ||
       editChatReasoning ||
+      editACPMode ||
       editMemoryModel ||
       editMemoryReasoning ||
       editDecisionModel;
@@ -565,6 +597,7 @@ export function RoomsView({
       ? {
           ...(editChatModel ? { chat_model: editChatModel } : {}),
           ...(editChatReasoning ? { reasoning_effort: editChatReasoning } : {}),
+          ...(editACPMode ? { acp_mode: editACPMode } : {}),
           ...(editMemoryModel ? { memory_model: editMemoryModel } : {}),
           ...(editMemoryReasoning ? { memory_reasoning_effort: editMemoryReasoning } : {}),
           ...(editDecisionModel ? { decision_model: editDecisionModel } : {}),
@@ -1201,13 +1234,19 @@ export function RoomsView({
           <DialogHeader>
             <DialogTitle>Room Settings</DialogTitle>
             <DialogDescription>
-              Update title, working directory, approval policy, model &amp; reasoning effort overrides
-              {editRoomTarget?.mode === "group" ? ", and active group participants" : ""}.
+              Update the title, working directory, approval policy, and model settings.
             </DialogDescription>
           </DialogHeader>
           {(() => {
             const effectiveRoomChatModel =
               editChatModel || editRoomTarget?.directChatModel || defaultRoles.chat_model || "";
+            const chatACP = findDiscoveredModel(effectiveRoomChatModel, models)?.capabilities?.acp;
+            const directACPMode = editRoomTarget?.directACPMode;
+            const inheritedACPModeLabel = directACPMode
+              ? `Inherit character mode (${directACPMode})`
+              : chatACP?.default_mode
+                ? `Inherit provider default (${chatACP.default_mode})`
+                : "Inherit provider default";
             const effectiveRoomMemoryModel =
               editMemoryModel ||
               editRoomTarget?.directMemoryModel ||
@@ -1217,6 +1256,7 @@ export function RoomsView({
               id: m.id,
               label: m.owned_by ? `${m.id} (${m.owned_by})` : m.id,
             }));
+            const enabledProviders = providers.filter((provider) => provider.enabled);
             return (
               <div className="space-y-3">
                 <div className="space-y-1.5">
@@ -1277,22 +1317,40 @@ export function RoomsView({
                   </select>
                 </div>
                 <div className="grid gap-3 md:grid-cols-2 pt-1">
+                  <div className="space-y-1.5 md:col-span-2">
+                    <Label htmlFor="edit-room-chat-provider">Chat Provider Filter</Label>
+                    <select
+                      id="edit-room-chat-provider"
+                      className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+                      value={editChatProviderFilter}
+                      onChange={(e) => {
+                        const prefix = e.target.value;
+                        setEditChatProviderFilter(prefix);
+                        const modelId = chatModelForProvider(models, prefix, editChatModel);
+                        if (modelId !== editChatModel) changeEditChatModel(modelId);
+                      }}
+                    >
+                      <option value="">All providers</option>
+                      {enabledProviders.map((provider) => (
+                        <option key={provider.prefix} value={provider.prefix}>
+                          {`${provider.id} (${provider.prefix}/)${provider.type === "acp" ? " [ACP]" : ""}`}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="edit-room-chat-model">Chat Model Override</Label>
                     <ModelSelect
+                      key={editChatProviderFilter}
                       id="edit-room-chat-model"
                       value={editChatModel}
-                      options={llmOptions}
+                      options={filterModelsByProvider(models, editChatProviderFilter).map((m) => ({
+                        id: m.id,
+                        label: m.owned_by ? `${m.id} (${m.owned_by})` : m.id,
+                      }))}
                       emptyLabel="Inherit Character / Global"
-                      customPlaceholder="provider/chat-model"
-                      onChange={(v) => {
-                        setEditChatModel(v);
-                        const nextEffChat =
-                          v || editRoomTarget?.directChatModel || defaultRoles.chat_model || "";
-                        setEditChatReasoning((cur) =>
-                          reconcileReasoningEffort(nextEffChat, cur, models),
-                        );
-                      }}
+                      customPlaceholder={`${editChatProviderFilter || "provider"}/chat-model`}
+                      onChange={changeEditChatModel}
                     />
                   </div>
                   <div className="space-y-1.5">
@@ -1306,6 +1364,32 @@ export function RoomsView({
                       onChange={setEditChatReasoning}
                     />
                   </div>
+                  {(isACPModel(effectiveRoomChatModel, models, providers) || editACPMode) && (
+                    <div className="space-y-1.5 md:col-span-2">
+                      <Label htmlFor="edit-room-acp-mode">ACP Mode Override</Label>
+                      <select
+                        id="edit-room-acp-mode"
+                        className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+                        value={editACPMode}
+                        onChange={(e) => setEditACPMode(e.target.value)}
+                      >
+                        <option value="">{inheritedACPModeLabel}</option>
+                        {acpModeOptions(effectiveRoomChatModel, editACPMode, models).map((mode) => (
+                          <option key={mode} value={mode}>
+                            {mode}
+                          </option>
+                        ))}
+                      </select>
+                      {!chatACP?.available_modes?.length && (
+                        <Input
+                          aria-label="Custom ACP mode override"
+                          placeholder="Custom ACP mode"
+                          value={editACPMode}
+                          onChange={(e) => setEditACPMode(e.target.value)}
+                        />
+                      )}
+                    </div>
+                  )}
                   <div className="space-y-1.5">
                     <Label htmlFor="edit-room-mem-model">Memory Model Override</Label>
                     <ModelSelect

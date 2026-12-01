@@ -64,6 +64,18 @@ type ProviderConfig struct {
 	ModelMetadata          map[string]llmprovider.ModelMetadata `json:"model_metadata,omitempty"`
 	Codex                  CodexConfig                          `json:"codex,omitempty"`
 	ChatGPT                ChatGPTConfig                        `json:"chatgpt,omitempty"`
+	ACP                    ACPConfig                            `json:"acp,omitempty"`
+}
+
+type ACPConfig struct {
+	Command          string            `json:"command,omitempty"`
+	Args             []string          `json:"args,omitempty"`
+	Environment      map[string]string `json:"environment,omitempty"`
+	WorkingDirectory string            `json:"working_directory,omitempty"`
+	Model            string            `json:"model,omitempty"`
+	Mode             string            `json:"mode,omitempty"`
+	PermissionPolicy string            `json:"permission_policy,omitempty"` // "" | "inherit" | "allow" | "reject"
+	InitTimeout      string            `json:"init_timeout,omitempty"`
 }
 
 // ChatGPTConfig contains application identity and a local storage location,
@@ -132,6 +144,15 @@ func (c *Config) expandEnvironment() {
 		provider.BaseURL = os.ExpandEnv(provider.BaseURL)
 		provider.APIKey = os.ExpandEnv(provider.APIKey)
 		provider.ChatGPT.Directory = os.ExpandEnv(provider.ChatGPT.Directory)
+		provider.ACP.Command = os.ExpandEnv(provider.ACP.Command)
+		provider.ACP.WorkingDirectory = os.ExpandEnv(provider.ACP.WorkingDirectory)
+		provider.ACP.InitTimeout = os.ExpandEnv(provider.ACP.InitTimeout)
+		for index, arg := range provider.ACP.Args {
+			provider.ACP.Args[index] = os.ExpandEnv(arg)
+		}
+		for key, value := range provider.ACP.Environment {
+			provider.ACP.Environment[key] = os.ExpandEnv(value)
+		}
 		for key, value := range provider.Headers {
 			provider.Headers[key] = os.ExpandEnv(value)
 		}
@@ -195,7 +216,7 @@ func (p ProviderConfig) validate() error {
 		return fmt.Errorf("provider %q prefix %q contains '/'", p.ID, prefix)
 	}
 	switch p.Type {
-	case "anthropic", "claude", "gemini", "codex", "codex-app-server", "grok", "xai", "openrouter", "openai-compatible", "chatgpt":
+	case "anthropic", "claude", "gemini", "codex", "codex-app-server", "grok", "xai", "openrouter", "openai-compatible", "chatgpt", "acp":
 	default:
 		return fmt.Errorf("provider %q has unsupported type %q", p.ID, p.Type)
 	}
@@ -219,6 +240,22 @@ func (p ProviderConfig) validate() error {
 	}
 	if (p.Type == "grok" || p.Type == "xai" || p.Type == "gemini") && p.APIKey == "" && p.APIKeyEnv == "" {
 		return fmt.Errorf("provider %q requires api_key or api_key_env", p.ID)
+	}
+	if p.Type == "acp" {
+		if strings.TrimSpace(p.ACP.Command) == "" {
+			return fmt.Errorf("provider %q requires acp.command", p.ID)
+		}
+		switch p.ACP.PermissionPolicy {
+		case "", "inherit", "allow", "reject":
+		default:
+			return fmt.Errorf("provider %q has unsupported acp.permission_policy %q", p.ID, p.ACP.PermissionPolicy)
+		}
+		if p.ACP.InitTimeout != "" {
+			timeout, err := time.ParseDuration(p.ACP.InitTimeout)
+			if err != nil || timeout <= 0 {
+				return fmt.Errorf("provider %q acp.init_timeout must be a positive duration", p.ID)
+			}
+		}
 	}
 	if p.Type == "codex" || p.Type == "codex-app-server" {
 		cache := p.Codex.ConversationCache
@@ -310,6 +347,8 @@ func canonicalProviderKind(kind string) (string, bool) {
 		return "codex", true
 	case "chatgpt":
 		return "chatgpt", true
+	case "acp":
+		return "acp", true
 	default:
 		return "", false
 	}

@@ -52,6 +52,13 @@ export interface HealthStatus {
   desktop?: DesktopStatus;
 }
 
+export interface ACPCapabilities {
+  available_modes?: string[];
+  default_mode?: string;
+  agent_name?: string;
+  agent_version?: string;
+}
+
 export interface ModelCapabilities {
   tool_calling?: boolean;
   reasoning?: {
@@ -63,6 +70,7 @@ export interface ModelCapabilities {
     mandatory?: boolean;
     supports_max_tokens?: boolean;
   };
+  acp?: ACPCapabilities;
 }
 
 export interface ModelInfo {
@@ -109,6 +117,19 @@ export interface ChatGPTProviderConfig {
   directory?: string;
 }
 
+export type ACPPermissionPolicy = "inherit" | "allow" | "reject";
+
+export interface ACPProviderConfig {
+  command?: string;
+  args?: string[];
+  environment?: Record<string, string>;
+  working_directory?: string;
+  model?: string;
+  mode?: string;
+  permission_policy?: ACPPermissionPolicy | "";
+  init_timeout?: string;
+}
+
 export interface ModelMetadataConfig {
   context_length?: number;
   max_output_tokens?: number;
@@ -132,12 +153,15 @@ export interface ModelBehaviorConfig {
   sampling?: ModelSamplingConfig;
 }
 
-export interface ProviderConfig {
+export interface ProviderSummary {
   id: string;
   type: string;
-  kind?: string;
   prefix: string;
   enabled: boolean;
+}
+
+export interface ProviderConfig extends ProviderSummary {
+  kind?: string;
   base_url?: string;
   api_key?: string;
   api_key_env?: string;
@@ -150,6 +174,7 @@ export interface ProviderConfig {
   model_metadata?: Record<string, ModelMetadataConfig>;
   codex?: CodexProviderConfig;
   chatgpt?: ChatGPTProviderConfig;
+  acp?: ACPProviderConfig;
 }
 
 export interface DecisionProviderConfig {
@@ -334,6 +359,7 @@ export interface ModelPrefs {
   recall_planner_model?: string;
   decision_model?: string;
   reasoning_effort?: string;
+  acp_mode?: string;
   memory_reasoning_effort?: string;
   context_window_override?: number;
 }

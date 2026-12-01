@@ -21,6 +21,7 @@ import type {
   Persona,
   PersonaInput,
   PersonaPatch,
+  ProviderSummary,
   RoomDetail,
   RoomMemoriesResponse,
   RoomMode,
@@ -122,7 +123,11 @@ export class QClient {
     });
   }
   listModels() {
-    return this.request<{ models: ModelInfo[]; default_roles: LLMRolesConfig }>("/api/v1/models");
+    return this.request<{
+      models: ModelInfo[];
+      default_roles: LLMRolesConfig;
+      providers?: ProviderSummary[];
+    }>("/api/v1/models");
   }
   refreshModels() {
     return this.request<{ refreshed_at: number; count: number }>("/api/v1/models/refresh", {

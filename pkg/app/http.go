@@ -297,9 +297,26 @@ func (a *App) handleGetModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cfg := a.currentConfig()
+	type modelProvider struct {
+		ID      string `json:"id"`
+		Prefix  string `json:"prefix"`
+		Type    string `json:"type"`
+		Enabled bool   `json:"enabled"`
+	}
+	providers := make([]modelProvider, 0, len(cfg.LLM.Providers))
+	for _, provider := range cfg.LLM.Providers {
+		if provider.Enabled {
+			prefix := provider.Prefix
+			if prefix == "" {
+				prefix = provider.ID
+			}
+			providers = append(providers, modelProvider{ID: provider.ID, Prefix: prefix, Type: provider.Type, Enabled: provider.Enabled})
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"models":        models,
 		"default_roles": cfg.LLM.Roles,
+		"providers":     providers,
 	})
 }
 
