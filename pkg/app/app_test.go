@@ -29,6 +29,7 @@ import (
 	"github.com/snowmerak/q/v2/pkg/domain"
 	"github.com/snowmerak/q/v2/pkg/llm/gateway"
 	"github.com/snowmerak/q/v2/pkg/runtime"
+	"github.com/snowmerak/q/v2/pkg/storage/rdb/sqlite"
 	"github.com/snowmerak/q/v2/web"
 )
 
@@ -2119,5 +2120,126 @@ func TestPatchRoomTransactionalRollbackAndOrphanRecoveryOnOpen(t *testing.T) {
 	}
 	if len(reloaded.Turns) != 1 || reloaded.Turns[0].Status != domain.TurnStatusFailed || reloaded.Turns[0].ErrorCode != "interrupted" {
 		t.Fatalf("expected orphan turn recovered to failed/interrupted on open, got %+v", reloaded.Turns)
+	}
+}
+
+func TestOpenSeedsDefaultPersonaAndQuincyOnce(t *testing.T) {
+	ctx := t.Context()
+	dataDir := t.TempDir()
+
+	a, err := app.Open(ctx, app.Options{DataDir: dataDir, ListenOverride: "127.0.0.1:0"})
+	if err != nil {
+		t.Fatalf("app.Open: %v", err)
+	}
+	h := a.Handler()
+
+	doJSON := func(handler http.Handler, method, path string, wantCode int, out any) {
+		t.Helper()
+		req := httptest.NewRequest(method, path, nil)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != wantCode {
+			t.Fatalf("%s %s = %d, want %d: %s", method, path, rec.Code, wantCode, rec.Body.String())
+		}
+		if out != nil {
+			if err := json.Unmarshal(rec.Body.Bytes(), out); err != nil {
+				t.Fatalf("decode %s %s: %v", method, path, err)
+			}
+		}
+	}
+
+	var personas struct {
+		Items []domain.Persona `json:"items"`
+	}
+	doJSON(h, http.MethodGet, "/api/v1/personas", http.StatusOK, &personas)
+	if len(personas.Items) != 1 {
+		t.Fatalf("personas count = %d, want 1", len(personas.Items))
+	}
+	if personas.Items[0].ID != "default-persona" || personas.Items[0].Name != "User" || !personas.Items[0].IsDefault {
+		t.Fatalf("unexpected seeded persona: %+v", personas.Items[0])
+	}
+
+	var chars struct {
+		Items []domain.Character `json:"items"`
+	}
+	doJSON(h, http.MethodGet, "/api/v1/characters", http.StatusOK, &chars)
+	if len(chars.Items) != 1 {
+		t.Fatalf("characters count = %d, want 1", len(chars.Items))
+	}
+	quincy := chars.Items[0]
+	if quincy.ID != "default-character-quincy" || quincy.Name != "Quincy" || quincy.Personality == "" || len(quincy.Values) == 0 || quincy.ModelPrefs != nil {
+		t.Fatalf("unexpected seeded character Quincy: %+v", quincy)
+	}
+
+	// Deleting seeded defaults must persist across restarts even if marker is removed.
+	doJSON(h, http.MethodDelete, "/api/v1/personas/"+personas.Items[0].ID, http.StatusNoContent, nil)
+	doJSON(h, http.MethodDelete, "/api/v1/characters/"+quincy.ID, http.StatusNoContent, nil)
+	if err := a.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	a2, err := app.Open(ctx, app.Options{DataDir: dataDir, ListenOverride: "127.0.0.1:0"})
+	if err != nil {
+		t.Fatalf("reopen App: %v", err)
+	}
+	doJSON(a2.Handler(), http.MethodGet, "/api/v1/personas", http.StatusOK, &personas)
+	doJSON(a2.Handler(), http.MethodGet, "/api/v1/characters", http.StatusOK, &chars)
+	if len(personas.Items) != 0 || len(chars.Items) != 0 {
+		t.Fatalf("expected deleted defaults to stay deleted on restart; personas=%d chars=%d", len(personas.Items), len(chars.Items))
+	}
+	if err := a2.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	_ = os.Remove(filepath.Join(dataDir, ".defaults_seeded"))
+	a3, err := app.Open(ctx, app.Options{DataDir: dataDir, ListenOverride: "127.0.0.1:0"})
+	if err != nil {
+		t.Fatalf("reopen App without marker: %v", err)
+	}
+	defer func() { _ = a3.Close(ctx) }()
+	doJSON(a3.Handler(), http.MethodGet, "/api/v1/personas", http.StatusOK, &personas)
+	doJSON(a3.Handler(), http.MethodGet, "/api/v1/characters", http.StatusOK, &chars)
+	if len(personas.Items) != 0 || len(chars.Items) != 0 {
+		t.Fatalf("expected soft-deleted PK protection without marker; personas=%d chars=%d", len(personas.Items), len(chars.Items))
+	}
+}
+
+func TestOpenSkipsDefaultSeedWhenExistingDataPresent(t *testing.T) {
+	ctx := t.Context()
+	dataDir := t.TempDir()
+	dbPath := config.Default().Storage.RDB.SQLitePath
+	if !filepath.IsAbs(dbPath) {
+		dbPath = filepath.Join(dataDir, dbPath)
+	}
+	rdb, err := sqlite.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("sqlite.Open: %v", err)
+	}
+	if _, err := rdb.Characters().Create(ctx, domain.Character{Name: "Existing"}); err != nil {
+		t.Fatalf("seed existing character: %v", err)
+	}
+	if err := rdb.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	a, err := app.Open(ctx, app.Options{DataDir: dataDir, ListenOverride: "127.0.0.1:0"})
+	if err != nil {
+		t.Fatalf("app.Open: %v", err)
+	}
+	defer func() { _ = a.Close(ctx) }()
+
+	personas, err := a.RDB().Personas().List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chars, err := a.RDB().Characters().List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(personas) != 0 {
+		t.Fatalf("expected 0 personas for existing DB, got %+v", personas)
+	}
+	if len(chars) != 1 || chars[0].Name != "Existing" {
+		t.Fatalf("expected only Existing character, got %+v", chars)
 	}
 }

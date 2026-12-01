@@ -222,6 +222,9 @@ func Open(ctx context.Context, opts Options) (*App, error) {
 	if err := memory.BackfillCharacterValues(ctx, a.rdb); err != nil {
 		return nil, fmt.Errorf("backfill character values: %w", err)
 	}
+	if err := a.seedDefaultsOnce(ctx); err != nil {
+		return nil, fmt.Errorf("seed defaults: %w", err)
+	}
 
 	a.outbox = outbox.NewWorker(a.rdb, a.search, nil, outbox.WithErrorHandler(func(err error) {
 		a.logger.Warn("outbox worker error", "error", err)
