@@ -261,7 +261,7 @@ func TestStreamingAndConfigRefresh(t *testing.T) {
 			},
 		})
 	})
-	agent.initialize(t, false, "q", "2.2.0")
+	agent.initialize(t, false, "q", "2.2.1")
 	agent.session(t, os.TempDir(), `{"sessionId":"turn","configOptions":[
 		{"id":"model-id","category":"model","currentValue":"old"},
 		{"id":"obsolete-effort","category":"thought_level","currentValue":"low"}]}`)
@@ -353,7 +353,7 @@ func TestSessionReuseAndLegacyConfiguration(t *testing.T) {
 	}
 
 	first := run(llmprovider.ChatRequest{ConversationID: "conv", Messages: []llmprovider.Message{user("first")}})
-	agent.initialize(t, true, "q", "2.2.0")
+	agent.initialize(t, true, "q", "2.2.1")
 	agent.session(t, os.TempDir(), `{"sessionId":"one","models":{"currentModelId":"old"},"modes":{"currentModeId":"ask"}}`)
 	setModel := agent.next(t, "session/set_model")
 	assertJSON(t, setModel.Params, `{"sessionId":"one","modelId":"new"}`)
@@ -403,7 +403,7 @@ func TestPermissions(t *testing.T) {
 					Messages: []llmprovider.Message{user("prompt")}, ACPPermissionPolicy: tt.policy,
 				})
 			})
-			agent.initialize(t, false, "q", "2.2.0")
+			agent.initialize(t, false, "q", "2.2.1")
 			agent.session(t, os.TempDir(), `{"sessionId":"s"}`)
 			prompt := agent.prompt(t, "s", "prompt")
 			agent.send(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":101,"method":"session/request_permission","params":{
@@ -437,7 +437,7 @@ func TestConcurrentPromptsKeepPermissionPoliciesSeparate(t *testing.T) {
 		})
 	}
 	allow := startChat("bypass")
-	agent.initialize(t, false, "q", "2.2.0")
+	agent.initialize(t, false, "q", "2.2.1")
 	agent.session(t, os.TempDir(), `{"sessionId":"allow"}`)
 	allowPrompt := agent.prompt(t, "allow", "begin")
 	reject := startChat("request")
@@ -480,7 +480,7 @@ func TestCancelAndDropSession(t *testing.T) {
 			defer cancel()
 			req := llmprovider.ChatRequest{ConversationID: "c", Messages: []llmprovider.Message{user("old")}}
 			result := startAsync(func() (llmprovider.Stream, error) { return p.ChatStream(ctx, req) })
-			agent.initialize(t, true, "q", "2.2.0")
+			agent.initialize(t, true, "q", "2.2.1")
 			agent.session(t, os.TempDir(), `{"sessionId":"old"}`)
 			prompt := agent.prompt(t, "old", "old")
 			stream := mustResult(t, result)
@@ -539,7 +539,7 @@ func TestAgentExitRestartsLazily(t *testing.T) {
 	}
 	req := llmprovider.ChatRequest{ConversationID: "id", Messages: []llmprovider.Message{user("hello")}}
 	first := startAsync(func() (*llmprovider.ChatResponse, error) { return p.Chat(t.Context(), req) })
-	agent1.initialize(t, false, "q", "2.2.0")
+	agent1.initialize(t, false, "q", "2.2.1")
 	agent1.session(t, os.TempDir(), `{"sessionId":"old"}`)
 	agent1.prompt(t, "old", "hello")
 	_ = agent1.Close()
@@ -547,7 +547,7 @@ func TestAgentExitRestartsLazily(t *testing.T) {
 		t.Fatalf("first stream error = %v", err)
 	}
 	second := startAsync(func() (*llmprovider.ChatResponse, error) { return p.Chat(t.Context(), req) })
-	agent2.initialize(t, false, "q", "2.2.0")
+	agent2.initialize(t, false, "q", "2.2.1")
 	agent2.session(t, os.TempDir(), `{"sessionId":"fresh"}`)
 	prompt := agent2.prompt(t, "fresh", "hello")
 	agent2.respond(t, prompt, `{"stopReason":"end_turn"}`)
