@@ -17,6 +17,7 @@
     ko: {
       "nav.aria": "주요 탐색",
       "nav.home": "홈",
+      "nav.architecture": "아키텍처",
       "nav.guide": "가이드",
       "nav.download": "다운로드",
       "nav.specs": "설계 문서",
@@ -165,6 +166,7 @@
     en: {
       "nav.aria": "Primary navigation",
       "nav.home": "Home",
+      "nav.architecture": "Architecture",
       "nav.guide": "Guide",
       "nav.download": "Download",
       "nav.specs": "Specs",
@@ -313,6 +315,7 @@
     ja: {
       "nav.aria": "メインナビゲーション",
       "nav.home": "ホーム",
+      "nav.architecture": "アーキテクチャ",
       "nav.guide": "ガイド",
       "nav.download": "ダウンロード",
       "nav.specs": "設計ドキュメント",
@@ -461,6 +464,7 @@
     "zh-cn": {
       "nav.aria": "主导航",
       "nav.home": "首页",
+      "nav.architecture": "架构设计",
       "nav.guide": "使用指南",
       "nav.download": "下载",
       "nav.specs": "设计文档",

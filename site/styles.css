@@ -1356,3 +1356,117 @@ pre {
     display: block;
   }
 }
+
+/* Mobile 4-Tab Bar & Dedicated Page Helpers */
+.mobile-nav {
+  display: none;
+}
+
+@media (max-width: 720px) {
+  .mobile-nav {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+    padding: 6px 20px 10px;
+    border-top: 1px solid var(--border);
+  }
+
+  .mobile-nav a {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    min-width: 0;
+    padding: 6px 4px;
+    border-radius: 7px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--muted-foreground);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .mobile-nav a.is-active {
+    background: var(--accent);
+    color: var(--foreground);
+    font-weight: 600;
+  }
+}
+
+.page-hero {
+  padding: 40px 0 28px;
+  border-bottom: 1px solid var(--border);
+  background: radial-gradient(
+      900px 360px at 8% -10%,
+      color-mix(in oklab, var(--primary) 11%, transparent),
+      transparent 70%
+    ),
+    var(--background);
+}
+
+.page-hero__title {
+  margin: 12px 0 10px;
+  font-size: clamp(1.75rem, 3.2vw, 2.4rem);
+  line-height: 1.16;
+  letter-spacing: -0.025em;
+}
+
+.page-hero__lead {
+  margin: 0;
+  max-width: 68ch;
+  font-size: 15.5px;
+  color: var(--muted-foreground);
+}
+
+.page-hero__actions {
+  margin-top: 18px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.arch-detail-grid,
+.quick-links-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.quick-links-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.quick-link-card {
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.quick-link-card:hover {
+  border-color: color-mix(in oklab, var(--primary) 45%, var(--border));
+}
+
+.quick-link-card__cta {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--primary);
+}
+
+@media (max-width: 900px) {
+  .quick-links-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 720px) {
+  .arch-detail-grid {
+    grid-template-columns: 1fr;
+  }
+}
