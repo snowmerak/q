@@ -167,6 +167,7 @@ export function RoomsView({
   const timelineEndRef = useRef<HTMLDivElement | null>(null);
   const mobileTimelineRef = useRef<HTMLDivElement | null>(null);
   const roomLoadSeqRef = useRef(0);
+  const pendingInteractionVersionRef = useRef(0);
   const editLoadSeqRef = useRef(0);
   const selectedRoomIdRef = useRef(selectedRoomId);
   selectedRoomIdRef.current = selectedRoomId;
@@ -195,6 +196,7 @@ export function RoomsView({
     async (roomId: string) => {
       if (selectedRoomIdRef.current !== roomId) return;
       const seq = ++roomLoadSeqRef.current;
+      const pendingVersion = pendingInteractionVersionRef.current;
       if (!roomId) {
         setDetail(null);
         setMessages([]);
@@ -220,8 +222,11 @@ export function RoomsView({
           setToolInvocations(
             mergeToolInvocations(m.tool_invocations ?? [], d.active_tool_invocations ?? []),
           );
-          setPendingApprovals(d.pending_approvals ?? []);
-          setPendingQuestions(d.pending_questions ?? []);
+          // A room snapshot may arrive after a stream event changed the pending cards.
+          if (pendingVersion === pendingInteractionVersionRef.current) {
+            setPendingApprovals(d.pending_approvals ?? []);
+            setPendingQuestions(d.pending_questions ?? []);
+          }
         });
         const [, usage] = await Promise.all([
           roomState,
@@ -247,6 +252,8 @@ export function RoomsView({
     setLiveThinking(null);
     setActorPhase("");
     setToolInvocations([]);
+    setPendingApprovals([]);
+    setPendingQuestions([]);
     setInspectedMemberId("");
     setMobileInspectorOpen(false);
     setRoomUsage(null);
@@ -260,13 +267,18 @@ export function RoomsView({
   useEffect(() => {
     if (!selectedRoomId) return;
     const unsubscribe = subscribeRoomStream(selectedRoomId, {
-      onReconnect: () => {
+      onConnect: () => {
         void loadRoomState(selectedRoomId);
       },
       onEvent: (ev) => {
+        if (selectedRoomIdRef.current !== selectedRoomId) return;
         const payload = (ev.data ?? {}) as Record<string, unknown>;
         switch (ev.event) {
           case "turn.started": {
+            const turnId = String(payload.turn_id ?? "");
+            pendingInteractionVersionRef.current++;
+            setPendingApprovals((prev) => prev.filter((inv) => inv.turn_id === turnId));
+            setPendingQuestions((prev) => prev.filter((q) => q.turn_id === turnId));
             setActorPhase("starting");
             setDetail((prev) => (prev ? { ...prev, active_turn: true } : prev));
             void client.listMessages(selectedRoomId, { limit: 100 }).then((res) => {
@@ -397,6 +409,7 @@ export function RoomsView({
           case "approval.required": {
             const inv = payload.invocation as ToolInvocation | undefined;
             if (!inv?.id) break;
+            pendingInteractionVersionRef.current++;
             setActorPhase("awaiting_approval");
             setDetail((prev) => (prev ? { ...prev, active_turn: false } : prev));
             setPendingApprovals((prev) =>
@@ -406,6 +419,7 @@ export function RoomsView({
           }
           case "approval.resolved": {
             const invId = String(payload.invocation_id ?? "");
+            pendingInteractionVersionRef.current++;
             setPendingApprovals((prev) => prev.filter((i) => i.id !== invId));
             setActorPhase("resuming");
             break;
@@ -413,6 +427,7 @@ export function RoomsView({
           case "question.required": {
             const q = payload.question as UserQuestion | undefined;
             if (!q?.id) break;
+            pendingInteractionVersionRef.current++;
             setActorPhase("awaiting_user");
             setDetail((prev) => (prev ? { ...prev, active_turn: false } : prev));
             setPendingQuestions((prev) =>
@@ -422,6 +437,7 @@ export function RoomsView({
           }
           case "question.resolved": {
             const qId = String(payload.question_id ?? "");
+            pendingInteractionVersionRef.current++;
             setPendingQuestions((prev) => prev.filter((q) => q.id !== qId));
             setActorPhase("resuming");
             break;
@@ -749,6 +765,8 @@ export function RoomsView({
     setErrorMsg("");
     try {
       await client.resolveApproval(selectedRoomId, invocationId, decision, reason);
+      if (selectedRoomIdRef.current !== selectedRoomId) return;
+      pendingInteractionVersionRef.current++;
       setPendingApprovals((prev) => prev.filter((i) => i.id !== invocationId));
       setDetail((prev) => (prev ? { ...prev, active_turn: true } : prev));
     } catch (err) {
@@ -761,6 +779,8 @@ export function RoomsView({
     setErrorMsg("");
     try {
       await client.resolveQuestion(selectedRoomId, questionId, answerText);
+      if (selectedRoomIdRef.current !== selectedRoomId) return;
+      pendingInteractionVersionRef.current++;
       setPendingQuestions((prev) => prev.filter((q) => q.id !== questionId));
       setDetail((prev) => (prev ? { ...prev, active_turn: true } : prev));
     } catch (err) {

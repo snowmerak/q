@@ -262,11 +262,21 @@ func (e *Engine) SubmitTurn(ctx context.Context, roomID string, req SubmitTurnRe
 		return SubmitTurnResult{}, errors.New("runtime: engine is closed")
 	}
 	err = e.rdb.Tx(ctx, func(tx storage.RDBTx) error {
+		latest, err := tx.Turns().ListByRoom(ctx, roomID, 1)
+		if err != nil {
+			return err
+		}
+		createdAt := domain.NowMS()
+		if len(latest) > 0 {
+			// Keep the newest turn first even when turns share a wall-clock millisecond.
+			createdAt = max(createdAt, latest[0].CreatedAt+1)
+		}
 		t, wasCreated, err := tx.Turns().CreateOrGetIdempotent(ctx, domain.Turn{
 			RoomID:    roomID,
 			RequestID: req.RequestID,
 			InputHash: inputHash,
 			Status:    domain.TurnStatusRunning,
+			CreatedAt: createdAt,
 		})
 		if err != nil {
 			if errors.Is(err, storage.ErrConflict) {
@@ -330,6 +340,18 @@ func (e *Engine) SubmitTurn(ctx context.Context, roomID string, req SubmitTurnRe
 		}
 		specCtx = sc
 		acquiredSlot = true
+
+		openTurns, err := tx.Turns().ListOpenByRoom(ctx, roomID)
+		if err != nil {
+			return err
+		}
+		for _, openTurn := range openTurns {
+			if isWaitingTurn(openTurn) {
+				if err := cancelSupersededTurnTx(ctx, tx, openTurn); err != nil {
+					return err
+				}
+			}
+		}
 
 		observedBy := make([]string, 0, len(members)+1)
 		if room.PersonaID != "" {
@@ -404,9 +426,8 @@ func (e *Engine) SubmitTurn(ctx context.Context, roomID string, req SubmitTurnRe
 	}, nil
 }
 
-// RecoverOrphanTurns reconciles turns left in running status after a prior
-// ungraceful process termination so users can retry them cleanly without
-// re-executing interrupted external tool calls.
+// RecoverOrphanTurns fences interrupted tool calls and closes waiting turns
+// that older versions left open after a newer turn was created.
 func (e *Engine) RecoverOrphanTurns(ctx context.Context) error {
 	if e == nil || e.rdb == nil {
 		return nil
@@ -420,7 +441,25 @@ func (e *Engine) RecoverOrphanTurns(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		if len(turns) == 0 {
+			continue
+		}
+		latest, err := e.rdb.Turns().ListByRoom(ctx, rm.ID, 1)
+		if err != nil {
+			return err
+		}
+		if len(latest) == 0 {
+			continue
+		}
 		for _, t := range turns {
+			if isWaitingTurn(t) && t.ID != latest[0].ID {
+				if err := e.rdb.Tx(ctx, func(tx storage.RDBTx) error {
+					return cancelSupersededTurnTx(ctx, tx, t)
+				}); err != nil {
+					return err
+				}
+				continue
+			}
 			if t.Status != domain.TurnStatusRunning || e.hub.IsTurnActive(rm.ID, t.ID) {
 				continue
 			}
@@ -441,6 +480,47 @@ func (e *Engine) RecoverOrphanTurns(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+func isWaitingTurn(turn domain.Turn) bool {
+	return turn.Status == domain.TurnStatusAwaitingApproval || turn.Status == domain.TurnStatusAwaitingUser
+}
+
+func cancelSupersededTurnTx(ctx context.Context, tx storage.RDBTx, turn domain.Turn) error {
+	const reason = "a newer turn was started in this room"
+	tools := tx.Tools()
+	invocations, err := tools.ListInvocationsByTurn(ctx, turn.ID)
+	if err != nil {
+		return err
+	}
+	for _, inv := range invocations {
+		// While a turn is paused, ask_to_user may still be marked running.
+		if inv.Status == domain.ToolStatusPendingApproval || inv.Status == domain.ToolStatusRunning {
+			inv.Status = domain.ToolStatusCancelled
+			inv.ErrorMessage = reason
+			if err := tools.UpdateInvocation(ctx, inv); err != nil {
+				return err
+			}
+		}
+	}
+	questions, err := tools.ListQuestionsByTurn(ctx, turn.ID)
+	if err != nil {
+		return err
+	}
+	for _, q := range questions {
+		if q.Status == domain.QuestionStatusPending {
+			q.Status = domain.QuestionStatusCancelled
+			if err := tools.UpdateQuestion(ctx, q); err != nil {
+				return err
+			}
+		}
+	}
+	now := domain.NowMS()
+	turn.Status = domain.TurnStatusCancelled
+	turn.ErrorCode = "superseded"
+	turn.ErrorMessage = reason
+	turn.CompletedAt = &now
+	return tx.Turns().Update(ctx, turn)
 }
 
 func (e *Engine) fenceInterruptedToolsTx(ctx context.Context, tx storage.RDBTx, turn *domain.Turn) error {

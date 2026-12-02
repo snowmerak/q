@@ -777,26 +777,29 @@ func (a *App) loadRoomDetail(ctx context.Context, roomID string) (roomDetailResp
 	if turns == nil {
 		turns = []domain.Turn{}
 	}
-	openTurns, err := a.rdb.Turns().ListOpenByRoom(ctx, roomID)
-	if err != nil {
-		return roomDetailResponse{}, err
-	}
-
 	pendingApprovals := make([]domain.ToolInvocation, 0)
 	pendingQuestions := make([]domain.UserQuestion, 0)
 	activeToolInvocations := make([]domain.ToolInvocation, 0)
-	for _, t := range openTurns {
-		invs, _ := a.rdb.Tools().ListInvocationsByTurn(ctx, t.ID)
-		activeToolInvocations = append(activeToolInvocations, invs...)
-		for _, inv := range invs {
-			if inv.Status == domain.ToolStatusPendingApproval {
-				pendingApprovals = append(pendingApprovals, inv)
+	if len(turns) > 0 {
+		latest := turns[0]
+		switch latest.Status {
+		case domain.TurnStatusRunning, domain.TurnStatusAwaitingApproval, domain.TurnStatusAwaitingUser:
+			invs, _ := a.rdb.Tools().ListInvocationsByTurn(ctx, latest.ID)
+			activeToolInvocations = append(activeToolInvocations, invs...)
+		}
+		if latest.Status == domain.TurnStatusAwaitingApproval {
+			for _, inv := range activeToolInvocations {
+				if inv.Status == domain.ToolStatusPendingApproval {
+					pendingApprovals = append(pendingApprovals, inv)
+				}
 			}
 		}
-		qs, _ := a.rdb.Tools().ListQuestionsByTurn(ctx, t.ID)
-		for _, q := range qs {
-			if q.Status == domain.QuestionStatusPending {
-				pendingQuestions = append(pendingQuestions, q)
+		if latest.Status == domain.TurnStatusAwaitingUser {
+			qs, _ := a.rdb.Tools().ListQuestionsByTurn(ctx, latest.ID)
+			for _, q := range qs {
+				if q.Status == domain.QuestionStatusPending {
+					pendingQuestions = append(pendingQuestions, q)
+				}
 			}
 		}
 	}

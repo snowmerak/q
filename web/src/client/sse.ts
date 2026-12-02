@@ -82,7 +82,7 @@ export interface RoomStreamOptions {
   fetchFn?: typeof fetch;
   initialLastEventId?: string;
   onEvent: (event: SSEEvent) => void;
-  onReconnect?: () => void;
+  onConnect?: () => void;
   onError?: (err: unknown) => void;
 }
 
@@ -114,9 +114,7 @@ export function subscribeRoomStream(roomId: string, options: RoomStreamOptions):
         if (!resp.ok || !resp.body) {
           throw new Error(`SSE HTTP ${resp.status}`);
         }
-        if (attempt > 0) {
-          options.onReconnect?.();
-        }
+        options.onConnect?.();
         attempt = 0;
 
         const reader = resp.body.getReader();

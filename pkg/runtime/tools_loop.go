@@ -52,6 +52,14 @@ func (e *Engine) currentTools() (*task.Registry, string) {
 	return reg, dir
 }
 
+func (e *Engine) publishTurnPause(roomID, turnID, event string, payload map[string]any) {
+	// Serialize the pause notification with submissions that can supersede it.
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.hub.FinishTurn(roomID, turnID)
+	e.events.Publish(roomID, event, payload)
+}
+
 // ResolveApproval approves or rejects a pending tool invocation and resumes the paused turn.
 func (e *Engine) ResolveApproval(ctx context.Context, roomID, invocationID, decision, reason string) (domain.ToolInvocation, error) {
 	decision = strings.ToLower(strings.TrimSpace(decision))
@@ -339,8 +347,7 @@ func (e *Engine) processToolCalls(
 					e.finishFailed(baseCtx, roomID, turn, "internal", err.Error(), true)
 					return toolLoopFailed, nil
 				}
-				e.hub.FinishTurn(roomID, turn.ID)
-				e.events.Publish(roomID, "approval.required", map[string]any{
+				e.publishTurnPause(roomID, turn.ID, "approval.required", map[string]any{
 					"turn_id":    turn.ID,
 					"invocation": inv,
 				})
@@ -426,8 +433,7 @@ func (e *Engine) processToolCalls(
 				e.finishFailed(baseCtx, roomID, turn, "internal", err.Error(), true)
 				return toolLoopFailed, nil
 			}
-			e.hub.FinishTurn(roomID, turn.ID)
-			e.events.Publish(roomID, "question.required", map[string]any{
+			e.publishTurnPause(roomID, turn.ID, "question.required", map[string]any{
 				"turn_id":  turn.ID,
 				"question": q,
 			})

@@ -1722,9 +1722,10 @@ func TestMessagesToolInvocationsAndCompactionFiltering(t *testing.T) {
 	}
 }
 
-func TestRoomDetailReturnsPendingApprovalsAndQuestionsBeyond20Turns(t *testing.T) {
+func TestRoomDetailReturnsOnlyLatestTurnInteractions(t *testing.T) {
 	ctx := t.Context()
-	a, err := app.Open(ctx, app.Options{DataDir: t.TempDir(), ListenOverride: "127.0.0.1:0"})
+	opts := app.Options{DataDir: t.TempDir(), ListenOverride: "127.0.0.1:0"}
+	a, err := app.Open(ctx, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1772,24 +1773,35 @@ func TestRoomDetailReturnsPendingApprovalsAndQuestionsBeyond20Turns(t *testing.T
 	if err := rdb.Tools().CreateQuestion(ctx, question); err != nil {
 		t.Fatal(err)
 	}
-	for i := range 25 {
-		seedTurn(fmt.Sprintf("completed-%d", i), domain.TurnStatusCompleted, int64(i+3))
-	}
-
-	rec := httptest.NewRecorder()
-	a.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/rooms/"+room.ID, nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET room returned %d, body=%s", rec.Code, rec.Body.String())
-	}
-	var detail struct {
+	type roomInteractions struct {
 		Turns                 []domain.Turn           `json:"turns"`
 		PendingApprovals      []domain.ToolInvocation `json:"pending_approvals"`
 		PendingQuestions      []domain.UserQuestion   `json:"pending_questions"`
 		ActiveToolInvocations []domain.ToolInvocation `json:"active_tool_invocations"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil {
-		t.Fatal(err)
+	getDetail := func(handler http.Handler) roomInteractions {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/rooms/"+room.ID, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET room returned %d, body=%s", rec.Code, rec.Body.String())
+		}
+		var detail roomInteractions
+		if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil {
+			t.Fatal(err)
+		}
+		return detail
 	}
+	detail := getDetail(a.Handler())
+	if len(detail.PendingQuestions) != 1 || detail.PendingQuestions[0].ID != question.ID || len(detail.PendingApprovals) != 0 {
+		t.Errorf("expected only the latest question, got approvals %+v and questions %+v", detail.PendingApprovals, detail.PendingQuestions)
+	}
+
+	for i := range 25 {
+		seedTurn(fmt.Sprintf("completed-%d", i), domain.TurnStatusCompleted, int64(i+3))
+	}
+
+	detail = getDetail(a.Handler())
 	if len(detail.Turns) != 20 {
 		t.Fatalf("got %d recent turns, want 20", len(detail.Turns))
 	}
@@ -1798,14 +1810,39 @@ func TestRoomDetailReturnsPendingApprovalsAndQuestionsBeyond20Turns(t *testing.T
 			t.Errorf("unexpected turn %q with status %s in recent turns", turn.ID, turn.Status)
 		}
 	}
-	if len(detail.PendingApprovals) != 1 || detail.PendingApprovals[0].ID != invocation.ID {
-		t.Errorf("pending approvals = %+v, want %q", detail.PendingApprovals, invocation.ID)
+	if len(detail.PendingApprovals) != 0 || len(detail.PendingQuestions) != 0 || len(detail.ActiveToolInvocations) != 0 {
+		t.Errorf("superseded interactions appeared in room detail: %+v", detail)
 	}
-	if len(detail.PendingQuestions) != 1 || detail.PendingQuestions[0].ID != question.ID {
-		t.Errorf("pending questions = %+v, want %q", detail.PendingQuestions, question.ID)
+
+	latest := seedTurn("latest-approval", domain.TurnStatusAwaitingApproval, 28)
+	current := invocation
+	current.ID = "latest-invocation"
+	current.TurnID = latest.ID
+	if err := rdb.Tools().CreateInvocation(ctx, current); err != nil {
+		t.Fatal(err)
 	}
-	if len(detail.ActiveToolInvocations) != 1 || detail.ActiveToolInvocations[0].ID != invocation.ID {
-		t.Errorf("active tool invocations = %+v, want %q", detail.ActiveToolInvocations, invocation.ID)
+	if err := a.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := app.Open(ctx, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = reopened.Close(context.Background()) }()
+	detail = getDetail(reopened.Handler())
+	if len(detail.PendingApprovals) != 1 || detail.PendingApprovals[0].ID != current.ID || len(detail.PendingQuestions) != 0 {
+		t.Errorf("expected only the latest approval after restart, got approvals %+v and questions %+v", detail.PendingApprovals, detail.PendingQuestions)
+	}
+	if len(detail.ActiveToolInvocations) != 1 || detail.ActiveToolInvocations[0].ID != current.ID {
+		t.Errorf("active invocations after restart = %+v, want %s", detail.ActiveToolInvocations, current.ID)
+	}
+	oldInvocation, err := reopened.RDB().Tools().GetInvocation(ctx, invocation.ID)
+	if err != nil || oldInvocation.Status != domain.ToolStatusCancelled {
+		t.Errorf("superseded invocation after restart = %+v, err = %v", oldInvocation, err)
+	}
+	oldQuestion, err := reopened.RDB().Tools().GetQuestion(ctx, question.ID)
+	if err != nil || oldQuestion.Status != domain.QuestionStatusCancelled {
+		t.Errorf("superseded question after restart = %+v, err = %v", oldQuestion, err)
 	}
 }
 

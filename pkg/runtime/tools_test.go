@@ -391,6 +391,16 @@ func TestResolveApprovalAndQuestionRejectSupersededTurn(t *testing.T) {
 				t.Fatal("timed out waiting for post-commit memory extraction")
 			}
 
+			cancelled, err := rdb.Turns().Get(ctx, turn.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cancelled.Status != domain.TurnStatusCancelled || cancelled.ErrorCode != "superseded" || cancelled.CompletedAt == nil {
+				t.Errorf("superseded turn = %+v, want a terminal cancellation", cancelled)
+			}
+			if _, err := eng.SubmitTurn(ctx, roomID, runtime.SubmitTurnRequest{RequestID: "turn-1", Text: "First prompt"}); !errors.Is(err, runtime.ErrTurnNotRetryable) {
+				t.Errorf("SubmitTurn replay returned %v, want ErrTurnNotRetryable", err)
+			}
 			messagesBefore := countTurnMessages(t, rdb, roomID, turn.ID)
 			callsBefore := completions.Load()
 			switch scenario.name {
@@ -406,8 +416,8 @@ func TestResolveApprovalAndQuestionRejectSupersededTurn(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if stored.Status != domain.ToolStatusPendingApproval {
-					t.Errorf("invocation status = %s, want %s", stored.Status, domain.ToolStatusPendingApproval)
+				if stored.Status != domain.ToolStatusCancelled {
+					t.Errorf("invocation status = %s, want %s", stored.Status, domain.ToolStatusCancelled)
 				}
 			case "question":
 				q := paused["question"].(domain.UserQuestion)
@@ -421,8 +431,15 @@ func TestResolveApprovalAndQuestionRejectSupersededTurn(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if stored.Status != domain.QuestionStatusPending {
-					t.Errorf("question status = %s, want %s", stored.Status, domain.QuestionStatusPending)
+				if stored.Status != domain.QuestionStatusCancelled {
+					t.Errorf("question status = %s, want %s", stored.Status, domain.QuestionStatusCancelled)
+				}
+				invs, err := rdb.Tools().ListInvocationsByTurn(ctx, turn.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(invs) != 1 || invs[0].ToolName != "ask_to_user" || invs[0].Status != domain.ToolStatusCancelled {
+					t.Errorf("question's tool invocations = %+v, want one cancelled ask_to_user", invs)
 				}
 			}
 			eng.Close()
