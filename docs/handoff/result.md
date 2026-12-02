@@ -1,17 +1,9 @@
-**Risks and flaws**
+# Frontend ACP handoff
 
-- **High — Mobile Web grants unauthenticated access to anyone who can reach it.** Enabling it defaults to plain HTTP on `0.0.0.0`. Clients can read or delete rooms, approve host tool calls, and browse host directory names when `allowed_roots` is empty. The mobile router excludes direct config and admin endpoints and covers the current Rooms UI calls. [Mobile routes](C:/Users/snowm/Projects/snowmerak/q/pkg/app/http.go:92) · [Directory access](C:/Users/snowm/Projects/snowmerak/q/pkg/app/http_fs.go:42)
-- **High — Config can apply out of order.** PUT releases the write lock before reconciling, and fsnotify publishes independently. An older snapshot can win for the listener or autostart after a newer save. A tray toggle can also advance `lastCfg` before provider reload runs, causing the reload to skip a pending change. [Config PUT](C:/Users/snowm/Projects/snowmerak/q/pkg/app/http.go:265) · [Watcher](C:/Users/snowm/Projects/snowmerak/q/pkg/app/config/watcher.go:151) · [Tray persistence](C:/Users/snowm/Projects/snowmerak/q/pkg/app/mobile_web.go:63)
-- **High — Quitting can deadlock during a config reload.** Wails runs shutdown on the UI thread. `Close` waits for the watcher, whose tray callback can be waiting synchronously for that same thread. Autostart callbacks also publish after releasing their mutex, so an older result can overwrite the tray and health state. [Desktop callbacks](C:/Users/snowm/Projects/snowmerak/q/desktop/main.go:90) · [Watcher shutdown](C:/Users/snowm/Projects/snowmerak/q/pkg/app/config/watcher.go:79)
-- **Medium — Disable and rebind can leave active Rooms streams open.** An SSE connection can outlive the shutdown deadline after the server handle is discarded. An occupied replacement port also takes the working listener offline. `StartAsync` and `Close` lack a shared lifecycle guard. [Listener lifecycle](C:/Users/snowm/Projects/snowmerak/q/pkg/app/mobile_web.go:136) · [Startup](C:/Users/snowm/Projects/snowmerak/q/pkg/app/app.go:665)
-- **Medium — Settings can show and resave stale state.** Pausing on a valid partial port can trigger a live rebind. The login switch shows inferred config even when OS registration differs, offers no way back to automatic mode, and a stale whole-config autosave can undo a tray change. [Server settings](C:/Users/snowm/Projects/snowmerak/q/web/src/features/settings/StorageAndToolsSection.tsx:819) · [Autosave](C:/Users/snowm/Projects/snowmerak/q/web/src/features/settings/SettingsView.tsx:76)
+- Added AGY, Codex, Grok, and custom ACP presets with a settings panel for command, arguments, environment, workspace, permission policy, model, mode, and timeout.
+- Added chat provider filtering and ACP mode overrides to character and room settings. Changing providers keeps a matching model, selects the first discovered model, or clears the override when neither is available. Reasoning effort follows the effective model, and direct rooms can inherit the character’s ACP mode.
+- Added provider summaries and ACP capability metadata to the client, ACP mode badges to Discovered Models, and tests for catalog parsing, room override serialization, and model selection.
 
-**Alternative approaches**
+**Typecheck passed** with `pnpm --dir web typecheck`.
 
-- Keep the listener loopback-only behind an authenticated HTTPS proxy, or authenticate directly on the mobile listener. Give mobile directory browsing explicit roots and decide who may approve host tools.
-
-**Actionable recommendations**
-
-- Serialize config commits and reconciliation across PUT, fsnotify, and tray changes. Publish tray updates asynchronously on the Wails thread and discard stale results.
-- Cancel active streams on disable, and keep the existing listener when a replacement bind fails wherever both sockets can coexist. Commit port edits on Apply or blur, and show automatic, enabled, and disabled login preferences alongside actual OS status.
-- Add regression coverage for overlapping config updates, quit during tray refresh, and disable or rebind with an active SSE connection. This was a static review. Tests were not run.
+**Vitest passed.** 50 tests in 9 files. The default `pnpm --dir web test` command stopped at esbuild config loading because the sandbox denied directory access. The full suite passed with `pnpm --dir web test --configLoader native` and `NODE_OPTIONS=--import=data:text/javascript,globalThis.__dirname%3Dprocess.cwd()`.
