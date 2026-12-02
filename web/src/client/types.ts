@@ -567,6 +567,24 @@ export interface ArtifactReadResponse {
   truncated: boolean;
 }
 
+export interface RoomChangedFile {
+  path: string;
+  index: string;
+  worktree: string;
+}
+
+export interface RoomFileChangesResponse {
+  state: "ready" | "no_work_dir" | "missing_work_dir" | "not_repository" | "git_unavailable";
+  files: RoomChangedFile[];
+  truncated: boolean;
+}
+
+export interface RoomFilePatch {
+  staged: string;
+  unstaged: string;
+  truncated: boolean;
+}
+
 export interface RoomDetail {
   room: Room;
   members: RoomMember[];

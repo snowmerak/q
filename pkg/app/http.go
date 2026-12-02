@@ -61,6 +61,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("PATCH /api/v1/rooms/{id}", a.handlePatchRoom)
 	mux.HandleFunc("DELETE /api/v1/rooms/{id}", a.handleDeleteRoom)
 	mux.HandleFunc("GET /api/v1/rooms/{id}/messages", a.handleListMessages)
+	mux.HandleFunc("GET /api/v1/rooms/{id}/file-changes", a.handleRoomFileChanges)
 	mux.HandleFunc("POST /api/v1/rooms/{id}/turns", a.handleSubmitTurn)
 	mux.HandleFunc("POST /api/v1/rooms/{id}/turns/{turnId}/retry", a.handleRetryTurn)
 	mux.HandleFunc("POST /api/v1/rooms/{id}/intercept", a.handleInterceptTurn)

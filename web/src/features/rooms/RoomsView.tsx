@@ -67,6 +67,7 @@ import {
   isACPModel,
 } from "@/features/characters/acpHelpers";
 import { RoomInspectorBody } from "@/features/rooms/RoomInspectorBody";
+import { RoomSidePanel } from "@/features/rooms/RoomSidePanel";
 import {
   ApprovalRequestCard,
   LoomArtifactDrawer,
@@ -121,6 +122,7 @@ export function RoomsView({
   const [actorPhase, setActorPhase] = useState<string>("");
   const [composerText, setComposerText] = useState<string>("");
   const [showInspector, setShowInspector] = useState<boolean>(false);
+  const [workspaceRevision, setWorkspaceRevision] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string>("");
   const [compacting, setCompacting] = useState(false);
   const [compactionNotice, setCompactionNotice] = useState("");
@@ -166,6 +168,7 @@ export function RoomsView({
 
   const timelineEndRef = useRef<HTMLDivElement | null>(null);
   const mobileTimelineRef = useRef<HTMLDivElement | null>(null);
+  const panelToggleRef = useRef<HTMLButtonElement | null>(null);
   const roomLoadSeqRef = useRef(0);
   const pendingInteractionVersionRef = useRef(0);
   const editLoadSeqRef = useRef(0);
@@ -269,6 +272,7 @@ export function RoomsView({
     const unsubscribe = subscribeRoomStream(selectedRoomId, {
       onConnect: () => {
         void loadRoomState(selectedRoomId);
+        setWorkspaceRevision((version) => version + 1);
       },
       onEvent: (ev) => {
         if (selectedRoomIdRef.current !== selectedRoomId) return;
@@ -399,6 +403,7 @@ export function RoomsView({
             const inv = payload.invocation as ToolInvocation | undefined;
             if (!inv?.id) break;
             setToolInvocations((prev) => mergeToolInvocations(prev, [inv]));
+            setWorkspaceRevision((version) => version + 1);
             break;
           }
           case "actor.goals_updated":
@@ -449,6 +454,7 @@ export function RoomsView({
           }
           case "turn.completed":
           case "turn.failed": {
+            setWorkspaceRevision((version) => version + 1);
             setStreaming(null);
             setLiveThinking(null);
             setActorPhase("");
@@ -1820,7 +1826,7 @@ export function RoomsView({
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-1 overflow-hidden">
+    <div className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
       {/* Room Sidebar */}
       <aside className="flex w-68 shrink-0 flex-col border-r border-border bg-card/50">
         <div className="flex items-center justify-between px-4 py-3 border-b border-border">
@@ -1901,7 +1907,7 @@ export function RoomsView({
           </div>
         ) : (
           <>
-            <header className="flex items-center justify-between border-b border-border px-5 py-3 bg-card/40">
+            <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card/40 px-5 py-3">
               <div className="min-w-0">
                 <div className="flex items-center gap-2.5 flex-wrap">
                   <h2 className="truncate text-base font-semibold">{detail.room.title}</h2>
@@ -1929,7 +1935,7 @@ export function RoomsView({
                   Persona: {detail.room.persona_snapshot.name} · Mode: {detail.room.mode}
                 </p>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <Button
                   variant="outline"
                   size="sm"
@@ -1954,12 +1960,16 @@ export function RoomsView({
                   {compacting ? "Compacting…" : "Compact"}
                 </Button>
                 <Button
+                  ref={panelToggleRef}
                   variant="outline"
                   size="sm"
+                  aria-expanded={showInspector}
+                  aria-controls={showInspector ? "room-side-panel" : undefined}
+                  title={showInspector ? "Hide room panel" : "Show State and File Changes"}
                   onClick={() => setShowInspector((prev) => !prev)}
                 >
                   <PanelRight className="h-4 w-4" />
-                  {showInspector ? "Hide State" : "Show State"}
+                  {showInspector ? "Hide Panel" : "Show State"}
                 </Button>
               </div>
             </header>
@@ -1976,14 +1986,18 @@ export function RoomsView({
         )}
       </main>
 
-      {/* Right State & Memories Inspector */}
-      {detail && showInspector && primaryMember && (
-        <aside className="w-80 shrink-0 border-l border-border bg-card/40 flex flex-col">
-          <div className="flex items-center gap-2 border-b border-border px-4 py-3">
-            <Brain className="h-4 w-4 text-primary" />
-            <span className="text-sm font-semibold">Actor State &amp; Memory</span>
-          </div>
-          <ScrollArea className="flex-1 p-4">
+      {detail?.room.id === selectedRoomId && showInspector && (
+        <RoomSidePanel
+          client={client}
+          roomId={detail.room.id}
+          workDir={detail.room.work_dir}
+          revision={workspaceRevision}
+          onClose={() => {
+            setShowInspector(false);
+            panelToggleRef.current?.focus();
+          }}
+        >
+          {primaryMember ? (
             <RoomInspectorBody
               detail={detail}
               primaryMember={primaryMember}
@@ -1995,8 +2009,10 @@ export function RoomsView({
               compacting={compacting}
               activeTurn={activeTurn}
             />
-          </ScrollArea>
-        </aside>
+          ) : (
+            <p className="text-xs text-muted-foreground">No actor state available for this room.</p>
+          )}
+        </RoomSidePanel>
       )}
 
       {renderDialogs()}

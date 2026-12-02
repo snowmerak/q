@@ -23,6 +23,8 @@ import type {
   PersonaPatch,
   ProviderSummary,
   RoomDetail,
+  RoomFileChangesResponse,
+  RoomFilePatch,
   RoomMemoriesResponse,
   RoomMode,
   RoomSummary,
@@ -213,6 +215,13 @@ export class QClient {
   }
   getRoom(id: string) {
     return this.request<RoomDetail>(`/api/v1/rooms/${encodeURIComponent(id)}`);
+  }
+  listRoomFileChanges(id: string, signal: AbortSignal) {
+    return this.request<RoomFileChangesResponse>(`/api/v1/rooms/${encodeURIComponent(id)}/file-changes`, { signal });
+  }
+  getRoomFilePatch(id: string, path: string, signal: AbortSignal) {
+    const query = new URLSearchParams({ path });
+    return this.request<RoomFilePatch>(`/api/v1/rooms/${encodeURIComponent(id)}/file-changes?${query}`, { signal });
   }
   compactRoom(roomId: string, characterId?: string): Promise<CompactRoomResponse> {
     return this.request<CompactRoomResponse>(`/api/v1/rooms/${encodeURIComponent(roomId)}/compact`, {
