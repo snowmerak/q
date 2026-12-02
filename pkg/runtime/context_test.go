@@ -87,7 +87,7 @@ func TestPromptGoalsAndRecallEpoch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rdb.Close()
+	defer func() { _ = rdb.Close() }()
 	persona, err := rdb.Personas().Create(ctx, domain.Persona{Name: "Player"})
 	if err != nil {
 		t.Fatal(err)

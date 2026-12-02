@@ -762,7 +762,7 @@ func TestThinkingStreamingPersistenceAndCompactionEvent(t *testing.T) {
 				compEv = ev
 			case "thinking.delta":
 				if m, ok := ev.Data.(map[string]any); ok {
-					thinkDeltas.WriteString(fmt.Sprint(m["delta"]))
+					fmt.Fprint(&thinkDeltas, m["delta"])
 				}
 			case "turn.completed":
 				sawCompleted = true

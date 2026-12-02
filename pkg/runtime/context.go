@@ -203,22 +203,22 @@ func formatRecalledSection(recalled []memory.RecalledItem) string {
 		for _, item := range otherItems {
 			if item.Kind == "knowledge" {
 				if item.AuthorName != "" {
-					b.WriteString(fmt.Sprintf("- [Knowledge: %s] %s\n", item.AuthorName, item.Text))
+					fmt.Fprintf(&b, "- [Knowledge: %s] %s\n", item.AuthorName, item.Text)
 				} else {
-					b.WriteString(fmt.Sprintf("- [Knowledge] %s\n", item.Text))
+					fmt.Fprintf(&b, "- [Knowledge] %s\n", item.Text)
 				}
 				continue
 			}
 			ts := time.UnixMilli(item.OccurredAt).UTC().Format("2006-01-02 15:04")
 			switch {
 			case item.RoomTitle != "" && item.Kind == "speech" && item.AuthorName != "":
-				b.WriteString(fmt.Sprintf("- [%s | Room: %s | %s] %s\n", ts, item.RoomTitle, item.AuthorName, item.Text))
+				fmt.Fprintf(&b, "- [%s | Room: %s | %s] %s\n", ts, item.RoomTitle, item.AuthorName, item.Text)
 			case item.RoomTitle != "":
-				b.WriteString(fmt.Sprintf("- [%s | Room: %s] %s\n", ts, item.RoomTitle, item.Text))
+				fmt.Fprintf(&b, "- [%s | Room: %s] %s\n", ts, item.RoomTitle, item.Text)
 			case item.Kind == "speech" && item.AuthorName != "":
-				b.WriteString(fmt.Sprintf("- [%s | %s] %s\n", ts, item.AuthorName, item.Text))
+				fmt.Fprintf(&b, "- [%s | %s] %s\n", ts, item.AuthorName, item.Text)
 			default:
-				b.WriteString(fmt.Sprintf("- [%s] %s\n", ts, item.Text))
+				fmt.Fprintf(&b, "- [%s] %s\n", ts, item.Text)
 			}
 		}
 		sections = append(sections, strings.TrimSpace(b.String()))
@@ -228,9 +228,9 @@ func formatRecalledSection(recalled []memory.RecalledItem) string {
 		b.WriteString("Relevant Agent Skills (call `get_skill` with the exact skill name before following if not already read in this conversation):\n")
 		for _, item := range skillItems {
 			if strings.TrimSpace(item.Text) != "" {
-				b.WriteString(fmt.Sprintf("- [Skill: %s] %s\n", item.AuthorName, item.Text))
+				fmt.Fprintf(&b, "- [Skill: %s] %s\n", item.AuthorName, item.Text)
 			} else {
-				b.WriteString(fmt.Sprintf("- [Skill: %s]\n", item.AuthorName))
+				fmt.Fprintf(&b, "- [Skill: %s]\n", item.AuthorName)
 			}
 		}
 		sections = append(sections, strings.TrimSpace(b.String()))

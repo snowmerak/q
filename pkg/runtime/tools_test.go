@@ -517,14 +517,14 @@ func TestAppendOnlyPromptPrefixAndCompactionEpoch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rdb.Close()
+	defer func() { _ = rdb.Close() }()
 	idx, err := blevehnsw.Open(filepath.Join(dir, "index"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer idx.Close()
+	defer func() { _ = idx.Close() }()
 	blobs, _ := localfs.Open(filepath.Join(dir, "blobs"))
-	defer blobs.Close()
+	defer func() { _ = blobs.Close() }()
 
 	cfg := config.Default()
 	cfg.Tools.ApprovalMode = domain.ApprovalBypass
@@ -540,7 +540,7 @@ func TestAppendOnlyPromptPrefixAndCompactionEpoch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer gw.Close()
+	defer func() { _ = gw.Close() }()
 
 	persona, _ := rdb.Personas().Create(t.Context(), domain.Persona{Name: "Alex"})
 	char, _ := rdb.Characters().Create(t.Context(), domain.Character{
@@ -843,7 +843,7 @@ func TestCompactIfNeededDropsStaleTailStateDeltas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rdb.Close()
+	defer func() { _ = rdb.Close() }()
 
 	cfg := config.Default()
 	cfg.LLM.Providers = []gateway.ProviderConfig{{
@@ -855,7 +855,7 @@ func TestCompactIfNeededDropsStaleTailStateDeltas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer gw.Close()
+	defer func() { _ = gw.Close() }()
 
 	persona, _ := rdb.Personas().Create(t.Context(), domain.Persona{Name: "Alex"})
 	char, _ := rdb.Characters().Create(t.Context(), domain.Character{Name: "Noa"})
@@ -981,7 +981,7 @@ func TestCompactIfNeededAccountsForCurrentTurnRecalledItems(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rdb.Close()
+	defer func() { _ = rdb.Close() }()
 
 	cfg := config.Default()
 	cfg.LLM.Providers = []gateway.ProviderConfig{{
@@ -993,7 +993,7 @@ func TestCompactIfNeededAccountsForCurrentTurnRecalledItems(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer gw.Close()
+	defer func() { _ = gw.Close() }()
 
 	persona, _ := rdb.Personas().Create(t.Context(), domain.Persona{Name: "Alex"})
 	char, _ := rdb.Characters().Create(t.Context(), domain.Character{Name: "Noa"})

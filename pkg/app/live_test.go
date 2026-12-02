@@ -217,7 +217,7 @@ func runLiveSession(t *testing.T, cfg config.Config, pickModel func([]llmprovide
 		if err != nil {
 			t.Fatalf("POST %s: %v", path, err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		raw, _ := io.ReadAll(resp.Body)
 		if out != nil && len(raw) > 0 {
 			_ = json.Unmarshal(raw, out)
@@ -254,7 +254,7 @@ func runLiveSession(t *testing.T, cfg config.Config, pickModel func([]llmprovide
 	if err != nil {
 		t.Fatalf("open SSE: %v", err)
 	}
-	defer sseResp.Body.Close()
+	defer func() { _ = sseResp.Body.Close() }()
 
 	type sseMsg struct {
 		Event string

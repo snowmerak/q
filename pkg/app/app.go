@@ -722,7 +722,11 @@ func (a *App) StartAsync(ctx context.Context) (string, <-chan error, error) {
 
 		select {
 		case err := <-serveErrCh:
-			a.shutdownMobileWeb(context.Background())
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if shutdownErr := a.shutdownMobileWeb(shutdownCtx); shutdownErr != nil {
+				err = errors.Join(err, fmt.Errorf("shut down mobile web: %w", shutdownErr))
+			}
 			errCh <- err
 		case <-ctx.Done():
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

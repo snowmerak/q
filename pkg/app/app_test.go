@@ -240,7 +240,7 @@ func TestAppEndToEndRoomTurnsSSEMediaAndReindex(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s %s: %v", method, path, err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		raw, _ := io.ReadAll(resp.Body)
 		if out != nil && len(raw) > 0 {
 			if err := json.Unmarshal(raw, out); err != nil {
@@ -299,7 +299,7 @@ func TestAppEndToEndRoomTurnsSSEMediaAndReindex(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open SSE: %v", err)
 	}
-	defer sseResp.Body.Close()
+	defer func() { _ = sseResp.Body.Close() }()
 	if sseResp.StatusCode != http.StatusOK || !strings.HasPrefix(sseResp.Header.Get("Content-Type"), "text/event-stream") {
 		t.Fatalf("unexpected SSE headers status=%d ct=%q", sseResp.StatusCode, sseResp.Header.Get("Content-Type"))
 	}
@@ -413,7 +413,7 @@ func TestAppEndToEndRoomTurnsSSEMediaAndReindex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer upResp.Body.Close()
+	defer func() { _ = upResp.Body.Close() }()
 	if upResp.StatusCode != http.StatusCreated {
 		t.Fatalf("upload media = %d", upResp.StatusCode)
 	}
@@ -427,8 +427,10 @@ func TestAppEndToEndRoomTurnsSSEMediaAndReindex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dlBytes, _ := io.ReadAll(dlResp.Body)
-	dlResp.Body.Close()
+	dlBytes, readErr := io.ReadAll(dlResp.Body)
+	if err := errors.Join(readErr, dlResp.Body.Close()); err != nil {
+		t.Fatal(err)
+	}
 	if string(dlBytes) != "0123456789ABCDEF" {
 		t.Fatalf("downloaded media = %q", string(dlBytes))
 	}
@@ -1114,7 +1116,7 @@ func TestCharacterGoalsAndRoomCompactionUsageRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer a.Close(context.Background())
+	defer func() { _ = a.Close(context.Background()) }()
 	desktop, mobile := a.Handler(), a.MobileHandler()
 	request := func(h http.Handler, method, path, body string, status int, output any) {
 		t.Helper()
@@ -1596,7 +1598,7 @@ func TestMessagesToolInvocationsAndCompactionFiltering(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s %s: %v", method, path, err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		raw, _ := io.ReadAll(resp.Body)
 		if out != nil && len(raw) > 0 {
 			if err := json.Unmarshal(raw, out); err != nil {
@@ -1638,7 +1640,7 @@ func TestMessagesToolInvocationsAndCompactionFiltering(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sseResp.Body.Close()
+	defer func() { _ = sseResp.Body.Close() }()
 
 	eventsCh := make(chan string, 64)
 	go func() {

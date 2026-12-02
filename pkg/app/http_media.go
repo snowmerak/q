@@ -32,8 +32,12 @@ func (a *App) handleUploadMedia(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_input", "invalid multipart upload: "+err.Error(), false, nil)
 		return
 	}
-	if r.MultipartForm != nil {
-		defer r.MultipartForm.RemoveAll()
+	if form := r.MultipartForm; form != nil {
+		defer func() {
+			if err := form.RemoveAll(); err != nil {
+				a.logger.Warn("remove temporary upload files", "error", err)
+			}
+		}()
 	}
 
 	file, header, err := r.FormFile("file")
@@ -41,7 +45,7 @@ func (a *App) handleUploadMedia(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_input", "form field \"file\" is required", false, nil)
 		return
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 
 	data, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
 	if err != nil {
@@ -106,7 +110,7 @@ func (a *App) handleGetMedia(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, err)
 		return
 	}
-	defer rc.Close()
+	defer func() { _ = rc.Close() }()
 
 	_ = a.rdb.Artifacts().Touch(r.Context(), art.ID, domain.NowMS())
 	if art.MediaType != "" {
@@ -153,7 +157,7 @@ func (a *App) handleGetArtifact(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, err)
 		return
 	}
-	defer rc.Close()
+	defer func() { _ = rc.Close() }()
 
 	if offset > 0 {
 		if _, err := io.CopyN(io.Discard, rc, offset); err != nil && err != io.EOF {

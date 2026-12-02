@@ -333,7 +333,7 @@ func (a *App) handlePatchRoom(w http.ResponseWriter, r *http.Request) {
 					continue
 				}
 				ch, err := tx.Characters().Get(ctx, cid)
-				if err != nil && !(exists && errors.Is(err, storage.ErrNotFound)) {
+				if err != nil && (!exists || !errors.Is(err, storage.ErrNotFound)) {
 					if errors.Is(err, storage.ErrNotFound) {
 						validationErr = &apiErr{status: http.StatusNotFound, code: "not_found", msg: "character " + cid + " not found"}
 					}
