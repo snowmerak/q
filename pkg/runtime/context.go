@@ -430,8 +430,12 @@ func BuildActorPrompt(
 	var stablePrefix strings.Builder
 	stablePrefix.WriteString("You are roleplaying as ")
 	stablePrefix.WriteString(char.Name)
-	stablePrefix.WriteString(" in a real-time chat conversation.\n")
+	stablePrefix.WriteString(" in a synchronous, turn-based chat conversation.\n")
 	stablePrefix.WriteString("Respond directly as this character in chat bubble form (first-person dialogue or natural conversational replies). Do NOT rewrite user actions or narrate in third-person novel prose.\n")
+	stablePrefix.WriteString("Execution model: this room runs synchronously, one turn at a time. Work only happens during an active turn and stops once your reply finishes—nothing continues running in the background after a turn ends.\n")
+	if room.Mode == domain.RoomModeGroup {
+		stablePrefix.WriteString("Group turns are strictly sequential: only one character acts or uses tools at a time, never concurrently in the background. If another participant has not taken a turn yet, they are not working in parallel behind the scenes.\n")
+	}
 	if char.Personality != "" {
 		stablePrefix.WriteString("\nPersonality:\n")
 		stablePrefix.WriteString(char.Personality)

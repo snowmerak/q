@@ -158,3 +158,44 @@ func TestPromptGoalsAndRecallEpoch(t *testing.T) {
 		t.Fatalf("new recall epoch = %+v, err=%v", cur.ActorState.PromptCache, err)
 	}
 }
+
+func TestBuildActorPromptIncludesSynchronousExecutionModel(t *testing.T) {
+	member := domain.RoomMember{
+		CharacterID: "char-1",
+		Active:      true,
+		CharacterSnapshot: domain.Character{
+			ID:   "char-1",
+			Name: "지안",
+		},
+	}
+
+	directPrompt, err := BuildActorPrompt(domain.Room{
+		ID:   "room-direct",
+		Mode: domain.RoomModeDirect,
+	}, member, nil, nil, 4000)
+	if err != nil {
+		t.Fatalf("BuildActorPrompt direct: %v", err)
+	}
+	directSys := directPrompt.Messages[0].TextContent()
+	if !strings.Contains(directSys, "synchronous, turn-based") || !strings.Contains(directSys, "nothing continues running in the background") {
+		t.Fatalf("direct prompt missing synchronous execution guidance:\n%s", directSys)
+	}
+	if strings.Contains(directSys, "Group turns are strictly sequential") {
+		t.Fatalf("direct prompt should not include group sequential rule:\n%s", directSys)
+	}
+	if strings.Contains(strings.ToLower(directSys), "cannot initiate") || strings.Contains(strings.ToLower(directSys), "proactive") {
+		t.Fatalf("prompt should not restrict proactive messaging:\n%s", directSys)
+	}
+
+	groupPrompt, err := BuildActorPrompt(domain.Room{
+		ID:   "room-group",
+		Mode: domain.RoomModeGroup,
+	}, member, nil, nil, 4000)
+	if err != nil {
+		t.Fatalf("BuildActorPrompt group: %v", err)
+	}
+	groupSys := groupPrompt.Messages[0].TextContent()
+	if !strings.Contains(groupSys, "synchronous, turn-based") || !strings.Contains(groupSys, "Group turns are strictly sequential") {
+		t.Fatalf("group prompt missing sequential group guidance:\n%s", groupSys)
+	}
+}
