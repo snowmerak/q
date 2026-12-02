@@ -89,3 +89,28 @@
     @apply bg-background text-foreground font-sans;
   }
 }
+
+.hljs {
+  --syntax-keyword: #a62651;
+  --syntax-string: #256440;
+  --syntax-literal: #845200;
+  --syntax-name: #275ca1;
+  --syntax-comment: #5c6471;
+  --syntax-removed: #a32935;
+}
+
+.dark .hljs {
+  --syntax-keyword: #f0a1c6;
+  --syntax-string: #9ed7b5;
+  --syntax-literal: #efc68f;
+  --syntax-name: #a5c8f7;
+  --syntax-comment: #a5afbe;
+  --syntax-removed: #ffa9a9;
+}
+
+.hljs :is(.hljs-keyword, .hljs-selector-tag, .hljs-meta) { color: var(--syntax-keyword); }
+.hljs :is(.hljs-string, .hljs-regexp, .hljs-addition) { color: var(--syntax-string); }
+.hljs :is(.hljs-literal, .hljs-number, .hljs-symbol) { color: var(--syntax-literal); }
+.hljs :is(.hljs-title, .hljs-type, .hljs-built_in, .hljs-attr, .hljs-attribute) { color: var(--syntax-name); }
+.hljs :is(.hljs-comment, .hljs-quote) { color: var(--syntax-comment); }
+.hljs .hljs-deletion { color: var(--syntax-removed); }

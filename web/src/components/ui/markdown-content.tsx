@@ -1,4 +1,5 @@
 import Markdown, { type Components } from "react-markdown";
+import rehypeHighlight from "rehype-highlight";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 import { cn } from "@/lib/utils";
@@ -13,7 +14,7 @@ const components: Components = {
   pre: ({ node: _node, ...props }) => (
     <pre
       {...props}
-      className="max-w-full overflow-x-auto whitespace-pre rounded-lg p-2.5 font-mono text-xs [overflow-wrap:normal] [&_code]:rounded-none [&_code]:bg-transparent [&_code]:p-0"
+      className="max-w-full overflow-x-auto whitespace-pre rounded-lg border border-border/60 bg-muted p-2.5 font-mono text-xs text-foreground [overflow-wrap:normal] [&_code]:rounded-none [&_code]:bg-transparent [&_code]:p-0"
     />
   ),
   table: ({ node: _node, ...props }) => (
@@ -43,12 +44,12 @@ export function MarkdownContent({
         "[&_table]:w-max [&_table]:min-w-full [&_table]:border-collapse",
         "[&_:is(th,td)]:max-w-[20rem] [&_:is(th,td)]:border [&_:is(th,td)]:px-2 [&_:is(th,td)]:py-1 [&_th]:font-semibold",
         tone === "inverted"
-          ? "text-primary-foreground [&_:is(pre,th,code:not(pre_*))]:bg-primary-foreground/12 [&_:is(blockquote,hr,th,td)]:border-primary-foreground/35"
-          : "text-card-foreground [&_:is(pre,th,code:not(pre_*))]:bg-muted [&_:is(blockquote,hr,th,td)]:border-border",
+          ? "text-primary-foreground [&_:is(th,code:not(pre_*))]:bg-primary-foreground/12 [&_:is(blockquote,hr,th,td)]:border-primary-foreground/35"
+          : "text-card-foreground [&_:is(th,code:not(pre_*))]:bg-muted [&_:is(blockquote,hr,th,td)]:border-border",
         className,
       )}
     >
-      <Markdown components={components} remarkPlugins={[remarkGfm, remarkBreaks]} skipHtml>
+      <Markdown components={components} rehypePlugins={[rehypeHighlight]} remarkPlugins={[remarkGfm, remarkBreaks]} skipHtml>
         {content}
       </Markdown>
     </div>

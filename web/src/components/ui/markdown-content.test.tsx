@@ -19,12 +19,13 @@ describe("MarkdownContent", () => {
     expect(html).toContain("<td>b</td>");
   });
 
-  it("renders fenced code in a horizontally scrollable block", () => {
+  it("highlights fenced code in a horizontally scrollable block", () => {
     const html = renderToStaticMarkup(
       <MarkdownContent content={'```js\nconsole.log("hi");\n```'} />,
     );
     expect(html).toMatch(/<pre class="[^"]*overflow-x-auto/);
-    expect(html).toMatch(/<code class="[^"]*language-js">console\.log\(&quot;hi&quot;\);/);
+    expect(html).toMatch(/<code class="[^"]*hljs[^"]*language-js/);
+    expect(html).toContain('<span class="hljs-string">&quot;hi&quot;</span>');
   });
 
   it("opens links in a new tab with safe attributes", () => {
