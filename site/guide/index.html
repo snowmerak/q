@@ -38,7 +38,7 @@
       })();
     </script>
     <link rel="stylesheet" href="/styles.css?v=2.2.0" />
-    <script src="/guide/guide.js?v=2.2.0" defer></script>
+    <script src="/guide/guide.js?v=20261202" defer></script>
   </head>
   <body>
     <header class="site-header">
@@ -125,7 +125,7 @@
             <a href="#characters" data-i18n="toc.characters">4. 캐릭터·페르소나 설정</a>
             <a href="#rooms" data-i18n="toc.rooms">5. 룸 운영·기억·컴팩션</a>
             <a href="#tools" data-i18n="toc.tools">6. 도구·승인·Skills·임베딩</a>
-            <a href="#mobile-storage" data-i18n="toc.mobileStorage">7. 데스크탑·모바일·스토리지</a>
+            <a href="#mobile-storage" data-i18n="toc.mobileStorage">7. 데스크톱·모바일·스토리지</a>
             <a href="#troubleshooting" data-i18n="toc.troubleshooting">8. 문제 해결</a>
           </nav>
         </details>
@@ -140,7 +140,7 @@
               <a href="#characters" data-i18n="toc.characters">4. 캐릭터·페르소나 설정</a>
               <a href="#rooms" data-i18n="toc.rooms">5. 룸 운영·기억·컴팩션</a>
               <a href="#tools" data-i18n="toc.tools">6. 도구·승인·Skills·임베딩</a>
-              <a href="#mobile-storage" data-i18n="toc.mobileStorage">7. 데스크탑·모바일·스토리지</a>
+              <a href="#mobile-storage" data-i18n="toc.mobileStorage">7. 데스크톱·모바일·스토리지</a>
               <a href="#troubleshooting" data-i18n="toc.troubleshooting">8. 문제 해결</a>
             </nav>
           </aside>
@@ -161,38 +161,24 @@
             <section class="docs-section" id="quickstart">
               <h2 data-i18n="s1.title">1. 설치 및 빠른 시작</h2>
               <p data-i18n="s1.p1">
-                Q v2는 데스크탑 앱(q-desktop)과 단일 바이너리 웹 서버(q)로 실행됩니다. 두 바이너리 모두 동일한 Go 코어와 임베드된 React 스튜디오 UI를 사용합니다.
+                운영체제에 맞는 데스크톱 앱을 받아 실행하거나, CLI 서버를 시작하고 브라우저에서 Q를 여세요. 새 데이터 디렉터리에는 편집할 수 있는 User 페르소나와 Quincy 캐릭터가 만들어집니다.
               </p>
-              <ul>
+              <p><a href="/download/" data-i18n="s1.downloadLink">설치 파일과 CLI 실행 방법 보기</a></p>
+              <h3 data-i18n="s1.codeTitle">첫 대화 설정</h3>
+              <ol>
                 <li>
-                  <strong data-i18n="s1.l1Label">데스크탑 앱</strong>:
-                  <span data-i18n="s1.l1Text">GitHub Releases에서 Windows(setup.exe / ZIP), macOS(Q.dmg), Linux(DEB/RPM)를 설치하면 트레이 상주와 로그인 자동 실행을 지원합니다.</span>
+                  <strong data-i18n="s1.l1Label">모델 제공자 연결</strong>:
+                  <span data-i18n="s1.l1Text">Settings → Providers에서 사용할 제공자를 추가하고 활성화합니다. API 방식이면 키를 준비하고, 로컬 CLI나 ACP를 쓰면 해당 에이전트를 먼저 설치하고 인증합니다.</span>
                 </li>
                 <li>
-                  <strong data-i18n="s1.l2Label">기본 주소 &amp; 데이터 경로</strong>:
-                  <span data-i18n="s1.l2Text">기본 HTTP 주소는 127.0.0.1:17070이며, 설정과 DB는 ~/.q (또는 Q_DATA_DIR 환경 변수)에 저장됩니다.</span>
+                  <strong data-i18n="s1.l2Label">기본 대화 모델 선택</strong>:
+                  <span data-i18n="s1.l2Text">Settings → Models &amp; Roles에서 Default Chat Model을 선택합니다.</span>
                 </li>
                 <li>
-                  <strong data-i18n="s1.l3Label">CLI 실행 플래그</strong>:
-                  <code>q -data-dir &lt;path&gt; -listen &lt;addr:port&gt;</code>
-                  <span data-i18n="s1.l3Text">옵션으로 격리된 데이터 디렉터리나 포트를 지정해 바로 띄울 수 있습니다.</span>
+                  <strong data-i18n="s1.l3Label">첫 대화 시작</strong>:
+                  <span data-i18n="s1.l3Text">Rooms에서 New를 눌러 Direct 방을 만듭니다. 페르소나와 캐릭터를 선택한 뒤 메시지를 보내세요. 새로 설치했다면 User와 Quincy로 시작할 수 있습니다.</span>
                 </li>
-              </ul>
-
-              <div class="code-card">
-                <div class="code-card__head">
-                  <span data-i18n="s1.codeTitle">소스 빌드 및 격리 실행 예시</span>
-                  <button type="button" class="icon-btn" style="height: 26px; font-size: 11px;" data-copy-target="guide-code-start" data-i18n="controls.copy">복사</button>
-                </div>
-                <pre><code id="guide-code-start">git clone -b v2 https://github.com/snowmerak/q.git
-cd q
-pnpm --dir web install --frozen-lockfile
-task build:q          # bin/q (임베드 UI 포함)
-task build:desktop    # bin/q-desktop
-
-# 선택: 별도 포트/디렉터리로 실행
-./bin/q -data-dir ~/.q -listen 127.0.0.1:17070</code></pre>
-              </div>
+              </ol>
             </section>
 
             <!-- 2. Providers & Roles -->
@@ -240,7 +226,7 @@ task build:desktop    # bin/q-desktop
             <section class="docs-section" id="acp">
               <h2 data-i18n="s3.title">3. ACP(Agent Client Protocol) v1 에이전트 연동</h2>
               <p data-i18n="s3.p1">
-                Q v2는 외부 의존성 없는 내장 ACP v1 stdio 클라이언트를 통해 로컬 에이전트 프로세스를 직접 실행하고, 모델/추론 강도(thought_level)/모드 디스커버리와 스트리밍·멀티턴 세션 재사용을 지원합니다.
+                ACP는 Agent Client Protocol의 약자입니다. Q는 설치된 에이전트를 로컬 프로세스로 실행해 표준 입출력으로 연결합니다. 지원하는 모델과 모드는 에이전트가 알려주는 목록에서 확인할 수 있습니다.
               </p>
 
               <h3 data-i18n="s3.hPresets">지원 프리셋 한눈에 보기</h3>
@@ -257,12 +243,12 @@ task build:desktop    # bin/q-desktop
                     <tr>
                       <td><span class="ui-pill">AGY ACP</span></td>
                       <td><code>agy</code> / <code>["acp"]</code></td>
-                      <td data-i18n="s3.rAgy">Antigravity CLI가 설치·인증되어 있어야 합니다. 모델 8종과 모드(default, accept-edits, auto, plan) 및 추론 강도를 자동 발견합니다.</td>
+                      <td data-i18n="s3.rAgy">Antigravity CLI를 설치하고 인증한 뒤 사용합니다. 모델과 모드 목록은 CLI가 제공하는 항목에 따라 달라집니다.</td>
                     </tr>
                     <tr>
                       <td><span class="ui-pill">Codex ACP</span></td>
                       <td><code>npx</code> / <code>["-y", "@agentclientprotocol/codex-acp"]</code></td>
-                      <td data-i18n="s3.rCodex">공식 Codex App Server ACP 래퍼입니다. 최초 npx 캐싱을 위해 Init Timeout 60s가 기본 적용되며, npm i -g @agentclientprotocol/codex-acp 후 command를 codex-acp로 바꾸면 더 빠르게 기동합니다.</td>
+                      <td data-i18n="s3.rCodex">이 프리셋은 npx로 Codex ACP 어댑터를 시작합니다. Node.js와 npx가 필요하며, 첫 실행에는 패키지 다운로드 시간이 걸릴 수 있습니다. 초기화 제한 시간의 기본 예시는 60초입니다.</td>
                     </tr>
                     <tr>
                       <td><span class="ui-pill">Grok ACP</span></td>
@@ -282,7 +268,7 @@ task build:desktop    # bin/q-desktop
               <ul>
                 <li>
                   <strong>inherit</strong>:
-                  <span data-i18n="s3.permInherit">룸/캐릭터의 실효 승인 정책을 따릅니다. Q 승인 정책이 bypass 또는 auto-detection이면 에이전트의 session/request_permission 요청을 허용하고, request이면 거부로 매핑합니다.</span>
+                  <span data-i18n="s3.permInherit">Q의 승인 정책을 상속합니다. bypass는 에이전트의 권한 요청을 허용하고, auto-detection은 read, search, fetch, think 종류만 자동 허용합니다. request는 ACP 권한 요청을 거부합니다.</span>
                 </li>
                 <li>
                   <strong>allow / reject</strong>:
@@ -291,15 +277,15 @@ task build:desktop    # bin/q-desktop
               </ul>
 
               <div class="docs-callout">
-                <div class="docs-callout__title" data-i18n="s3.calloutTitle">참고: ACP 에이전트의 도구 실행 경계</div>
+                <div class="docs-callout__title" data-i18n="s3.calloutTitle">ACP 에이전트의 도구 실행</div>
                 <p data-i18n="s3.calloutBody">
-                  ACP 모델은 Q에 tool_calling: false로 등록되므로, 턴 도중 도구 호출과 생각 과정은 외부 ACP 에이전트 자체 런타임에서 처리되고 Q의 대화 타임라인에는 사고/활동 델타로 표시됩니다.
+                  ACP 에이전트는 자체 도구를 실행하고 결과를 Q 타임라인에 활동으로 보냅니다. 에이전트 권한 요청은 위 정책으로 처리되며, Q의 내장 도구 승인 카드와는 별도로 동작합니다.
                 </p>
               </div>
 
               <div class="code-card">
                 <div class="code-card__head">
-                  <span data-i18n="s3.codeTitle">~/.q/config.json 내 ACP 프로바이더 설정 예시</span>
+                  <span data-i18n="s3.codeTitle">llm.providers에 추가하는 ACP 제공자 예시</span>
                   <button type="button" class="icon-btn" style="height: 26px; font-size: 11px;" data-copy-target="guide-code-acp" data-i18n="controls.copy">복사</button>
                 </div>
                 <pre><code id="guide-code-acp">{
@@ -311,9 +297,7 @@ task build:desktop    # bin/q-desktop
     "command": "npx",
     "args": ["-y", "@agentclientprotocol/codex-acp"],
     "permission_policy": "inherit",
-    "init_timeout": "60s",
-    "working_directory": "C:/Projects/workspace",
-    "mode": "read-only"
+    "init_timeout": "60s"
   }
 }</code></pre>
               </div>
@@ -395,7 +379,7 @@ task build:desktop    # bin/q-desktop
 
             <!-- 7. Desktop, Mobile Web & Storage -->
             <section class="docs-section" id="mobile-storage">
-              <h2 data-i18n="s7.title">7. 데스크탑 트레이 · 모바일 웹 · 스토리지</h2>
+              <h2 data-i18n="s7.title">7. 데스크톱 트레이 · 모바일 웹 · 스토리지</h2>
               <p data-i18n="s7.p1">
                 Settings → Storage &amp; Server 탭에서 데이터베이스·검색·블롭 스토리지 백엔드와 모바일 웹 리스너를 구성합니다.
               </p>
@@ -406,11 +390,11 @@ task build:desktop    # bin/q-desktop
                 </li>
                 <li>
                   <strong data-i18n="s7.l2Label">모바일 전용 웹 호스팅(mobile_web)</strong>:
-                  <span data-i18n="s7.l2Text">활성화하면 기본 17071 포트(Listen IP 0.0.0.0 설정 시 LAN/VPN 접속 가능)로 Rooms UI만 노출해 모바일 기기에서 안전하게 대화를 이어갈 수 있습니다.</span>
+                  <span data-i18n="s7.l2Text">Settings → Storage &amp; Server에서 Mobile Web Server를 켜면 Rooms에 접속할 수 있습니다. 기본 포트는 17071이며 접속 주소는 Reachable Mobile Web URLs에 표시됩니다. 룸과 승인 기능에 로그인 없이 접근할 수 있으니 신뢰하는 LAN이나 VPN에서만 사용하세요.</span>
                 </li>
                 <li>
                   <strong data-i18n="s7.l3Label">로그인 자동 실행(start_at_login)</strong>:
-                  <span data-i18n="s7.l3Text">데스크탑 앱의 -start-hidden 트레이 실행과 연동되어 백그라운드에서 바로 준비 상태를 유지합니다.</span>
+                  <span data-i18n="s7.l3Text">데스크톱 앱은 로그인 시 트레이에서 실행되도록 설정할 수 있습니다. 기본 자동 설정은 모바일 웹 활성화 여부를 따릅니다.</span>
                 </li>
               </ul>
             </section>

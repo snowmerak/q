@@ -3,16 +3,16 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Q — Character-Chat-First AI Platform</title>
+    <title>Q v2 — 로컬 캐릭터 채팅</title>
     <meta
       name="description"
-      content="Q v2 — 1:1·그룹 캐릭터 룸 대화, 공유 가치관·장기기억, 승인 게이트 내장 도구, ACP 에이전트 연동, 데스크탑 앱과 내장 모바일 웹 호스팅을 하나로 제공하는 AI 플랫폼."
+      content="Q v2는 내 컴퓨터에서 실행되는 캐릭터 채팅 앱입니다. 1:1과 그룹 대화, 장기 기억, 도구 승인, ACP 에이전트 연결을 지원합니다."
     />
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="Q — Character-Chat-First AI Platform" />
+    <meta property="og:title" content="Q v2 — 로컬 캐릭터 채팅" />
     <meta
       property="og:description"
-      content="캐릭터 봇 대화 감각을 유지하면서 실제 작업까지 수행하는 로컬 우선 AI 스튜디오 · 데스크탑 & 모바일 웹."
+      content="모델을 연결해 캐릭터와 대화하고, 같은 방에서 기억과 도구를 사용하세요."
     />
     <meta property="og:url" content="https://q.saturday.ne.kr/" />
     <link rel="canonical" href="https://q.saturday.ne.kr/" />
@@ -38,7 +38,7 @@
       })();
     </script>
     <link rel="stylesheet" href="/styles.css?v=2.2.0" />
-    <script src="/app.js?v=2.2.0" defer></script>
+    <script src="/app.js?v=20261202" defer></script>
   </head>
   <body>
     <header class="site-header">
@@ -121,16 +121,15 @@
           <div class="hero__copy">
             <span class="badge badge--primary">
               <span class="badge__dot" aria-hidden="true"></span>
-              <span data-i18n="hero.badge">로컬 우선 · 데스크탑 &amp; 내장 모바일 웹</span>
+              <span data-i18n="hero.badge">로컬 우선 · 데스크톱과 모바일 웹</span>
             </span>
 
             <h1 class="hero__title" data-i18n="hero.title">
-              캐릭터 대화로 이어지는 자율 작업 스튜디오
+              캐릭터 대화와 작업을 한 방에서
             </h1>
 
             <p class="hero__lead" data-i18n="hero.lead">
-              Q v2는 1:1·멀티캐릭터 채팅 룸의 자연스러운 대화 경험 위에 장기 기억, 공유 가치관,
-              승인 게이트 기반 내장 도구, 데스크탑 트레이 자동 실행과 모바일 전용 웹 호스팅을 하나로 결합합니다.
+              Q v2는 내 컴퓨터에서 실행되는 캐릭터 채팅 앱입니다. 모델을 연결해 1:1이나 그룹으로 대화하고, 이전 대화의 기억을 이어가며, 승인 정책에 따라 도구를 사용할 수 있습니다.
             </p>
 
             <div class="hero__actions">
@@ -138,7 +137,7 @@
                 다운로드 · 빠른 시작
               </a>
               <a class="btn btn--outline" href="/guide/" data-i18n="hero.ctaGuide">
-                매뉴얼 · ACP 가이드
+                사용 가이드
               </a>
               <a
                 class="btn btn--outline"
@@ -152,7 +151,7 @@
             </div>
 
             <div class="hero__chips">
-              <span class="badge badge--secondary" data-i18n="hero.chip1">Go 코어 + Wails v3 데스크탑</span>
+              <span class="badge badge--secondary" data-i18n="hero.chip1">Go 코어 + Wails v3 데스크톱</span>
               <span class="badge badge--secondary" data-i18n="hero.chip2">SQLite · PostgreSQL · MySQL</span>
               <span class="badge badge--secondary" data-i18n="hero.chip3">Bleve+HNSW · OpenSearch</span>
             </div>
@@ -302,9 +301,9 @@
       <section class="section" id="features">
         <div class="container">
           <div class="section__head">
-            <h2 class="section__title" data-i18n="features.title">캐릭터성과 실행력을 동시에 설계한 구조</h2>
+            <h2 class="section__title" data-i18n="features.title">Q로 할 수 있는 일</h2>
             <p class="section__lead" data-i18n="features.lead">
-              단순한 챗봇 UI가 아니라, 영속 기억과 가치관을 유지한 채 실제 파일·셸·브라우저·MCP·ACP 에이전트를 다루는 통합 런타임입니다.
+              캐릭터와 대화하고, 필요한 경우 같은 룸에서 도구를 사용해 작업을 이어갈 수 있습니다.
             </p>
           </div>
 
@@ -313,9 +312,9 @@
               <div class="card__icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
               </div>
-              <h3 class="card__title" data-i18n="features.f1Title">1:1 및 멀티캐릭터 룸</h3>
+              <h3 class="card__title" data-i18n="features.f1Title">1:1과 그룹 대화</h3>
               <p class="card__body" data-i18n="features.f1Body">
-                채팅 버블 기반 대화, 실시간 끼어들기·중단(Intercept), observedBy 기반 발화 인지 분리, Decisions 기반 그룹 턴 스케줄링을 지원합니다.
+                캐릭터 한 명과 대화하거나 여러 캐릭터를 같은 룸에 초대할 수 있습니다. 응답 도중 끼어들거나 생성을 멈출 수도 있습니다.
               </p>
             </article>
 
@@ -323,9 +322,9 @@
               <div class="card__icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a7 7 0 0 0-7 7c0 3 2 5 3 6v3a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2v-3c1-1 3-3 3-6a7 7 0 0 0-7-7Z"></path></svg>
               </div>
-              <h3 class="card__title" data-i18n="features.f2Title">캐릭터 단위 가치관 · 기억</h3>
+              <h3 class="card__title" data-i18n="features.f2Title">캐릭터의 가치관과 장기 기억</h3>
               <p class="card__body" data-i18n="features.f2Body">
-                가치관(Values)은 캐릭터 단위로 공유·병합(Rebase)되고, 감정(Self Affect)과 관계 신뢰도는 룸별로 독립 축적되며 접두사 캐시를 유지합니다.
+                캐릭터는 이전 대화의 기억을 활용할 수 있습니다. 가치관은 같은 캐릭터를 쓰는 룸에 공유되고, 감정과 관계 상태는 룸마다 따로 쌓입니다.
               </p>
             </article>
 
@@ -333,9 +332,9 @@
               <div class="card__icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"></path></svg>
               </div>
-              <h3 class="card__title" data-i18n="features.f3Title">내장 도구 &amp; 승인 게이트</h3>
+              <h3 class="card__title" data-i18n="features.f3Title">도구와 승인 정책</h3>
               <p class="card__body" data-i18n="features.f3Body">
-                파일·셸(Working Directory 탐색 팝업 지원)·지식 아카이브·Loom 아티팩트·Skills·CDP 브라우저·MCP 도구를 bypass / auto-detection / request 정책으로 제어합니다.
+                파일, 셸, 브라우저, 지식 아카이브 등 Q의 도구를 대화 중에 사용할 수 있습니다. 룸이나 캐릭터 설정에서 사용자 승인을 요청할 조건을 정합니다.
               </p>
             </article>
 
@@ -343,9 +342,9 @@
               <div class="card__icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="2" width="14" height="20" rx="2"></rect><line x1="12" y1="18" x2="12.01" y2="18"></line></svg>
               </div>
-              <h3 class="card__title" data-i18n="features.f4Title">데스크탑 앱 &amp; 모바일 웹 호스팅</h3>
+              <h3 class="card__title" data-i18n="features.f4Title">데스크톱과 모바일 웹</h3>
               <p class="card__body" data-i18n="features.f4Body">
-                Wails v3 트레이 데스크탑 앱 안에서 Listen IP·Port·On/Off를 재시작 없이 전환하며, 모바일 리스너는 Rooms 전용 UI만 안전하게 노출하고 부팅 자동 실행과 연동됩니다.
+                데스크톱 앱을 시스템 트레이에서 실행할 수 있습니다. 모바일 웹을 켜면 신뢰하는 네트워크의 휴대폰 브라우저에서 룸을 열 수 있습니다.
               </p>
             </article>
 
@@ -363,9 +362,9 @@
               <div class="card__icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>
               </div>
-              <h3 class="card__title" data-i18n="features.f6Title">ACP 에이전트 &amp; 통합 CLI</h3>
+              <h3 class="card__title" data-i18n="features.f6Title">ACP 에이전트 연결</h3>
               <p class="card__body" data-i18n="features.f6Body">
-                AGY · Codex · Grok 등 ACP v1 stdio 에이전트를 캐릭터/룸에 직접 연결하고, 웹 자산이 임베드된 q·q-desktop과 독립 llm-provider·cdp-q-driver CLI를 함께 제공합니다.
+                Codex, Antigravity, Grok 같은 ACP 에이전트를 모델 제공자로 등록할 수 있습니다. 등록한 에이전트의 모델을 캐릭터나 룸에서 선택하세요.
               </p>
             </article>
           </div>

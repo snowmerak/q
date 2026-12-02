@@ -38,7 +38,7 @@
       })();
     </script>
     <link rel="stylesheet" href="/styles.css?v=2.2.0" />
-    <script src="/app.js?v=2.2.0" defer></script>
+    <script src="/app.js?v=20261202" defer></script>
   </head>
   <body>
     <header class="site-header">
@@ -123,10 +123,10 @@
           </span>
           <h1 class="page-hero__title" data-i18n="arch.title">단일 인스턴스 인프로세스 아키텍처</h1>
           <p class="page-hero__lead" data-i18n="arch.lead">
-            동일한 Go 코어(pkg/app)를 CLI 서버와 Wails v3 데스크탑 셸이 공유하고, 설정 변경과 스토리지 색인을 즉시 반영합니다.
+            CLI 서버와 Wails v3 데스크톱 앱은 같은 Go 코어(pkg/app)를 사용합니다. 대화와 턴 상태는 관계형 DB에 저장되고, 검색 인덱스는 백그라운드에서 갱신됩니다.
           </p>
           <div class="page-hero__actions">
-            <a class="btn btn--primary btn--sm" href="/guide/" data-i18n="hero.ctaGuide">매뉴얼 · ACP 가이드</a>
+            <a class="btn btn--primary btn--sm" href="/guide/" data-i18n="hero.ctaGuide">사용 가이드</a>
             <a
               class="btn btn--outline btn--sm"
               href="https://github.com/snowmerak/q/tree/v2/docs"
@@ -145,7 +145,7 @@
           <div class="section__head">
             <h2 class="section__title" data-i18n="archPage.flowTitle">턴 실행 및 데이터 흐름</h2>
             <p class="section__lead" data-i18n="archPage.flowLead">
-              사용자 메시지 입력부터 기억 회상, 도구/ACP 실행, 아웃박스 비동기 반영까지의 4단계 파이프라인입니다.
+              사용자 입력으로부터 컨텍스트를 조립하고 도구를 실행한 뒤, 응답을 저장하고 검색에 반영합니다.
             </p>
           </div>
 
@@ -158,17 +158,17 @@
             <div class="step-card">
               <span class="step-card__num">02</span>
               <div class="step-card__name" data-i18n="arch.s2Title">Tool &amp; Approval</div>
-              <div class="step-card__desc" data-i18n="arch.s2Desc">Decisions 위험도 판정으로 필요 시에만 사용자 승인과 질문을 요청합니다.</div>
+              <div class="step-card__desc" data-i18n="arch.s2Desc">내장 도구는 설정된 승인 정책을 따릅니다. 자동 감지 모드에서는 Decisions가 승인 필요 여부를 판단합니다.</div>
             </div>
             <div class="step-card">
               <span class="step-card__num">03</span>
               <div class="step-card__name" data-i18n="arch.s3Title">State &amp; Outbox</div>
-              <div class="step-card__desc" data-i18n="arch.s3Desc">RDB 트랜잭션 커밋 후 아웃박스 워커가 검색·벡터 색인과 가치관 갱신을 비동기로 처리합니다.</div>
+              <div class="step-card__desc" data-i18n="arch.s3Desc">대화 기록과 검색 갱신 내역을 DB에 저장합니다. Outbox 워커는 검색 인덱스를 갱신합니다.</div>
             </div>
             <div class="step-card">
               <span class="step-card__num">04</span>
-              <div class="step-card__name" data-i18n="arch.s4Title">Desktop &amp; Mobile Web</div>
-              <div class="step-card__desc" data-i18n="arch.s4Desc">트레이 데스크탑 앱이 부팅 시 자동 실행되며 설정된 IP·포트로 모바일 Rooms 웹을 즉시 서빙합니다.</div>
+              <div class="step-card__name" data-i18n="arch.s4Title">응답 스트리밍과 후속 처리</div>
+              <div class="step-card__desc" data-i18n="arch.s4Desc">웹 UI는 SSE로 응답과 도구 상태를 받습니다. 확정된 턴의 기억과 캐릭터 상태는 백그라운드에서 갱신됩니다.</div>
             </div>
           </div>
 
@@ -219,9 +219,9 @@
 
           <div class="arch-detail-grid">
             <article class="card">
-              <h3 class="card__title" data-i18n="archPage.d1Title">권위 RDB + 아웃박스 비동기 색인</h3>
+              <h3 class="card__title" data-i18n="archPage.d1Title">관계형 DB와 검색 인덱스</h3>
               <p class="card__body" data-i18n="archPage.d1Body">
-                모든 메시지, 승인 상태, 가치관 갱신은 SQLite · PostgreSQL · MySQL 단일 트랜잭션에 먼저 기록됩니다. 아웃박스 워커가 Bleve+HNSW 또는 OpenSearch 색인을 지연 동기화해 장애 시에도 원본 일관성을 보장합니다.
+                대화와 턴의 원본은 SQLite, PostgreSQL, MySQL 중 하나에 저장합니다. Bleve + HNSW 또는 OpenSearch는 검색용 인덱스를 유지하므로, 새 기록이 검색에 반영되기까지 시간이 걸릴 수 있습니다.
               </p>
             </article>
 
@@ -233,16 +233,16 @@
             </article>
 
             <article class="card">
-              <h3 class="card__title" data-i18n="archPage.d3Title">Decisions 승인 게이트 &amp; 모바일 경계</h3>
+              <h3 class="card__title" data-i18n="archPage.d3Title">내장 도구 승인과 모바일 웹</h3>
               <p class="card__body" data-i18n="archPage.d3Body">
-                셸·파일·CDP 브라우저 등 7개 도구군은 auto-detection 시 Decisions 모델의 위험도 판정을 거쳐 사용자 승인을 요청합니다. 모바일 웹 리스너(17071)는 Rooms 전용 라우트만 노출하고 관리자·설정 API를 차단합니다.
+                Q의 내장 도구는 승인 설정에 따라 동작합니다. 선택적으로 켜는 모바일 웹은 Rooms 기능을 제공하며 설정·캐릭터 편집 화면은 차단합니다. 모바일 접속에는 신뢰하는 네트워크를 사용합니다.
               </p>
             </article>
 
             <article class="card">
               <h3 class="card__title" data-i18n="archPage.d4Title">ACP v1 Stdio 클라이언트 &amp; 세션 재사용</h3>
               <p class="card__body" data-i18n="archPage.d4Body">
-                pkg/llm/providers/acp는 외부 라이브러리 없이 AGY · Codex · Grok 등의 stdio JSON-RPC 에이전트를 실행합니다. tool_calling: false로 게이트웨이에 등록해 Q의 내장 루프와 충돌하지 않으며, LRU 세션 캐시로 2턴 이상 대화를 이어갑니다.
+                Q는 ACP v1 에이전트를 로컬 프로세스로 시작하고 표준 입출력으로 연결합니다. 에이전트가 자체 도구를 실행하며, 작업 경로와 대화 문맥이 호환되면 Q가 기존 ACP 세션을 재사용합니다.
               </p>
             </article>
           </div>

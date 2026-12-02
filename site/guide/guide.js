@@ -34,25 +34,22 @@
       "toc.characters": "4. 캐릭터·페르소나 설정",
       "toc.rooms": "5. 룸 운영·기억·컴팩션",
       "toc.tools": "6. 도구·승인·Skills·임베딩",
-      "toc.mobileStorage": "7. 데스크탑·모바일·스토리지",
+      "toc.mobileStorage": "7. 데스크톱·모바일·스토리지",
       "toc.troubleshooting": "8. 문제 해결",
       "hero.badge": "Q v2 공식 사용자 매뉴얼",
       "hero.title": "Q Studio 사용 및 ACP 에이전트 연동 가이드",
       "hero.lead":
         "설치부터 HTTP·ACP 프로바이더 연결, 캐릭터별 모델·추론 강도·ACP 모드 지정, 승인 게이트 도구 및 모바일 웹 호스팅까지 Q v2의 핵심 워크플로우를 정리합니다.",
       "s1.title": "1. 설치 및 빠른 시작",
-      "s1.p1":
-        "Q v2는 데스크탑 앱(q-desktop)과 단일 바이너리 웹 서버(q)로 실행됩니다. 두 바이너리 모두 동일한 Go 코어와 임베드된 React 스튜디오 UI를 사용합니다.",
-      "s1.l1Label": "데스크탑 앱",
-      "s1.l1Text":
-        "GitHub Releases에서 Windows(setup.exe / ZIP), macOS(Q.dmg), Linux(DEB/RPM)를 설치하면 트레이 상주와 로그인 자동 실행을 지원합니다.",
-      "s1.l2Label": "기본 주소 & 데이터 경로",
-      "s1.l2Text":
-        "기본 HTTP 주소는 127.0.0.1:17070이며, 설정과 DB는 ~/.q (또는 Q_DATA_DIR 환경 변수)에 저장됩니다.",
-      "s1.l3Label": "CLI 실행 플래그",
-      "s1.l3Text":
-        "옵션으로 격리된 데이터 디렉터리나 포트를 지정해 바로 띄울 수 있습니다.",
-      "s1.codeTitle": "소스 빌드 및 격리 실행 예시",
+      "s1.p1": "운영체제에 맞는 데스크톱 앱을 받아 실행하거나, CLI 서버를 시작하고 브라우저에서 Q를 여세요. 새 데이터 디렉터리에는 편집할 수 있는 User 페르소나와 Quincy 캐릭터가 만들어집니다.",
+      "s1.l1Label": "모델 제공자 연결",
+      "s1.l1Text": "Settings → Providers에서 사용할 제공자를 추가하고 활성화합니다. API 방식이면 키를 준비하고, 로컬 CLI나 ACP를 쓰면 해당 에이전트를 먼저 설치하고 인증합니다.",
+      "s1.l2Label": "기본 대화 모델 선택",
+      "s1.l2Text": "Settings → Models & Roles에서 Default Chat Model을 선택합니다.",
+      "s1.l3Label": "첫 대화 시작",
+      "s1.l3Text": "Rooms에서 New를 눌러 Direct 방을 만듭니다. 페르소나와 캐릭터를 선택한 뒤 메시지를 보내세요. 새로 설치했다면 User와 Quincy로 시작할 수 있습니다.",
+      "s1.codeTitle": "첫 대화 설정",
+      "s1.downloadLink": "설치 파일과 CLI 실행 방법 보기",
       "s2.title": "2. 프로바이더 & 역할(Roles) 구성",
       "s2.p1":
         "좌측 내비게이션에서 Settings → Providers 탭을 열면 프리셋 버튼으로 업스트림 API, 로컬 CLI, ACP 에이전트를 등록하고 자동 저장(핫 리로드)할 수 있습니다.",
@@ -71,30 +68,25 @@
       "s2.p2":
         "저장 후 Models & Roles 탭에서 발견된 모델(prefix/model 형식)과 ACP 배지·지원 추론 강도를 확인하고, 전역 기본 역할(Chat, Memory, Recall Planner, Decisions)에 모델을 배정합니다.",
       "s3.title": "3. ACP(Agent Client Protocol) v1 에이전트 연동",
-      "s3.p1":
-        "Q v2는 외부 의존성 없는 내장 ACP v1 stdio 클라이언트를 통해 로컬 에이전트 프로세스를 직접 실행하고, 모델/추론 강도(thought_level)/모드 디스커버리와 스트리밍·멀티턴 세션 재사용을 지원합니다.",
+      "s3.p1": "ACP는 Agent Client Protocol의 약자입니다. Q는 설치된 에이전트를 로컬 프로세스로 실행해 표준 입출력으로 연결합니다. 지원하는 모델과 모드는 에이전트가 알려주는 목록에서 확인할 수 있습니다.",
       "s3.hPresets": "지원 프리셋 한눈에 보기",
       "s3.thPreset": "프리셋",
       "s3.thCmd": "기본 Command & Args",
       "s3.thNotes": "사전 조건 및 특징",
-      "s3.rAgy":
-        "Antigravity CLI가 설치·인증되어 있어야 합니다. 모델 8종과 모드(default, accept-edits, auto, plan) 및 추론 강도를 자동 발견합니다.",
-      "s3.rCodex":
-        "공식 Codex App Server ACP 래퍼입니다. 최초 npx 캐싱을 위해 Init Timeout 60s가 기본 적용되며, npm i -g @agentclientprotocol/codex-acp 후 command를 codex-acp로 바꾸면 더 빠르게 기동합니다.",
+      "s3.rAgy": "Antigravity CLI를 설치하고 인증한 뒤 사용합니다. 모델과 모드 목록은 CLI가 제공하는 항목에 따라 달라집니다.",
+      "s3.rCodex": "이 프리셋은 npx로 Codex ACP 어댑터를 시작합니다. Node.js와 npx가 필요하며, 첫 실행에는 패키지 다운로드 시간이 걸릴 수 있습니다. 초기화 제한 시간의 기본 예시는 60초입니다.",
       "s3.rGrok":
         "터미널에서 미리 grok 로그인(인증 세션 생성)이 완료되어 있어야 session/new가 성공합니다.",
       "s3.rCustomCmd": "사용자 지정 커맨드",
       "s3.rCustom":
         "ACP v1 stdio JSON-RPC를 지원하는 임의의 바이너리, 인자, 환경 변수(KEY=VALUE), 작업 디렉터리를 지정합니다.",
       "s3.hPerm": "권한 정책(Permission Policy) 및 실행 구조",
-      "s3.permInherit":
-        "룸/캐릭터의 실효 승인 정책을 따릅니다. Q 승인 정책이 bypass 또는 auto-detection이면 에이전트의 session/request_permission 요청을 허용하고, request이면 거부로 매핑합니다.",
+      "s3.permInherit": "Q의 승인 정책을 상속합니다. bypass는 에이전트의 권한 요청을 허용하고, auto-detection은 read, search, fetch, think 종류만 자동 허용합니다. request는 ACP 권한 요청을 거부합니다.",
       "s3.permForce":
         "프로바이더 단위로 에이전트의 권한 요청을 일괄 허용하거나 일괄 거부합니다.",
-      "s3.calloutTitle": "참고: ACP 에이전트의 도구 실행 경계",
-      "s3.calloutBody":
-        "ACP 모델은 Q에 tool_calling: false로 등록되므로, 턴 도중 도구 호출과 생각 과정은 외부 ACP 에이전트 자체 런타임에서 처리되고 Q의 대화 타임라인에는 사고/활동 델타로 표시됩니다.",
-      "s3.codeTitle": "~/.q/config.json 내 ACP 프로바이더 설정 예시",
+      "s3.calloutTitle": "ACP 에이전트의 도구 실행",
+      "s3.calloutBody": "ACP 에이전트는 자체 도구를 실행하고 결과를 Q 타임라인에 활동으로 보냅니다. 에이전트 권한 요청은 위 정책으로 처리되며, Q의 내장 도구 승인 카드와는 별도로 동작합니다.",
+      "s3.codeTitle": "llm.providers에 추가하는 ACP 제공자 예시",
       "s4.title": "4. 캐릭터 & 페르소나 설정",
       "s4.p1":
         "Characters 화면에서는 사용자 페르소나(User Personas)와 AI 캐릭터를 관리하고, 캐릭터별로 대화 모델과 ACP 옵션을 직접 연결할 수 있습니다.",
@@ -137,18 +129,16 @@
       "s6.l4Label": "Embeddings 탭",
       "s6.l4Text":
         "등록된 OpenAI 호환 프로바이더(provider_id)를 재사용하거나 별도 /embeddings 엔드포인트를 연결해 Bleve+HNSW 하이브리드 회상을 활성화합니다.",
-      "s7.title": "7. 데스크탑 트레이 · 모바일 웹 · 스토리지",
+      "s7.title": "7. 데스크톱 트레이 · 모바일 웹 · 스토리지",
       "s7.p1":
         "Settings → Storage & Server 탭에서 데이터베이스·검색·블롭 스토리지 백엔드와 모바일 웹 리스너를 구성합니다.",
       "s7.l1Label": "조합 가능한 백엔드",
       "s7.l1Text":
         "RDB(SQLite, PostgreSQL, MySQL), 검색(Bleve+HNSW, OpenSearch), Blob(Local, S3)을 조합해 저장할 수 있습니다.",
       "s7.l2Label": "모바일 전용 웹 호스팅(mobile_web)",
-      "s7.l2Text":
-        "활성화하면 기본 17071 포트(Listen IP 0.0.0.0 설정 시 LAN/VPN 접속 가능)로 Rooms UI만 노출해 모바일 기기에서 안전하게 대화를 이어갈 수 있습니다.",
+      "s7.l2Text": "Settings → Storage & Server에서 Mobile Web Server를 켜면 Rooms에 접속할 수 있습니다. 기본 포트는 17071이며 접속 주소는 Reachable Mobile Web URLs에 표시됩니다. 룸과 승인 기능에 로그인 없이 접근할 수 있으니 신뢰하는 LAN이나 VPN에서만 사용하세요.",
       "s7.l3Label": "로그인 자동 실행(start_at_login)",
-      "s7.l3Text":
-        "데스크탑 앱의 -start-hidden 트레이 실행과 연동되어 백그라운드에서 바로 준비 상태를 유지합니다.",
+      "s7.l3Text": "데스크톱 앱은 로그인 시 트레이에서 실행되도록 설정할 수 있습니다. 기본 자동 설정은 모바일 웹 활성화 여부를 따릅니다.",
       "s8.title": "8. 문제 해결 (Troubleshooting)",
       "s8.l1Label": "Codex ACP 첫 실행 타임아웃",
       "s8.l1Text":
@@ -190,18 +180,15 @@
       "hero.lead":
         "Walk through installation, HTTP & ACP provider setup, per-character model/reasoning/ACP mode bindings, approval-gated tools, and built-in mobile web hosting.",
       "s1.title": "1. Installation & Quick Start",
-      "s1.p1":
-        "Q v2 runs either as a Wails desktop tray app (q-desktop) or a standalone CLI server (q). Both binaries embed the same Go core and React Studio UI.",
-      "s1.l1Label": "Desktop App",
-      "s1.l1Text":
-        "Install Windows (setup.exe / ZIP), macOS (Q.dmg), or Linux (DEB / RPM) builds from GitHub Releases for system tray hosting and launch-at-login support.",
-      "s1.l2Label": "Default Endpoint & Data Dir",
-      "s1.l2Text":
-        "Listens on 127.0.0.1:17070 by default and stores config.json plus databases under ~/.q (or Q_DATA_DIR).",
-      "s1.l3Label": "CLI Flags",
-      "s1.l3Text":
-        "override the data directory or listen address for isolated environments.",
-      "s1.codeTitle": "Build from source & run isolated",
+      "s1.p1": "Start the desktop app, or start the CLI server and open Q in a browser. A fresh data directory comes with an editable User persona and a character named Quincy.",
+      "s1.l1Label": "Connect a provider",
+      "s1.l1Text": "In Settings → Providers, add and enable a provider. Have the API key ready if required. For a local CLI or ACP provider, install and authenticate the agent first.",
+      "s1.l2Label": "Choose a chat model",
+      "s1.l2Text": "In Settings → Models & Roles, choose a Default Chat Model.",
+      "s1.l3Label": "Start your first chat",
+      "s1.l3Text": "In Rooms, select New and create a Direct room. Pick a persona and a character, then send a message. On a fresh installation, start with User and Quincy.",
+      "s1.codeTitle": "Set up your first chat",
+      "s1.downloadLink": "Find downloads and CLI commands",
       "s2.title": "2. Providers & Role Mapping",
       "s2.p1":
         "Open Settings → Providers in the left rail to add upstream HTTP APIs, local CLIs, or ACP agents using quick presets with live autosave and hot-reload.",
@@ -220,30 +207,25 @@
       "s2.p2":
         "After saving, inspect Models & Roles for discovered prefix/model IDs, ACP badges, and supported reasoning efforts, then assign global defaults for Chat, Memory, Recall Planner, and Decisions.",
       "s3.title": "3. ACP (Agent Client Protocol) v1 Integration",
-      "s3.p1":
-        "Q v2 includes a zero-dependency ACP v1 stdio client that discovers models, thought_level reasoning efforts, and agent modes while streaming thoughts/tool activity and reusing sessions across turns.",
+      "s3.p1": "ACP stands for Agent Client Protocol. Q starts the installed agent as a local process and connects over standard input and output. Available models and modes depend on what the agent reports.",
       "s3.hPresets": "Built-in ACP Presets",
       "s3.thPreset": "Preset",
       "s3.thCmd": "Default Command & Args",
       "s3.thNotes": "Prerequisites & Behavior",
-      "s3.rAgy":
-        "Requires an installed and authenticated Antigravity CLI. Automatically discovers 8 models, modes (default, accept-edits, auto, plan), and per-model effort levels.",
-      "s3.rCodex":
-        "Uses the official @agentclientprotocol/codex-acp wrapper with Init Timeout 60s for first-run npx caching. For faster cold starts, run npm i -g @agentclientprotocol/codex-acp and set command to codex-acp.",
+      "s3.rAgy": "Install and authenticate the Antigravity CLI first. Model and mode lists depend on what your CLI reports.",
+      "s3.rCodex": "This preset starts the Codex ACP adapter through npx. It requires Node.js and npx. The first run may download the package, and the preset allows 60 seconds for initialization.",
       "s3.rGrok":
         "Requires an active grok CLI login session in your terminal before session/new can succeed.",
       "s3.rCustomCmd": "Custom binary & args",
       "s3.rCustom":
         "Configure any stdio ACP v1 binary, comma-separated args, KEY=VALUE environment variables, working directory, fallback model, and timeout.",
       "s3.hPerm": "Permission Policy & Tool Execution Boundary",
-      "s3.permInherit":
-        "Inherits the effective approval policy of the Room/Character. bypass and auto-detection approve agent session/request_permission prompts; request maps to reject.",
+      "s3.permInherit": "Follows Q’s effective approval policy. Bypass permits agent permission requests. Auto-detection permits only read, search, fetch, and think requests. Request mode rejects ACP permission requests.",
       "s3.permForce":
         "Unconditionally allow or reject agent tool permission requests for that provider.",
-      "s3.calloutTitle": "Note: Tool execution boundary for ACP agents",
-      "s3.calloutBody":
-        "ACP models report tool_calling: false to Q's gateway so external ACP agents handle tool invocations inside their own runtime while Q surfaces their thinking and tool activity deltas in the timeline.",
-      "s3.codeTitle": "Sample ACP provider entry in ~/.q/config.json",
+      "s3.calloutTitle": "How ACP agents run tools",
+      "s3.calloutBody": "ACP agents run their own tools and report activity to Q’s timeline. The policy above handles permission requests from the agent. Q’s built-in tool approval cards apply to Q’s own tools.",
+      "s3.codeTitle": "Example ACP entry for llm.providers",
       "s4.title": "4. Characters & Personas",
       "s4.p1":
         "Use the Characters view to manage User Personas and AI characters, including per-character provider filters, models, reasoning efforts, and ACP modes.",
@@ -293,11 +275,9 @@
       "s7.l1Text":
         "Combine SQLite, PostgreSQL, or MySQL for authority with Bleve+HNSW or OpenSearch for search and Local or S3 storage for blobs.",
       "s7.l2Label": "Mobile Web Hosting (mobile_web)",
-      "s7.l2Text":
-        "Serves a Rooms-only interface (default port 17071; bind 0.0.0.0 for LAN/VPN access) without exposing admin/settings pages.",
+      "s7.l2Text": "Enable Mobile Web Server in Settings → Storage & Server to access Rooms. The default port is 17071. Use the address under Reachable Mobile Web URLs. Rooms and approvals are accessible without signing in, so use a trusted LAN or VPN.",
       "s7.l3Label": "Launch at Login (start_at_login)",
-      "s7.l3Text":
-        "Starts q-desktop minimized to the system tray (-start-hidden) so desktop and mobile endpoints are ready immediately.",
+      "s7.l3Text": "The desktop app can start in the tray at sign-in. In Automatic mode, this follows whether mobile web is enabled.",
       "s8.title": "8. Troubleshooting",
       "s8.l1Label": "Codex ACP first-run timeout",
       "s8.l1Text":
@@ -339,18 +319,15 @@
       "hero.lead":
         "インストール、HTTP・ACP プロバイダー接続、キャラクター別のモデル・推論強度・ACP モード設定、承認ゲート付きツール、モバイル Web 配信までの手順をまとめています。",
       "s1.title": "1. インストール & クイックスタート",
-      "s1.p1":
-        "Q v2 は Wails デスクトップ常駐アプリ (q-desktop) と単体 CLI サーバー (q) として動作し、同じ Go コアと React Studio UI を共有します。",
-      "s1.l1Label": "デスクトップアプリ",
-      "s1.l1Text":
-        "GitHub Releases から Windows (setup.exe / ZIP)、macOS (Q.dmg)、Linux (DEB / RPM) をインストールするとトレイ常駐とログイン時自動起動に対応します。",
-      "s1.l2Label": "既定ポート & データ保存先",
-      "s1.l2Text":
-        "標準の待受アドレスは 127.0.0.1:17070、設定と DB は ~/.q (または Q_DATA_DIR) に保存されます。",
-      "s1.l3Label": "CLI フラグ",
-      "s1.l3Text":
-        "で作業ディレクトリや待受ポートを分けて起動できます。",
-      "s1.codeTitle": "ソースビルド & 分離起動の例",
+      "s1.p1": "デスクトップアプリを起動するか、CLI サーバーを起動してブラウザーで Q を開きます。新しいデータディレクトリには、編集できる User ペルソナと Quincy キャラクターが用意されます。",
+      "s1.l1Label": "プロバイダーを接続する",
+      "s1.l1Text": "Settings → Providers で使用するプロバイダーを追加し、有効にします。必要なら API キーを用意します。ローカル CLI や ACP の場合は、先にエージェントをインストールし認証を済ませます。",
+      "s1.l2Label": "既定のチャットモデルを選ぶ",
+      "s1.l2Text": "Settings → Models & Roles で Default Chat Model を選択します。",
+      "s1.l3Label": "最初の会話を始める",
+      "s1.l3Text": "Rooms で New を選び、Direct ルームを作成します。ペルソナとキャラクターを選んでメッセージを送ります。初回は User と Quincy ですぐに始められます。",
+      "s1.codeTitle": "最初の会話を設定する",
+      "s1.downloadLink": "ダウンロードと CLI の起動方法を見る",
       "s2.title": "2. プロバイダー & ロール (Roles) 設定",
       "s2.p1":
         "左ナビゲーションの Settings → Providers からプリセットを使って HTTP API、ローカル CLI、ACP エージェントを追加し、自動保存・ホットリロードできます。",
@@ -369,30 +346,25 @@
       "s2.p2":
         "保存後は Models & Roles タブで取得された prefix/model ID と ACP バッジ・推論強度を確認し、Chat / Memory / Recall Planner / Decisions の既定ロールを割り当てます。",
       "s3.title": "3. ACP (Agent Client Protocol) v1 連携",
-      "s3.p1":
-        "Q v2 は外部依存なしの ACP v1 stdio クライアントを内蔵しており、モデル・推論強度 (thought_level)・モードの自動取得とストリーミング・マルチターン再利用に対応します。",
+      "s3.p1": "ACP は Agent Client Protocol の略です。Q はインストール済みのエージェントをローカルプロセスとして起動し、標準入出力で接続します。利用できるモデルやモードはエージェントから取得します。",
       "s3.hPresets": "内蔵 ACP プリセット一覧",
       "s3.thPreset": "プリセット",
       "s3.thCmd": "既定 Command & Args",
       "s3.thNotes": "前提条件と特徴",
-      "s3.rAgy":
-        "Antigravity CLI のインストールと認証が必要です。8 モデル・4 モード (default, accept-edits, auto, plan) とモデル別の推論強度を自動取得します。",
-      "s3.rCodex":
-        "公式 @agentclientprotocol/codex-acp ラッパーを利用します。初回 npx キャッシュ向けに Init Timeout 60s を設定済みです。npm i -g @agentclientprotocol/codex-acp 後は command を codex-acp にすると高速起動します。",
+      "s3.rAgy": "先に Antigravity CLI をインストールし、認証を済ませます。モデルとモードの一覧は CLI が返す内容によって変わります。",
+      "s3.rCodex": "このプリセットは npx で Codex ACP アダプターを起動します。Node.js と npx が必要です。初回はパッケージの取得に時間がかかる場合があり、プリセットの初期化タイムアウトは 60 秒です。",
       "s3.rGrok":
         "あらかじめターミナルで grok CLI にログイン済みである必要があります（未ログイン時は session/new が認証エラーになります）。",
       "s3.rCustomCmd": "任意のコマンド",
       "s3.rCustom":
         "ACP v1 stdio JSON-RPC 対応のバイナリ、引数、環境変数 (KEY=VALUE)、作業ディレクトリを指定できます。",
       "s3.hPerm": "権限ポリシー (Permission Policy) と実行境界",
-      "s3.permInherit":
-        "ルーム/キャラクターの実効承認ポリシーを継承します。bypass または auto-detection の場合は session/request_permission を許可し、request の場合は拒否します。",
+      "s3.permInherit": "Q の承認ポリシーを引き継ぎます。bypass は権限リクエストを許可し、auto-detection は read、search、fetch、think のみ自動で許可します。request は ACP の権限リクエストを拒否します。",
       "s3.permForce":
         "プロバイダー単位でツール権限リクエストを常に許可または常に拒否します。",
-      "s3.calloutTitle": "補足: ACP エージェントのツール実行境界",
-      "s3.calloutBody":
-        "ACP モデルは Q に tool_calling: false として登録されるため、ツール呼び出し自体は外部 ACP エージェント側で完結し、Q のタイムラインには思考・活動デルタが表示されます。",
-      "s3.codeTitle": "~/.q/config.json の ACP プロバイダー設定例",
+      "s3.calloutTitle": "ACP エージェントのツール実行",
+      "s3.calloutBody": "ACP エージェントは独自のツールを実行し、アクティビティを Q のタイムラインに送ります。エージェントの権限リクエストは上記のポリシーで処理し、Q の承認カードは組み込みツールに適用します。",
+      "s3.codeTitle": "llm.providers に追加する ACP の設定例",
       "s4.title": "4. キャラクター & ペルソナ設定",
       "s4.p1":
         "Characters 画面ではユーザーペルソナと AI キャラクターを管理し、キャラクターごとにプロバイダー・モデル・推論強度・ACP モードを指定できます。",
@@ -442,11 +414,9 @@
       "s7.l1Text":
         "RDB（SQLite / PostgreSQL / MySQL）、検索（Bleve+HNSW / OpenSearch）、Blob（Local / S3）を自由に構成できます。",
       "s7.l2Label": "モバイル専用 Web 配信 (mobile_web)",
-      "s7.l2Text":
-        "有効化すると既定 17071 ポートで Rooms 専用 UI のみを公開し、設定画面を外部に晒さず外出先から会話できます。",
+      "s7.l2Text": "Settings → Storage & Server で Mobile Web Server を有効にすると Rooms を使えます。既定のポートは 17071 です。接続先は Reachable Mobile Web URLs で確認できます。Rooms と承認操作にはログインなしでアクセスできるため、信頼できる LAN または VPN で利用してください。",
       "s7.l3Label": "ログイン時自動起動 (start_at_login)",
-      "s7.l3Text":
-        "q-desktop の -start-hidden トレイ起動と連携し、PC 起動直後からバックグラウンドで待機します。",
+      "s7.l3Text": "デスクトップアプリはログイン時にトレイで起動できます。Automatic モードではモバイル Web の有効・無効に連動します。",
       "s8.title": "8. トラブルシューティング",
       "s8.l1Label": "Codex ACP 初回起動タイムアウト",
       "s8.l1Text":
@@ -488,18 +458,15 @@
       "hero.lead":
         "涵盖安装启动、HTTP 与 ACP 提供方配置、角色级模型/推理强度/ACP 模式绑定、审批门控工具及内置移动端网页托管的完整操作说明。",
       "s1.title": "1. 安装与快速开始",
-      "s1.p1":
-        "Q v2 支持桌面托盘应用 (q-desktop) 与独立二进制服务器 (q) 两种运行形态，两者共用同一 Go 核心与内嵌 React Studio 界面。",
-      "s1.l1Label": "桌面端应用",
-      "s1.l1Text":
-        "从 GitHub Releases 下载 Windows (setup.exe / ZIP)、macOS (Q.dmg) 或 Linux (DEB / RPM) 安装包，支持系统托盘常驻与开机自启。",
-      "s1.l2Label": "默认地址与数据目录",
-      "s1.l2Text":
-        "默认监听 127.0.0.1:17070，配置文件和数据库保存在 ~/.q（或通过 Q_DATA_DIR 环境变量指定）。",
-      "s1.l3Label": "CLI 启动参数",
-      "s1.l3Text":
-        "可指定独立的数据目录或监听端口进行隔离测试。",
-      "s1.codeTitle": "从源码构建并隔离运行示例",
+      "s1.p1": "启动桌面应用，或启动 CLI 服务后在浏览器中打开 Q。全新的数据目录会创建可编辑的 User 用户身份和 Quincy 角色。",
+      "s1.l1Label": "连接模型提供方",
+      "s1.l1Text": "在 Settings → Providers 中添加并启用提供方。使用 API 时请准备所需的密钥；使用本地 CLI 或 ACP 时，请先安装代理并完成认证。",
+      "s1.l2Label": "选择默认聊天模型",
+      "s1.l2Text": "在 Settings → Models & Roles 中选择 Default Chat Model。",
+      "s1.l3Label": "开始第一次对话",
+      "s1.l3Text": "在 Rooms 中点击 New 创建 Direct 房间。选择用户身份和角色后发送消息。全新安装可以直接选择 User 和 Quincy。",
+      "s1.codeTitle": "设置首次对话",
+      "s1.downloadLink": "查看下载与 CLI 启动方法",
       "s2.title": "2. 模型提供方与全局角色配置",
       "s2.p1":
         "在左侧导航进入 Settings → Providers，可通过预设快速添加上游 HTTP API、本地 CLI 或 ACP 智能体，并自动保存与热重载。",
@@ -518,30 +485,25 @@
       "s2.p2":
         "保存后可在 Models & Roles 中查看发现的 prefix/model 模型、ACP 标识及支持的推理强度，并为 Chat、Memory、Recall Planner、Decisions 分配默认模型。",
       "s3.title": "3. ACP (Agent Client Protocol) v1 接入",
-      "s3.p1":
-        "Q v2 内置零外部依赖的 ACP v1 stdio 客户端，可直接拉起本地智能体进程，自动发现模型、推理强度 (thought_level) 与运行模式，并支持流式输出与会话复用。",
+      "s3.p1": "ACP 是 Agent Client Protocol 的缩写。Q 将已安装的代理作为本地进程启动，并通过标准输入输出连接。可用模型和模式取决于代理报告的内容。",
       "s3.hPresets": "内置 ACP 预设一览",
       "s3.thPreset": "预设",
       "s3.thCmd": "默认 Command & Args",
       "s3.thNotes": "前置条件与说明",
-      "s3.rAgy":
-        "需已安装并登录 Antigravity CLI。自动发现 8 个模型、4 种模式 (default, accept-edits, auto, plan) 与各模型推理强度。",
-      "s3.rCodex":
-        "使用官方 @agentclientprotocol/codex-acp 适配器，默认 Init Timeout 为 60s 以兼顾首次 npx 缓存下载；若先运行 npm i -g @agentclientprotocol/codex-acp 并将 command 改为 codex-acp，启动更快。",
+      "s3.rAgy": "请先安装 Antigravity CLI 并完成认证。模型和模式列表取决于当前 CLI 报告的内容。",
+      "s3.rCodex": "此预设通过 npx 启动 Codex ACP 适配器，需要 Node.js 和 npx。首次运行可能需要下载软件包，预设的初始化超时为 60 秒。",
       "s3.rGrok":
         "需先在终端完成 grok CLI 登录，否则 session/new 会返回认证错误。",
       "s3.rCustomCmd": "自定义命令与参数",
       "s3.rCustom":
         "支持任意遵循 ACP v1 stdio JSON-RPC 的可执行文件，可配置参数、KEY=VALUE 环境变量、工作目录与超时时间。",
       "s3.hPerm": "权限策略与工具执行边界",
-      "s3.permInherit":
-        "继承房间或角色的有效审批策略：bypass 与 auto-detection 会批准 session/request_permission 请求，request 则映射为拒绝。",
+      "s3.permInherit": "继承 Q 的有效审批策略。bypass 允许代理发出的权限请求；auto-detection 只自动允许 read、search、fetch、think；request 会拒绝 ACP 权限请求。",
       "s3.permForce":
         "按提供方统一允许或拒绝所有工具权限请求。",
-      "s3.calloutTitle": "说明：ACP 智能体的工具边界",
-      "s3.calloutBody":
-        "ACP 模型向 Q 网关注册为 tool_calling: false，工具执行由外部 ACP 智能体在自身运行时中完成，Q 时间线会实时展示其思考与活动流。",
-      "s3.codeTitle": "~/.q/config.json 中的 ACP 配置示例",
+      "s3.calloutTitle": "ACP 代理如何运行工具",
+      "s3.calloutBody": "ACP 代理运行自己的工具，并将活动发送到 Q 的时间线。代理的权限请求由上述策略处理，Q 的审批卡片适用于 Q 的内置工具。",
+      "s3.codeTitle": "llm.providers 中的 ACP 条目示例",
       "s4.title": "4. 角色与人设配置",
       "s4.p1":
         "在 Characters 页面中可管理用户人设 (User Personas) 与 AI 角色，并为每个角色独立绑定提供方、模型、推理强度和 ACP 模式。",
@@ -591,11 +553,9 @@
       "s7.l1Text":
         "自由组合 RDB（SQLite / PostgreSQL / MySQL）、检索（Bleve+HNSW / OpenSearch）与 Blob（Local / S3）。",
       "s7.l2Label": "移动端专属网页 (mobile_web)",
-      "s7.l2Text":
-        "启用后仅在默认 17071 端口开放 Rooms 聊天界面，不暴露设置或管理端点，便于手机安全远程续聊。",
+      "s7.l2Text": "在 Settings → Storage & Server 中启用 Mobile Web Server，即可访问 Rooms。默认端口为 17071，访问地址见 Reachable Mobile Web URLs。无需登录即可访问 Rooms 和审批功能，请仅在可信 LAN 或 VPN 中使用。",
       "s7.l3Label": "开机自启 (start_at_login)",
-      "s7.l3Text":
-        "与 q-desktop 的 -start-hidden 托盘启动联动，登录后即可后台就绪。",
+      "s7.l3Text": "桌面应用可设为登录时在系统托盘中启动。在 Automatic 模式下，此设置随移动网页功能的开关变化。",
       "s8.title": "8. 常见问题排查",
       "s8.l1Label": "Codex ACP 首次启动超时",
       "s8.l1Text":
