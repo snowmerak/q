@@ -232,6 +232,9 @@ func (a *App) buildHealthPayload(ctx *http.Request) map[string]any {
 		"search": searchStatus,
 		"blob":   blobStatus,
 	}
+	if a.workSession != "" {
+		resp["work_session"] = a.workSession
+	}
 	if degradedReason != "" {
 		resp["reason"] = degradedReason
 	}

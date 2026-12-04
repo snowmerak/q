@@ -383,7 +383,7 @@ func isProtectedQInternal(dataDir, target string) bool {
 	}
 	top, _, _ := strings.Cut(norm, "/")
 	switch {
-	case top == "index" || top == "blobs" || top == "instance.lock" || top == "config.json":
+	case top == "index" || top == "blobs" || top == "chatgpt" || top == "browser" || top == "work-sessions" || top == "instance.lock" || top == "config.json":
 		return true
 	case strings.HasPrefix(top, "q.sqlite"):
 		return true

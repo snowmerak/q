@@ -865,60 +865,62 @@ export function StorageAndServerSection({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-border bg-background px-4 py-3">
-            <div className="space-y-1 min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <Label htmlFor="srv-start-at-login" className="text-sm font-medium">
-                  Start Q Desktop at System Login
-                </Label>
-                {desktopStatus?.managed && (
-                  <Badge variant={desktopStatus.start_at_login ? "secondary" : "outline"} className="text-[10px]">
-                    {desktopStatus.start_at_login ? "OS Registered" : "OS Off"}
-                  </Badge>
+          {!health?.work_session && (
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-border bg-background px-4 py-3">
+              <div className="space-y-1 min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Label htmlFor="srv-start-at-login" className="text-sm font-medium">
+                    Start Q Desktop at System Login
+                  </Label>
+                  {desktopStatus?.managed && (
+                    <Badge variant={desktopStatus.start_at_login ? "secondary" : "outline"} className="text-[10px]">
+                      {desktopStatus.start_at_login ? "OS Registered" : "OS Off"}
+                    </Badge>
+                  )}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {server.start_at_login === undefined
+                    ? "Automatic mode: follows Mobile Web enabled state."
+                    : server.start_at_login
+                      ? "Explicitly enabled: desktop shell launches minimized to the system tray on boot."
+                      : "Explicitly disabled: desktop shell will not auto-start on boot."}
+                </p>
+                {desktopStatus?.autostart_error && (
+                  <p className="text-xs text-destructive">
+                    Autostart registration error: {desktopStatus.autostart_error}
+                  </p>
                 )}
               </div>
-              <p className="text-xs text-muted-foreground">
-                {server.start_at_login === undefined
-                  ? "Automatic mode: follows Mobile Web enabled state."
-                  : server.start_at_login
-                    ? "Explicitly enabled: desktop shell launches minimized to the system tray on boot."
-                    : "Explicitly disabled: desktop shell will not auto-start on boot."}
-              </p>
-              {desktopStatus?.autostart_error && (
-                <p className="text-xs text-destructive">
-                  Autostart registration error: {desktopStatus.autostart_error}
-                </p>
-              )}
-            </div>
-            <div className="flex shrink-0 items-center gap-2">
-              {server.start_at_login !== undefined && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  className="h-7 px-2 text-xs"
-                  onClick={() =>
+              <div className="flex shrink-0 items-center gap-2">
+                {server.start_at_login !== undefined && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 px-2 text-xs"
+                    onClick={() =>
+                      onChange({
+                        ...cfg,
+                        server: { ...server, start_at_login: undefined },
+                      })
+                    }
+                  >
+                    Auto
+                  </Button>
+                )}
+                <Switch
+                  id="srv-start-at-login"
+                  checked={effectiveStartAtLogin}
+                  onCheckedChange={(checked) =>
                     onChange({
                       ...cfg,
-                      server: { ...server, start_at_login: undefined },
+                      server: { ...server, start_at_login: checked },
                     })
                   }
-                >
-                  Auto
-                </Button>
-              )}
-              <Switch
-                id="srv-start-at-login"
-                checked={effectiveStartAtLogin}
-                onCheckedChange={(checked) =>
-                  onChange({
-                    ...cfg,
-                    server: { ...server, start_at_login: checked },
-                  })
-                }
-              />
+                />
+              </div>
             </div>
-          </div>
+          )}
 
           {mwStatus?.error && (
             <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">

@@ -10,6 +10,12 @@ import (
 //go:embed all:dist
 var rawDistFS embed.FS
 
+//go:embed theme.css
+var themeCSS string
+
+// ThemeCSS returns the color and radius tokens shared by the web and desktop UI.
+func ThemeCSS() string { return themeCSS }
+
 // DistFS returns the embedded production frontend filesystem and true when
 // index.html has been built into web/dist. When web/dist only holds .gitkeep
 // (such as during unbuilt Go tests), it returns nil, false.

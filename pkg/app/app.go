@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -42,6 +43,7 @@ import (
 
 type Options struct {
 	DataDir        string
+	WorkSession    string
 	ListenOverride string
 	Logger         *slog.Logger
 }
@@ -99,10 +101,11 @@ func (c managedChatCompleter) Chat(ctx context.Context, req llmprovider.ChatRequ
 }
 
 type App struct {
-	dataDir    string
-	configPath string
-	listenAddr string
-	logger     *slog.Logger
+	dataDir     string
+	workSession string
+	configPath  string
+	listenAddr  string
+	logger      *slog.Logger
 
 	lock        *fsutil.InstanceLock
 	watcher     *config.Watcher
@@ -139,10 +142,12 @@ type App struct {
 	reindexRunning atomic.Bool
 	reindexWG      sync.WaitGroup
 
-	serverMu  sync.Mutex
-	listener  net.Listener
-	server    *http.Server
-	closeOnce sync.Once
+	serverMu     sync.Mutex
+	listener     net.Listener
+	server       *http.Server
+	serverCancel context.CancelFunc
+	serverClosed bool
+	closeOnce    sync.Once
 
 	applyMu sync.Mutex
 
@@ -171,7 +176,11 @@ func Open(ctx context.Context, opts Options) (*App, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	dataDir, err := config.ResolveDataDir(opts.DataDir)
+	root, err := config.ResolveDataDir(opts.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	dataDir, err := config.WorkSessionDir(root, opts.WorkSession)
 	if err != nil {
 		return nil, err
 	}
@@ -182,6 +191,9 @@ func Open(ctx context.Context, opts Options) (*App, error) {
 	logger := opts.Logger
 	if logger == nil {
 		logger = slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	}
+	if dataDir != root {
+		logger = logger.With("work_session", opts.WorkSession)
 	}
 
 	lock, err := fsutil.AcquireInstanceLock(filepath.Join(dataDir, "instance.lock"))
@@ -197,6 +209,9 @@ func Open(ctx context.Context, opts Options) (*App, error) {
 		lock:          lock,
 		reindexCtx:    reindexCtx,
 		reindexCancel: reindexCancel,
+	}
+	if dataDir != root {
+		a.workSession = opts.WorkSession
 	}
 
 	cleanupOnErr := true
@@ -399,6 +414,20 @@ func sameJSONConfig(a, b any) bool {
 	return errA == nil && errB == nil && string(ba) == string(bb)
 }
 
+func (a *App) gatewayConfig(cfg config.Config) gateway.Config {
+	result := cfg.GatewayConfig()
+	if a.workSession == "" {
+		return result
+	}
+	for i := range result.Providers {
+		provider := &result.Providers[i]
+		if strings.EqualFold(strings.TrimSpace(provider.Type), "chatgpt") && strings.TrimSpace(provider.ChatGPT.Directory) == "" {
+			provider.ChatGPT.Directory = filepath.Join(a.dataDir, "chatgpt")
+		}
+	}
+	return result
+}
+
 func (a *App) reloadProviders(ctx context.Context, cfg config.Config) {
 	a.reloadMu.Lock()
 	defer a.reloadMu.Unlock()
@@ -430,7 +459,7 @@ func (a *App) reloadProviders(ctx context.Context, cfg config.Config) {
 			}
 		}
 		if hasEnabledLLM {
-			built, err := gateway.NewContext(ctx, cfg.GatewayConfig())
+			built, err := gateway.NewContext(ctx, a.gatewayConfig(cfg))
 			if err != nil {
 				llmDegraded = fmt.Sprintf("llm: %v", err)
 				nextMG = nil
@@ -593,7 +622,18 @@ func (a *App) currentSkillEmbedder() task.SkillEmbedder {
 }
 
 func (a *App) currentBrowserControl() config.BrowserControlConfig {
-	return a.currentConfig().Tools.BrowserControl
+	cfg := a.currentConfig().Tools.BrowserControl
+	driver := cfg.Drivers["cdp-q-driver"]
+	if a.workSession != "" && driver.Command == "" && (len(driver.Args) == 0 || slices.Equal(driver.Args, []string{"cdp"})) {
+		drivers := maps.Clone(cfg.Drivers)
+		if drivers == nil {
+			drivers = make(map[string]config.BrowserDriverConfig)
+		}
+		driver.Args = []string{"cdp", "--data-dir", filepath.Join(a.dataDir, "browser")}
+		drivers["cdp-q-driver"] = driver
+		cfg.Drivers = drivers
+	}
+	return cfg
 }
 
 // Snapshot satisfies runtime.ProviderSource with the current hot-reloadable backends.
@@ -685,23 +725,36 @@ func (a *App) resolveValueModel(ctx context.Context, roomID, characterID string)
 // StartAsync binds the HTTP listener synchronously, launches the server in a
 // background goroutine tied to ctx, and returns the bound address and error channel.
 func (a *App) StartAsync(ctx context.Context) (string, <-chan error, error) {
+	a.serverMu.Lock()
+	if a.serverClosed || a.server != nil {
+		a.serverMu.Unlock()
+		return "", nil, errors.New("app: HTTP server is already started or closed")
+	}
+	if err := ctx.Err(); err != nil {
+		a.serverMu.Unlock()
+		return "", nil, err
+	}
 	ln, err := net.Listen("tcp", a.listenAddr)
 	if err != nil {
+		a.serverMu.Unlock()
 		return "", nil, fmt.Errorf("listen %s: %w", a.listenAddr, err)
 	}
+	serveCtx, cancelServe := context.WithCancel(ctx)
 	srv := &http.Server{
 		Handler:           a.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
+		BaseContext:       func(net.Listener) context.Context { return serveCtx },
 	}
 
-	a.serverMu.Lock()
 	a.listener = ln
 	a.server = srv
+	a.serverCancel = cancelServe
 	a.serverMu.Unlock()
 
 	a.mobileMu.Lock()
 	if a.mobileClosed {
 		a.mobileMu.Unlock()
+		cancelServe()
 		_ = ln.Close()
 		return "", nil, errors.New("app: closed")
 	}
@@ -711,6 +764,7 @@ func (a *App) StartAsync(ctx context.Context) (string, <-chan error, error) {
 
 	errCh := make(chan error, 1)
 	go func() {
+		defer cancelServe()
 		serveErrCh := make(chan error, 1)
 		go func() {
 			if serveErr := srv.Serve(ln); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
@@ -722,18 +776,22 @@ func (a *App) StartAsync(ctx context.Context) (string, <-chan error, error) {
 
 		select {
 		case err := <-serveErrCh:
+			cancelServe()
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			if shutdownErr := a.shutdownMobileWeb(shutdownCtx); shutdownErr != nil {
 				err = errors.Join(err, fmt.Errorf("shut down mobile web: %w", shutdownErr))
 			}
 			errCh <- err
-		case <-ctx.Done():
+		case <-serveCtx.Done():
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			_ = a.shutdownMobileWeb(shutdownCtx)
-			_ = srv.Shutdown(shutdownCtx)
-			errCh <- <-serveErrCh
+			serverErr := srv.Shutdown(shutdownCtx)
+			if serverErr != nil {
+				_ = srv.Close()
+			}
+			mobileErr := a.shutdownMobileWeb(shutdownCtx)
+			errCh <- errors.Join(<-serveErrCh, serverErr, mobileErr)
 		}
 	}()
 
@@ -830,12 +888,22 @@ func (a *App) Close(ctx context.Context) error {
 		}
 		a.serverMu.Lock()
 		srv := a.server
+		cancelServe := a.serverCancel
 		a.server = nil
+		a.serverClosed = true
 		a.serverMu.Unlock()
+		if cancelServe != nil {
+			cancelServe()
+		}
 		if srv != nil {
-			closeErr = errors.Join(closeErr, srv.Shutdown(ctx))
+			if err := srv.Shutdown(ctx); err != nil {
+				closeErr = errors.Join(closeErr, err, srv.Close())
+			}
 		}
 		closeErr = errors.Join(closeErr, a.shutdownMobileWeb(ctx))
+		if a.watcher != nil {
+			closeErr = errors.Join(closeErr, a.watcher.Close())
+		}
 		if a.engine != nil {
 			a.engine.Close()
 		}
@@ -857,9 +925,6 @@ func (a *App) Close(ctx context.Context) error {
 		a.reindexWG.Wait()
 		if a.outbox != nil {
 			a.outbox.Stop()
-		}
-		if a.watcher != nil {
-			closeErr = errors.Join(closeErr, a.watcher.Close())
 		}
 		a.providerMu.Lock()
 		mg := a.gateway

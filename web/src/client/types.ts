@@ -42,6 +42,7 @@ export interface DesktopStatus {
 }
 
 export interface HealthStatus {
+  work_session?: string;
   status: "ready" | "degraded";
   rdb: "ready" | "degraded";
   search: "ready" | "degraded";

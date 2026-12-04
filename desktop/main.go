@@ -4,21 +4,24 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"flag"
 	"fmt"
 	"net"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
-	"time"
 
-	"github.com/snowmerak/q/v2/internal/fsutil"
 	"github.com/snowmerak/q/v2/pkg/app"
 	"github.com/snowmerak/q/v2/pkg/app/config"
+	cdpcli "github.com/snowmerak/q/v2/pkg/cdp/cli"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
@@ -28,12 +31,19 @@ func main() {
 }
 
 func run(args []string) int {
+	if len(args) > 0 && args[0] == "cdp" {
+		return cdpcli.MainWithOptions(context.Background(), args[1:], os.Stdin, os.Stdout, os.Stderr, cdpcli.Options{
+			CommandPrefix: []string{"cdp"},
+		})
+	}
+
 	fs := flag.NewFlagSet("q-desktop", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	dataDir := fs.String("data-dir", "", "global q data directory override (default ~/.q or $Q_DATA_DIR)")
-	listen := fs.String("listen", "", "HTTP listen address override")
-	startHidden := fs.Bool("start-hidden", false, "start minimized to the system tray")
-	noTray := fs.Bool("no-tray", false, "disable system tray and quit directly on window close")
+	workSession := fs.String("work-session", "", "run an existing work session at launch")
+	listen := fs.String("listen", "", "HTTP listen address override for the launch session")
+	startHidden := fs.Bool("start-hidden", false, "run the launch session minimized to the system tray")
+	noTray := fs.Bool("no-tray", false, "disable the tray and quit when the work-session window closes")
 	registerAutostart := fs.Bool("register-autostart", false, "register launch-at-login and exit")
 	unregisterAutostart := fs.Bool("unregister-autostart", false, "unregister launch-at-login and exit")
 	if err := fs.Parse(args); err != nil {
@@ -41,10 +51,7 @@ func run(args []string) int {
 	}
 
 	if *registerAutostart || *unregisterAutostart {
-		wailsApp := application.New(application.Options{
-			Name:        "Q",
-			Description: "Character-chat-first AI platform",
-		})
+		wailsApp := application.New(application.Options{Name: "Q", Description: "Character-chat-first AI platform"})
 		if _, err := toggleAutostart(wailsApp.Autostart, *registerAutostart && !*unregisterAutostart); err != nil {
 			_, _ = fmt.Fprintf(os.Stderr, "q-desktop: autostart configuration failed: %v\n", err)
 			return 1
@@ -52,176 +59,211 @@ func run(args []string) int {
 		return 0
 	}
 
-	rootCtx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
-
-	instance, err := app.Open(rootCtx, app.Options{
-		DataDir:        *dataDir,
-		ListenOverride: *listen,
-	})
+	root, err := config.ResolveDataDir(*dataDir)
 	if err != nil {
-		if errors.Is(err, fsutil.ErrLocked) {
-			_, _ = fmt.Fprintln(os.Stderr, "q-desktop: another q instance is already running for this data directory")
+		_, _ = fmt.Fprintf(os.Stderr, "q-desktop: %v\n", err)
+		return 1
+	}
+	launchID := config.DefaultWorkSession
+	if *workSession != "" {
+		launchID = *workSession
+		if _, err := config.WorkSessionDir(root, launchID); err != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "q-desktop: open work session %q: %v\n", launchID, err)
 			return 1
 		}
-		_, _ = fmt.Fprintf(os.Stderr, "q-desktop: startup failed: %v\n", err)
-		return 1
 	}
-	defer func() {
-		shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancelShutdown()
-		_ = instance.Close(shutdownCtx)
-	}()
+	rootCtx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	sessions := newDesktopSessions(rootCtx, root)
+	defer sessions.close()
 
-	addr, serveErrCh, err := instance.StartAsync(rootCtx)
-	if err != nil {
-		_, _ = fmt.Fprintf(os.Stderr, "q-desktop: failed to start HTTP server: %v\n", err)
-		return 1
-	}
-
-	baseURL := formatLoopbackURL(addr)
-	iconBytes := appIconBytes()
 	var quitting atomic.Bool
-	var trayUIRunning atomic.Bool
+	var launcher *application.WebviewWindow
+	var wailsApp *application.App
+	var tray *application.SystemTray
+	var autoItem *application.MenuItem
+	var browserItem *application.MenuItem
 
-	wailsApp := application.New(application.Options{
-		Name:        "Q",
-		Description: "Character-chat-first AI platform",
-		Icon:        iconBytes,
+	showLauncher := func() {
+		application.InvokeAsync(func() {
+			if !quitting.Load() && launcher != nil {
+				focusWindow(launcher)
+			}
+		})
+	}
+	windows := make(map[*sessionRun]*application.WebviewWindow)
+	openWindow := func(id string, run *sessionRun) {
+		application.InvokeAsync(func() {
+			if quitting.Load() || sessions.running(id) != run {
+				return
+			}
+			win := windows[run]
+			if win == nil {
+				title := "Q — " + id
+				if id == config.DefaultWorkSession {
+					title = "Q — Default"
+				}
+				win = wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
+					Title: title, Width: 1280, Height: 820, MinWidth: 960, MinHeight: 640, URL: run.url,
+				})
+				win.RegisterHook(events.Common.WindowClosing, func(ev *application.WindowEvent) {
+					if !quitting.Load() && sessions.running(id) == run {
+						win.Hide()
+						ev.Cancel()
+					}
+				})
+				windows[run] = win
+			}
+			focusWindow(win)
+		})
+	}
+	sessions.onExit = func(id string, run *sessionRun) {
+		if quitting.Load() {
+			return
+		}
+		application.InvokeAsync(func() {
+			if quitting.Load() {
+				return
+			}
+			if win := windows[run]; win != nil {
+				delete(windows, run)
+				win.Close()
+			}
+			if id == config.DefaultWorkSession && sessions.running(id) == nil && autoItem != nil {
+				autoItem.SetEnabled(false)
+				browserItem.SetEnabled(false)
+				tray.SetTooltip("Q Work Sessions")
+			}
+		})
+	}
+
+	// Each data root has one launcher, including while every window is hidden in the tray.
+	lockRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		lockRoot = root
+	}
+	if runtime.GOOS == "windows" {
+		lockRoot = strings.ToLower(lockRoot)
+	}
+	rootHash := sha256.Sum256([]byte(lockRoot))
+	wailsApp = application.New(application.Options{
+		Name: "Q", Description: "Character-chat-first AI platform", Icon: appIconBytes(),
+		Assets: application.AssetOptions{Handler: launcherHandler(sessions, openWindow), DisableLogging: true},
+		SingleInstance: &application.SingleInstanceOptions{
+			UniqueID: fmt.Sprintf("io.github.snowmerak.q.desktop.r%x", rootHash[:12]),
+			OnSecondInstanceLaunch: func(instance application.SecondInstanceData) {
+				if instance.AdditionalData["hidden"] != "true" {
+					showLauncher()
+				}
+			},
+			AdditionalData: map[string]string{"hidden": strconv.FormatBool(*startHidden)},
+		},
+		DisableDefaultSignalHandler: true,
 		OnShutdown: func() {
 			quitting.Store(true)
-			trayUIRunning.Store(false)
 			cancel()
-			shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancelShutdown()
-			_ = instance.Close(shutdownCtx)
+			sessions.close()
 		},
 	})
 
-	mainWin := wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
-		Name:      "main",
-		Title:     "Q",
-		Width:     1280,
-		Height:    820,
-		MinWidth:  960,
-		MinHeight: 640,
-		Hidden:    *startHidden,
-		URL:       baseURL,
+	launcher = wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
+		Name: "work-sessions", Title: "Q Work Sessions", Width: 740, Height: 620, MinWidth: 460, MinHeight: 410,
+		Hidden: *startHidden && !*noTray,
+	})
+	launcher.RegisterHook(events.Common.WindowClosing, func(ev *application.WindowEvent) {
+		if shouldHideOnClose(*noTray, quitting.Load()) {
+			launcher.Hide()
+			ev.Cancel()
+		} else if !quitting.Load() {
+			ev.Cancel()
+			wailsApp.Quit()
+		}
 	})
 
-	showMainWindow := func() {
-		if mainWin == nil {
-			return
-		}
-		mainWin.Show()
-		mainWin.Restore()
-		mainWin.Focus()
-	}
-
-	var tray *application.SystemTray
-	var autoItem *application.MenuItem
-	var syncer *desktopAutostartSync
-
-	syncer = newDesktopAutostartSync(wailsApp.Autostart, func(enabled bool, autostartErr string) {
-		instance.SetDesktopStatus(app.DesktopStatus{
-			Managed:        true,
-			StartAtLogin:   enabled,
-			AutostartError: autostartErr,
-		})
-		if trayUIRunning.Load() {
+	sessions.configureDefault = func(instance *app.App) {
+		syncer := newDesktopAutostartSync(wailsApp.Autostart, func(enabled bool, autostartErr string) {
+			instance.SetDesktopStatus(app.DesktopStatus{Managed: true, StartAtLogin: enabled, AutostartError: autostartErr})
+			if autoItem == nil || quitting.Load() {
+				return
+			}
 			application.InvokeAsync(func() {
-				if quitting.Load() || !trayUIRunning.Load() {
+				if quitting.Load() {
 					return
 				}
-				ds := instance.DesktopStatus()
-				if autoItem != nil {
-					autoItem.SetChecked(ds.StartAtLogin)
-				}
-				if tray != nil {
-					tray.SetTooltip(formatTrayTooltip(baseURL, instance.MobileWebStatus()))
-				}
+				status := instance.DesktopStatus()
+				autoItem.SetEnabled(true)
+				autoItem.SetChecked(status.StartAtLogin)
+				browserItem.SetEnabled(true)
+				tray.SetTooltip(formatTrayTooltip(formatLoopbackURL(instance.Addr()), instance.MobileWebStatus()))
 			})
-			return
-		}
-		if autoItem != nil {
-			autoItem.SetChecked(enabled)
-		}
-		if tray != nil {
-			tray.SetTooltip(formatTrayTooltip(baseURL, instance.MobileWebStatus()))
-		}
-	})
+		})
+		initial := instance.CurrentConfig()
+		syncer.SyncFromConfig(initial, initial, true)
+		instance.SetConfigChangeHook(func(prev, next config.Config) {
+			syncer.SyncFromConfig(prev, next, false)
+		})
+	}
 
 	if !*noTray {
-		mainWin.RegisterHook(events.Common.WindowClosing, func(ev *application.WindowEvent) {
-			if shouldHideOnClose(*noTray, quitting.Load()) {
-				mainWin.Hide()
-				ev.Cancel()
-			}
-		})
-
 		tray = wailsApp.SystemTray.New()
-		tray.SetIcon(iconBytes)
-		tray.SetTooltip(formatTrayTooltip(baseURL, instance.MobileWebStatus()))
-		tray.OnClick(showMainWindow)
+		tray.SetIcon(appIconBytes())
+		tray.SetTooltip("Q Work Sessions")
+		tray.OnClick(showLauncher)
 
 		menu := wailsApp.NewMenu()
-		menu.Add("Show Q").OnClick(func(*application.Context) {
-			showMainWindow()
-		})
-		menu.Add("Open in Browser").OnClick(func(*application.Context) {
-			_ = wailsApp.Browser.OpenURL(baseURL)
+		menu.Add("Work Sessions").OnClick(func(*application.Context) { showLauncher() })
+		browserItem = menu.Add("Open Default Session in Browser").SetEnabled(false)
+		browserItem.OnClick(func(*application.Context) {
+			if run := sessions.running(config.DefaultWorkSession); run != nil {
+				_ = wailsApp.Browser.OpenURL(run.url)
+			}
 		})
 		autostartEnabled, _ := wailsApp.Autostart.IsEnabled()
-		autoItem = menu.AddCheckbox("Start at Login", autostartEnabled)
+		autoItem = menu.AddCheckbox("Start Default Session at Login", autostartEnabled).SetEnabled(false)
 		autoItem.OnClick(func(*application.Context) {
 			want := autoItem.Checked()
-			actual, toggleErr := syncer.SetManual(want)
-			if toggleErr != nil {
-				_, _ = fmt.Fprintf(os.Stderr, "q-desktop: autostart toggle failed: %v\n", toggleErr)
-			}
-			if saveErr := instance.SetStartAtLogin(actual); saveErr != nil {
-				_, _ = fmt.Fprintf(os.Stderr, "q-desktop: persist start_at_login failed: %v\n", saveErr)
-			}
+			go func() {
+				if err := sessions.setDefaultStartAtLogin(want); err != nil {
+					_, _ = fmt.Fprintf(os.Stderr, "q-desktop: persist start_at_login: %v\n", err)
+				}
+			}()
 		})
 		menu.AddSeparator()
-		menu.Add("Quit Q").OnClick(func(*application.Context) {
-			quitting.Store(true)
-			trayUIRunning.Store(false)
-			wailsApp.Quit()
-		})
+		menu.Add("Quit Q").OnClick(func(*application.Context) { wailsApp.Quit() })
 		tray.SetMenu(menu)
 	}
 
-	initCfg := instance.CurrentConfig()
-	syncer.SyncFromConfig(initCfg, initCfg, true)
-	instance.SetConfigChangeHook(func(prev, next config.Config) {
-		syncer.SyncFromConfig(prev, next, false)
+	wailsApp.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+		if *startHidden || *workSession != "" || *listen != "" {
+			go func() {
+				if err := sessions.start(launchID, *listen); err != nil {
+					_, _ = fmt.Fprintf(os.Stderr, "q-desktop: start work session %q: %v\n", launchID, err)
+					return
+				}
+				if run := sessions.running(launchID); run != nil && !*startHidden {
+					openWindow(launchID, run)
+				}
+			}()
+		}
+		go func() {
+			<-rootCtx.Done()
+			if !quitting.Load() {
+				wailsApp.Quit()
+			}
+		}()
 	})
 
-	go func() {
-		select {
-		case serveErr := <-serveErrCh:
-			if serveErr != nil {
-				_, _ = fmt.Fprintf(os.Stderr, "q-desktop: server exited unexpectedly: %v\n", serveErr)
-			}
-			quitting.Store(true)
-			trayUIRunning.Store(false)
-			wailsApp.Quit()
-		case <-rootCtx.Done():
-			quitting.Store(true)
-			trayUIRunning.Store(false)
-			wailsApp.Quit()
-		}
-	}()
-
-	trayUIRunning.Store(true)
-	err = wailsApp.Run()
-	trayUIRunning.Store(false)
-	if err != nil {
+	if err := wailsApp.Run(); err != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "q-desktop: GUI error: %v\n", err)
 		return 1
 	}
 	return 0
+}
+
+func focusWindow(window *application.WebviewWindow) {
+	window.Show()
+	window.Restore()
+	window.Focus()
 }
 
 type autostartController interface {
@@ -287,26 +329,6 @@ func (s *desktopAutostartSync) SyncFromConfig(prev, next config.Config, initial 
 	}
 	s.mu.Unlock()
 	return actual, outErr
-}
-
-func (s *desktopAutostartSync) SetManual(want bool) (bool, error) {
-	s.mu.Lock()
-	actual, err := toggleAutostart(s.mgr, want)
-	if err != nil && s.mgr != nil {
-		if cur, curErr := s.mgr.IsEnabled(); curErr == nil {
-			actual = cur
-		}
-	}
-	cb := s.onUpdate
-	errMsg := ""
-	if err != nil {
-		errMsg = err.Error()
-	}
-	if cb != nil {
-		cb(actual, errMsg)
-	}
-	s.mu.Unlock()
-	return actual, err
 }
 
 func formatTrayTooltip(baseURL string, mw app.MobileWebStatus) string {
