@@ -69,6 +69,7 @@ type route struct {
 type Gateway struct {
 	routes               map[string]*route
 	order                []*route
+	providerInitErr      error
 	modelBehaviors       map[string]ModelBehavior
 	modelRefreshInterval time.Duration
 	modelRefreshTimeout  time.Duration
@@ -84,6 +85,21 @@ func New(config Config) (*Gateway, error) {
 // NewContext constructs a Gateway and warms its model cache. Cancelling ctx
 // aborts startup discovery and closes any providers that were already built.
 func NewContext(ctx context.Context, config Config) (*Gateway, error) {
+	return newContext(ctx, config, false)
+}
+
+// NewPartialContext warms the model cache for providers that can be initialized.
+// It reports skipped providers through ProviderInitError and fails if none are usable.
+func NewPartialContext(ctx context.Context, config Config) (*Gateway, error) {
+	return newContext(ctx, config, true)
+}
+
+// ProviderInitError describes providers skipped when constructing this Gateway.
+func (g *Gateway) ProviderInitError() error {
+	return g.providerInitErr
+}
+
+func newContext(ctx context.Context, config Config, allowPartial bool) (*Gateway, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -100,11 +116,9 @@ func NewContext(ctx context.Context, config Config) (*Gateway, error) {
 		modelRefreshInterval: refreshInterval,
 		modelRefreshTimeout:  refreshTimeout,
 	}
+	prefixes := make(map[string]struct{}, len(config.Providers))
+	var providerErrors []error
 	for _, providerConfig := range config.Providers {
-		if err := providerConfig.validate(); err != nil {
-			_ = gateway.Close()
-			return nil, fmt.Errorf("gateway: %w", err)
-		}
 		if !providerConfig.Enabled {
 			continue
 		}
@@ -112,14 +126,25 @@ func NewContext(ctx context.Context, config Config) (*Gateway, error) {
 		if prefix == "" {
 			prefix = providerConfig.ID
 		}
-		if _, exists := gateway.routes[prefix]; exists {
+		if _, exists := prefixes[prefix]; exists {
 			_ = gateway.Close()
 			return nil, fmt.Errorf("gateway: duplicate provider prefix %q", prefix)
 		}
-		provider, err := buildProvider(providerConfig)
+		prefixes[prefix] = struct{}{}
+		var provider llmprovider.Provider
+		err := providerConfig.validate()
 		if err != nil {
-			_ = gateway.Close()
-			return nil, err
+			err = fmt.Errorf("gateway: %w", err)
+		} else {
+			provider, err = buildProvider(providerConfig)
+		}
+		if err != nil {
+			if !allowPartial {
+				_ = gateway.Close()
+				return nil, err
+			}
+			providerErrors = append(providerErrors, err)
+			continue
 		}
 		providerKind := effectiveProviderKind(providerConfig)
 		modelCapabilityProfile := providerModelCapabilityProfile(providerConfig)
@@ -145,7 +170,11 @@ func NewContext(ctx context.Context, config Config) (*Gateway, error) {
 		gateway.routes[prefix] = route
 		gateway.order = append(gateway.order, route)
 	}
+	gateway.providerInitErr = errors.Join(providerErrors...)
 	if len(gateway.routes) == 0 {
+		if gateway.providerInitErr != nil {
+			return nil, gateway.providerInitErr
+		}
 		return nil, errors.New("gateway: no providers are enabled")
 	}
 	sort.Slice(gateway.order, func(i, j int) bool { return gateway.order[i].prefix < gateway.order[j].prefix })

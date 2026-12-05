@@ -27,6 +27,7 @@ import (
 	"github.com/snowmerak/q/v2/pkg/app"
 	"github.com/snowmerak/q/v2/pkg/app/config"
 	"github.com/snowmerak/q/v2/pkg/domain"
+	"github.com/snowmerak/q/v2/pkg/llm/decisions"
 	"github.com/snowmerak/q/v2/pkg/llm/gateway"
 	"github.com/snowmerak/q/v2/pkg/runtime"
 	"github.com/snowmerak/q/v2/pkg/storage/rdb/sqlite"
@@ -157,6 +158,114 @@ func TestModelsEndpointListsEnabledProviders(t *testing.T) {
 	if !slices.EqualFunc(got.Providers, want, maps.Equal) {
 		t.Fatalf("providers = %+v, want %+v", got.Providers, want)
 	}
+}
+
+func TestModelCatalogsKeepAvailableProviders(t *testing.T) {
+	const missingKey = "Q_TEST_MODEL_CATALOG_MISSING_KEY"
+	t.Setenv(missingKey, "")
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/healthy/v1/models":
+			_, _ = io.WriteString(w, `{"data":[{"id":"chat"}]}`)
+		case "/other/v1/models":
+			_, _ = io.WriteString(w, `{"data":[{"id":"other"}]}`)
+		case "/decisions/v1/models":
+			_, _ = io.WriteString(w, `{"data":[{"id":"other"},{"id":"reserved"}]}`)
+		case "/offline/v1/models":
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	cfg := config.Default()
+	cfg.LLM.Providers = []gateway.ProviderConfig{
+		{ID: "primary", Type: "openai-compatible", Enabled: true, BaseURL: upstream.URL + "/healthy/v1"},
+		{ID: "missing-llm-key", Type: "openai-compatible", Enabled: true, BaseURL: upstream.URL + "/healthy/v1", APIKeyEnv: missingKey},
+		{ID: "offline", Type: "openai-compatible", Enabled: true, BaseURL: upstream.URL + "/offline/v1"},
+		{ID: "secondary", Type: "openai-compatible", Enabled: true, BaseURL: upstream.URL + "/other/v1"},
+	}
+	cfg.Decisions.Providers = []decisions.ProviderConfig{
+		{ID: "missing-decisions-key", Protocol: "openai", BaseURL: upstream.URL + "/healthy/v1", APIKeyEnv: missingKey},
+		{ID: "decider", Protocol: "openai", BaseURL: upstream.URL + "/decisions/v1"},
+	}
+	cfg.Decisions.Models = []decisions.ModelConfig{
+		{ID: "decider/reserved", ProviderID: "missing-decisions-key", Model: "chat"},
+	}
+	dataDir := t.TempDir()
+	if err := config.Save(filepath.Join(dataDir, config.FileName), cfg); err != nil {
+		t.Fatal(err)
+	}
+	a, err := app.Open(t.Context(), app.Options{DataDir: dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = a.Close(context.Background()) })
+	h := a.Handler()
+	request := func(method, path string, body []byte) *httptest.ResponseRecorder {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), method, path, bytes.NewReader(body)))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s %s = %d: %s", method, path, rec.Code, rec.Body)
+		}
+		return rec
+	}
+	checkCatalog := func(path string, wantIDs []string) {
+		t.Helper()
+		var catalog struct {
+			Models []struct{ ID string } `json:"models"`
+		}
+		if err := json.Unmarshal(request(http.MethodGet, path, nil).Body.Bytes(), &catalog); err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, m := range catalog.Models {
+			ids = append(ids, m.ID)
+		}
+		if !slices.Equal(ids, wantIDs) {
+			t.Fatalf("%s model IDs = %v, want %v", path, ids, wantIDs)
+		}
+	}
+	checkCatalog("/api/v1/models", []string{"primary/chat", "secondary/other"})
+	checkCatalog("/api/v1/decisions/models", []string{"decider/other"})
+	snapshot := a.Snapshot()
+	_, _, resolveErr := snapshot.Decisions.Resolve("decider/reserved")
+	snapshot.Close()
+	if !errors.Is(resolveErr, decisions.ErrUnknownModel) {
+		t.Fatalf("unavailable static model should not resolve through a different provider: %v", resolveErr)
+	}
+	var health struct{ Reason string }
+	if err := json.Unmarshal(request(http.MethodGet, "/api/v1/health", nil).Body.Bytes(), &health); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(health.Reason, "missing-llm-key") || !strings.Contains(health.Reason, "missing-decisions-key") {
+		t.Fatalf("health should identify failed providers: %s", health.Reason)
+	}
+
+	cfg.LLM.Roles.ChatModel = "secondary/other"
+	cfg.Decisions.DefaultModelID = "decider/other"
+	body, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request(http.MethodPut, "/api/v1/config", body)
+	request(http.MethodPost, "/api/v1/models/refresh", nil)
+	checkCatalog("/api/v1/models", []string{"primary/chat", "secondary/other"})
+	checkCatalog("/api/v1/decisions/models", []string{"decider/other"})
+	if current := a.CurrentConfig(); current.LLM.Roles.ChatModel != "secondary/other" || current.Decisions.DefaultModelID != "decider/other" {
+		t.Fatalf("selected defaults were not saved: %q / %q", current.LLM.Roles.ChatModel, current.Decisions.DefaultModelID)
+	}
+
+	cfg.LLM.Providers[1].APIKeyEnv = ""
+	cfg.Decisions.Providers[0].APIKeyEnv = ""
+	body, err = json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request(http.MethodPut, "/api/v1/config", body)
+	checkCatalog("/api/v1/models", []string{"missing-llm-key/chat", "primary/chat", "secondary/other"})
+	checkCatalog("/api/v1/decisions/models", []string{"decider/reserved", "missing-decisions-key/chat", "decider/other"})
 }
 
 func TestAppEndToEndRoomTurnsSSEMediaAndReindex(t *testing.T) {

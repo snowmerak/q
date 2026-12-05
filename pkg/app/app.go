@@ -441,8 +441,8 @@ func (a *App) reloadProviders(ctx context.Context, cfg config.Config) {
 	prevInit := a.providersInitialized
 	prevCfg := a.lastCfg
 
-	llmNeedsRebuild := !prevInit || !sameJSONConfig(prevCfg.GatewayConfig(), cfg.GatewayConfig()) || a.llmDegraded != ""
-	decNeedsRebuild := !prevInit || !sameJSONConfig(prevCfg.Decisions, cfg.Decisions) || a.decDegraded != ""
+	llmNeedsRebuild := !prevInit || !sameJSONConfig(prevCfg.GatewayConfig(), cfg.GatewayConfig()) || (curMG == nil && a.llmDegraded != "")
+	decNeedsRebuild := !prevInit || !sameJSONConfig(prevCfg.Decisions, cfg.Decisions) || (curDec == nil && a.decDegraded != "")
 	mcpNeedsReconfig := !prevInit || !sameJSONConfig(prevCfg.Tools.MCPServers, cfg.Tools.MCPServers) || a.mcpDegraded != ""
 
 	nextMG := curMG
@@ -459,12 +459,15 @@ func (a *App) reloadProviders(ctx context.Context, cfg config.Config) {
 			}
 		}
 		if hasEnabledLLM {
-			built, err := gateway.NewContext(ctx, a.gatewayConfig(cfg))
+			built, err := gateway.NewPartialContext(ctx, a.gatewayConfig(cfg))
 			if err != nil {
 				llmDegraded = fmt.Sprintf("llm: %v", err)
 				nextMG = nil
 			} else {
 				nextMG = newManagedGateway(built)
+				if err := built.ProviderInitError(); err != nil {
+					llmDegraded = fmt.Sprintf("llm: %v", err)
+				}
 			}
 		} else {
 			nextMG = nil
@@ -478,11 +481,14 @@ func (a *App) reloadProviders(ctx context.Context, cfg config.Config) {
 		decDegraded = ""
 		nextDec = nil
 		if len(cfg.Decisions.Models) > 0 || len(cfg.Decisions.Providers) > 0 {
-			reg, err := decisions.NewRegistry(cfg.Decisions, os.Getenv)
+			reg, err := decisions.NewPartialRegistry(cfg.Decisions, os.Getenv)
 			if err != nil {
 				decDegraded = fmt.Sprintf("decisions: %v", err)
 			} else {
 				nextDec = reg
+				if err := reg.ProviderInitError(); err != nil {
+					decDegraded = fmt.Sprintf("decisions: %v", err)
+				}
 				warmCtx, cancelWarm := context.WithTimeout(ctx, 10*time.Second)
 				_ = nextDec.RefreshModels(warmCtx)
 				cancelWarm()

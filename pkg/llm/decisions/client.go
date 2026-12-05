@@ -135,11 +135,12 @@ func parseAPI(protocol string) (sdk.API, error) {
 
 // Registry resolves configured or discovered Decisions model IDs to ready SDK clients.
 type Registry struct {
-	defaultModelID string
-	providers      map[string]*providerEntry
-	providerOrder  []*providerEntry
-	entries        map[string]registryEntry
-	staticList     []ModelInfo
+	defaultModelID  string
+	providers       map[string]*providerEntry
+	providerOrder   []*providerEntry
+	providerInitErr error
+	entries         map[string]registryEntry
+	staticList      []ModelInfo
 }
 
 type providerEntry struct {
@@ -166,77 +167,54 @@ type registryEntry struct {
 // NewRegistry validates cfg and builds SDK clients using lookupEnv for API keys.
 // When APIKeyEnv is set on a provider, lookupEnv must return a non-empty value.
 func NewRegistry(cfg Config, lookupEnv func(string) string) (*Registry, error) {
+	return newRegistry(cfg, lookupEnv, false)
+}
+
+// NewPartialRegistry keeps providers whose SDK clients can be built.
+// It reports skipped providers through ProviderInitError and fails if all fail.
+func NewPartialRegistry(cfg Config, lookupEnv func(string) string) (*Registry, error) {
+	return newRegistry(cfg, lookupEnv, true)
+}
+
+// ProviderInitError describes providers skipped when constructing this Registry.
+func (r *Registry) ProviderInitError() error {
+	return r.providerInitErr
+}
+
+func newRegistry(cfg Config, lookupEnv func(string) string, allowPartial bool) (*Registry, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
 	providers := make(map[string]*providerEntry, len(cfg.Providers))
 	providerOrder := make([]*providerEntry, 0, len(cfg.Providers))
-
+	var providerErrors []error
 	for _, p := range cfg.Providers {
-		pid := strings.TrimSpace(p.ID)
-		api, err := parseAPI(p.Protocol)
+		pe, err := newProviderEntry(p, lookupEnv)
 		if err != nil {
-			return nil, err
-		}
-		var apiKey string
-		if envName := strings.TrimSpace(p.APIKeyEnv); envName != "" {
-			if lookupEnv == nil {
-				return nil, fmt.Errorf("%w: missing env lookup for %s", ErrInvalidCfg, envName)
+			if !allowPartial {
+				return nil, err
 			}
-			apiKey = strings.TrimSpace(lookupEnv(envName))
-			if apiKey == "" {
-				return nil, fmt.Errorf("%w: environment variable %s for provider %q is empty", ErrInvalidCfg, envName, pid)
-			}
+			providerErrors = append(providerErrors, err)
+			continue
 		}
-		timeout := 30 * time.Second
-		if p.TimeoutMS > 0 {
-			timeout = time.Duration(p.TimeoutMS) * time.Millisecond
-		}
-		httpClient := &http.Client{
-			Timeout:       timeout,
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		}
-		var modelFilter *regexp.Regexp
-		if pattern := strings.TrimSpace(p.ModelFilterRegex); pattern != "" {
-			modelFilter, err = regexp.Compile(pattern)
-			if err != nil {
-				return nil, fmt.Errorf("%w: provider %q model_filter_regex: %v", ErrInvalidCfg, pid, err)
-			}
-		}
-		baseURL := strings.TrimSpace(p.BaseURL)
-		listClient, err := sdk.NewClient(sdk.Config{
-			API:        api,
-			BaseURL:    baseURL,
-			APIKey:     apiKey,
-			HTTPClient: httpClient,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("%w: provider %q: %v", ErrInvalidCfg, pid, err)
-		}
-		pLabel := strings.TrimSpace(p.Label)
-		if pLabel == "" {
-			pLabel = pid
-		}
-		pe := &providerEntry{
-			id:             pid,
-			label:          pLabel,
-			protocol:       strings.ToLower(strings.TrimSpace(p.Protocol)),
-			api:            api,
-			baseURL:        baseURL,
-			apiKey:         apiKey,
-			httpClient:     httpClient,
-			listClient:     listClient,
-			modelFilter:    modelFilter,
-			dynamicClients: make(map[string]*sdk.Client),
-		}
-		providers[pid] = pe
+		providers[pe.id] = pe
 		providerOrder = append(providerOrder, pe)
+	}
+	providerInitErr := errors.Join(providerErrors...)
+	if len(providerOrder) == 0 && providerInitErr != nil {
+		return nil, providerInitErr
 	}
 
 	entries := make(map[string]registryEntry, len(cfg.Models))
 	staticList := make([]ModelInfo, 0, len(cfg.Models))
 	for _, m := range cfg.Models {
+		id := strings.TrimSpace(m.ID)
 		pe := providers[strings.TrimSpace(m.ProviderID)]
+		if pe == nil {
+			// Reserve this alias so it cannot resolve through another provider's dynamic IDs.
+			entries[id] = registryEntry{model: m}
+			continue
+		}
 		upstreamModel := strings.TrimSpace(m.Model)
 		client, err := sdk.NewClient(sdk.Config{
 			API:        pe.api,
@@ -253,7 +231,7 @@ func NewRegistry(cfg Config, lookupEnv func(string) string) (*Registry, error) {
 			label = strings.TrimSpace(m.ID)
 		}
 		info := ModelInfo{
-			ID:            strings.TrimSpace(m.ID),
+			ID:            id,
 			Label:         label,
 			ProviderID:    pe.id,
 			ProviderLabel: pe.label,
@@ -266,11 +244,71 @@ func NewRegistry(cfg Config, lookupEnv func(string) string) (*Registry, error) {
 	}
 
 	return &Registry{
-		defaultModelID: strings.TrimSpace(cfg.DefaultModelID),
-		providers:      providers,
-		providerOrder:  providerOrder,
-		entries:        entries,
-		staticList:     staticList,
+		defaultModelID:  strings.TrimSpace(cfg.DefaultModelID),
+		providers:       providers,
+		providerOrder:   providerOrder,
+		providerInitErr: providerInitErr,
+		entries:         entries,
+		staticList:      staticList,
+	}, nil
+}
+
+func newProviderEntry(p ProviderConfig, lookupEnv func(string) string) (*providerEntry, error) {
+	pid := strings.TrimSpace(p.ID)
+	api, err := parseAPI(p.Protocol)
+	if err != nil {
+		return nil, err
+	}
+	var apiKey string
+	if envName := strings.TrimSpace(p.APIKeyEnv); envName != "" {
+		if lookupEnv == nil {
+			return nil, fmt.Errorf("%w: missing env lookup for %s", ErrInvalidCfg, envName)
+		}
+		apiKey = strings.TrimSpace(lookupEnv(envName))
+		if apiKey == "" {
+			return nil, fmt.Errorf("%w: environment variable %s for provider %q is empty", ErrInvalidCfg, envName, pid)
+		}
+	}
+	timeout := 30 * time.Second
+	if p.TimeoutMS > 0 {
+		timeout = time.Duration(p.TimeoutMS) * time.Millisecond
+	}
+	httpClient := &http.Client{
+		Timeout:       timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	var modelFilter *regexp.Regexp
+	if pattern := strings.TrimSpace(p.ModelFilterRegex); pattern != "" {
+		modelFilter, err = regexp.Compile(pattern)
+		if err != nil {
+			return nil, fmt.Errorf("%w: provider %q model_filter_regex: %v", ErrInvalidCfg, pid, err)
+		}
+	}
+	baseURL := strings.TrimSpace(p.BaseURL)
+	listClient, err := sdk.NewClient(sdk.Config{
+		API:        api,
+		BaseURL:    baseURL,
+		APIKey:     apiKey,
+		HTTPClient: httpClient,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("%w: provider %q: %v", ErrInvalidCfg, pid, err)
+	}
+	pLabel := strings.TrimSpace(p.Label)
+	if pLabel == "" {
+		pLabel = pid
+	}
+	return &providerEntry{
+		id:             pid,
+		label:          pLabel,
+		protocol:       strings.ToLower(strings.TrimSpace(p.Protocol)),
+		api:            api,
+		baseURL:        baseURL,
+		apiKey:         apiKey,
+		httpClient:     httpClient,
+		listClient:     listClient,
+		modelFilter:    modelFilter,
+		dynamicClients: make(map[string]*sdk.Client),
 	}, nil
 }
 
@@ -338,11 +376,10 @@ func (r *Registry) ListModels() []ModelInfo {
 	if r == nil {
 		return nil
 	}
-	out := make([]ModelInfo, 0, len(r.staticList))
-	seen := make(map[string]struct{}, len(r.staticList))
-	for _, info := range r.staticList {
-		out = append(out, info)
-		seen[info.ID] = struct{}{}
+	out := append([]ModelInfo(nil), r.staticList...)
+	seen := make(map[string]struct{}, len(r.entries))
+	for id := range r.entries {
+		seen[id] = struct{}{}
 	}
 	for _, p := range r.providerOrder {
 		p.mu.RLock()
@@ -377,6 +414,9 @@ func (r *Registry) Resolve(modelID string) (*sdk.Client, ModelConfig, error) {
 		return nil, ModelConfig{}, fmt.Errorf("%w: no model id or default configured", ErrUnknownModel)
 	}
 	if entry, ok := r.entries[id]; ok {
+		if entry.client == nil {
+			return nil, ModelConfig{}, fmt.Errorf("%w: %q uses unavailable provider %q", ErrUnknownModel, id, entry.model.ProviderID)
+		}
 		return entry.client, entry.model, nil
 	}
 	providerID, upstreamModel, hasSlash := strings.Cut(id, "/")
