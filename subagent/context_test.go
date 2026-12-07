@@ -10,6 +10,7 @@ import (
 
 	"github.com/snowmerak/q/client"
 	"github.com/snowmerak/q/config"
+	"github.com/snowmerak/q/internal/terminalturn"
 	"github.com/snowmerak/q/memory"
 )
 
@@ -60,11 +61,6 @@ func TestContextCompactorProjectsCoveredMemoryWithoutUsage(t *testing.T) {
 	}
 }
 
-func isContextCheckpointRequest(request client.ChatRequest) bool {
-	return len(request.Tools) == 0 && len(request.Messages) > 0 &&
-		strings.Contains(request.Messages[0].Content, "session continuation checkpoint")
-}
-
 func TestContextCompactorKeepsAnchorsAndUserAnswersAcrossCompactions(t *testing.T) {
 	spec := Spec{Role: config.AgentRoleGriller, Model: "griller", ContextLength: 16_000, conversationID: "old-backend"}
 	anchors := []client.Message{
@@ -77,13 +73,12 @@ func TestContextCompactorKeepsAnchorsAndUserAnswersAcrossCompactions(t *testing.
 	answer := client.Message{Role: client.RoleTool, Name: AskToUserToolName, ToolCallID: question.ToolCalls[0].ID, Content: `{"freeform":"SQLite only; never Redis."}`}
 	history.Append(question, answer)
 	compactions := 0
+	expectedConvIDs := []string{"old-backend", ""}
 	fake := contextChatFunc(func(_ context.Context, request client.ChatRequest) (*client.ChatResponse, error) {
+		wantConv := expectedConvIDs[compactions]
 		compactions++
-		if request.ConversationID != "" || request.MaxCompletionTokens != nil || !isContextCheckpointRequest(request) || request.Model != "griller" {
-			t.Fatalf("summary request reused execution state: %#v", request)
-		}
-		if strings.Contains(request.Messages[1].Content, "SQLite only") {
-			t.Fatal("authoritative user answer was sent to the summarizer instead of retained verbatim")
+		if request.ConversationID != wantConv || request.MaxCompletionTokens != nil || memory.ClassifyCheckpointRequest(request) == memory.CheckpointNone || request.Model != "griller" {
+			t.Fatalf("summary request = %#v (want conv %q)", request, wantConv)
 		}
 		response := contextResponse(contextCheckpointJSON("Repository investigated. Remaining work is to submit the brief. Keep the Loom references."))
 		response.ConversationID = "summary-backend"
@@ -215,7 +210,7 @@ func TestContextCompactorIncludesToolSchemasWithoutHardOutputLimit(t *testing.T)
 	called := false
 	if err := history.CompactIfNeeded(t.Context(), &spec, contextChatFunc(func(_ context.Context, request client.ChatRequest) (*client.ChatResponse, error) {
 		called = true
-		if request.MaxCompletionTokens != nil || !isContextCheckpointRequest(request) {
+		if request.MaxCompletionTokens != nil || memory.ClassifyCheckpointRequest(request) == memory.CheckpointNone {
 			t.Fatalf("checkpoint request imposed a hard output limit: %#v", request)
 		}
 		return contextResponse(contextCheckpointJSON("continue from the contract")), nil
@@ -246,7 +241,7 @@ func TestGrillerRetainsActualUserAnswerAfterToolHistoryCompaction(t *testing.T) 
 		t.Fatal(err)
 	}
 	if len(fake.requests) != 4 || fake.requests[2].MaxCompletionTokens != nil ||
-		!isContextCheckpointRequest(fake.requests[2]) || fake.requests[3].ConversationID != "" {
+		memory.ClassifyCheckpointRequest(fake.requests[2]) == memory.CheckpointNone || fake.requests[3].ConversationID != "" {
 		t.Fatalf("unexpected compaction sequence: %#v", fake.requests)
 	}
 	got := fake.requests[3].Messages
@@ -265,11 +260,11 @@ func TestInternalRunnersCompactBetweenToolRoundsAndKeepContracts(t *testing.T) {
 		t.Run(role, func(t *testing.T) {
 			var first, resumed []client.Message
 			normalCalls, summaryCalls := 0, 0
-			fake := contextChatFunc(func(_ context.Context, request client.ChatRequest) (*client.ChatResponse, error) {
-				if request.ToolChoice == client.ToolChoiceNone || terminalToolResultRequest(request) {
+			fake := contextChatFunc(func(ctx context.Context, request client.ChatRequest) (*client.ChatResponse, error) {
+				if terminalturn.Active(ctx) {
 					return contextResponse(""), nil
 				}
-				if isContextCheckpointRequest(request) {
+				if memory.ClassifyCheckpointRequest(request) != memory.CheckpointNone {
 					summaryCalls++
 					return contextResponse(contextCheckpointJSON("Read the repository evidence. Continue from the exact role contract and task.")), nil
 				}
@@ -335,4 +330,106 @@ func TestInternalRunnersCompactBetweenToolRoundsAndKeepContracts(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestContextCompactorInPrefixPreservesToolsAndFallsBackToDetached(t *testing.T) {
+	tools := []client.Tool{scoutFunctionTool("loom_read")}
+
+	t.Run("preserves_tools_and_conversation", func(t *testing.T) {
+		spec := Spec{Role: config.AgentRoleScout, Model: "scout", ContextLength: 32_000, conversationID: "live-thread"}
+		history := NewContextCompactor(spec, []client.Message{
+			{Role: client.RoleSystem, Content: "role"},
+			{Role: client.RoleUser, Content: "task"},
+		}, tools, 2)
+		history.SetWorkingDirectory("/repo")
+		history.Append(client.Message{Role: client.RoleAssistant, Content: strings.Repeat("analysis ", 9_000)})
+		var seen client.ChatRequest
+		fake := contextChatFunc(func(_ context.Context, request client.ChatRequest) (*client.ChatResponse, error) {
+			seen = request
+			return contextResponse(contextCheckpointJSON("kept prefix")), nil
+		})
+		if err := history.CompactIfNeeded(t.Context(), &spec, fake); err != nil {
+			t.Fatal(err)
+		}
+		if kind := memory.ClassifyCheckpointRequest(seen); kind != memory.CheckpointInPrefix ||
+			seen.ConversationID != "live-thread" || len(seen.Tools) != len(tools) || seen.WorkingDirectory != "/repo" {
+			t.Fatalf("in-prefix request lost live prefix metadata: kind=%v conversation=%q tools=%d directory=%q",
+				kind, seen.ConversationID, len(seen.Tools), seen.WorkingDirectory)
+		}
+		if spec.conversationID != "" {
+			t.Fatalf("spec conversationID was not reset after compaction: %q", spec.conversationID)
+		}
+	})
+
+	for _, mode := range []string{"tool_call", "invalid_json"} {
+		t.Run("fallback_"+mode, func(t *testing.T) {
+			spec := Spec{Role: config.AgentRoleScout, Model: "scout", ContextLength: 32_000, conversationID: "live-thread"}
+			history := NewContextCompactor(spec, []client.Message{
+				{Role: client.RoleSystem, Content: "role"},
+				{Role: client.RoleUser, Content: "task"},
+			}, tools, 2)
+			history.Append(client.Message{Role: client.RoleAssistant, Content: strings.Repeat("analysis ", 9_000)})
+			var requests []client.ChatRequest
+			fake := contextChatFunc(func(_ context.Context, request client.ChatRequest) (*client.ChatResponse, error) {
+				requests = append(requests, request)
+				if memory.ClassifyCheckpointRequest(request) == memory.CheckpointInPrefix {
+					if mode == "tool_call" {
+						return &client.ChatResponse{Choices: []client.Choice{{Message: client.Message{
+							Role: client.RoleAssistant, ToolCalls: []client.ToolCall{scoutCall("loom_read", `{}`)},
+						}}}}, nil
+					}
+					return contextResponse("not json"), nil
+				}
+				return contextResponse(contextCheckpointJSON("detached fallback")), nil
+			})
+			if err := history.CompactIfNeeded(t.Context(), &spec, fake); err != nil {
+				t.Fatal(err)
+			}
+			if len(requests) != 2 {
+				t.Fatalf("expected in-prefix then detached fallback, got %d requests", len(requests))
+			}
+			first, second := memory.ClassifyCheckpointRequest(requests[0]), memory.ClassifyCheckpointRequest(requests[1])
+			if first != memory.CheckpointInPrefix || second != memory.CheckpointDetached {
+				t.Fatalf("expected in-prefix then detached fallback, got %v then %v", first, second)
+			}
+			if spec.conversationID != "" {
+				t.Fatalf("spec conversationID not reset: %q", spec.conversationID)
+			}
+		})
+	}
+
+	t.Run("context_limit_recovery_uses_detached_directly", func(t *testing.T) {
+		spec := Spec{Role: config.AgentRoleScout, Model: "scout", ContextLength: 32_000, conversationID: "live-thread"}
+		history := NewContextCompactor(spec, []client.Message{
+			{Role: client.RoleSystem, Content: "role"},
+			{Role: client.RoleUser, Content: "task"},
+		}, tools, 2)
+		history.Append(client.Message{Role: client.RoleAssistant, Content: strings.Repeat("analysis ", 10_000)})
+		var requests []client.ChatRequest
+		fake := contextChatFunc(func(_ context.Context, request client.ChatRequest) (*client.ChatResponse, error) {
+			requests = append(requests, request)
+			switch len(requests) {
+			case 1:
+				return nil, &client.IncompleteGeneration{
+					Reason: "context_limit", Attempts: 1,
+					Settings: &client.GenerationSettings{MaxAttempts: 2, SafeReplay: true},
+				}
+			case 2:
+				if memory.ClassifyCheckpointRequest(request) != memory.CheckpointDetached {
+					t.Fatalf("context_limit recovery must skip in-prefix and use detached: %#v", request)
+				}
+				return contextResponse(contextCheckpointJSON("recovered")), nil
+			default:
+				return contextResponse("final"), nil
+			}
+		})
+		ctx := client.WithGenerationSettings(t.Context(), client.GenerationSettings{MaxAttempts: 2, SafeReplay: true})
+		resp, err := history.Chat(ctx, &spec, fake, client.ChatRequest{Messages: history.RequestMessages(), Tools: tools})
+		if err != nil || resp == nil || resp.Choices[0].Message.Content != "final" {
+			t.Fatalf("recovery failed: resp=%#v err=%v", resp, err)
+		}
+		if len(requests) != 3 {
+			t.Fatalf("requests = %d, want 3", len(requests))
+		}
+	})
 }
