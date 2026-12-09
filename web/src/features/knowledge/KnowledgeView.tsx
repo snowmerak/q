@@ -74,8 +74,8 @@ export function KnowledgeView({ client }: { client: QClient }) {
 
   return (
     <div className="flex-1 overflow-auto p-6">
-      <div className="mx-auto max-w-5xl space-y-5">
-        <div className="flex items-center justify-between">
+      <div className="mx-auto flex h-full max-w-5xl flex-col gap-5">
+        <div className="flex shrink-0 items-center justify-between">
           <div>
             <h1 className="text-xl font-semibold tracking-tight">Knowledge &amp; Agent Skills</h1>
             <p className="text-sm text-muted-foreground">
@@ -85,8 +85,8 @@ export function KnowledgeView({ client }: { client: QClient }) {
           {statusMsg && <Badge variant="outline">{statusMsg}</Badge>}
         </div>
 
-        <Tabs defaultValue="docs">
-          <TabsList>
+        <Tabs defaultValue="docs" className="flex min-h-0 flex-1 flex-col">
+          <TabsList className="shrink-0 self-start">
             <TabsTrigger value="docs">Knowledge Docs ({docs.length})</TabsTrigger>
             <TabsTrigger value="search">Search Test</TabsTrigger>
             <TabsTrigger value="skills">Agent Skills ({skills.length})</TabsTrigger>
@@ -192,7 +192,7 @@ export function KnowledgeView({ client }: { client: QClient }) {
             </div>
           </TabsContent>
 
-          <TabsContent value="skills" className="space-y-3">
+          <TabsContent value="skills" className="min-h-0 flex-1 space-y-3 overflow-y-auto">
             {skills.length === 0 ? (
               <Card className="p-6 text-sm text-muted-foreground">
                 No Agent Skills found in <code>&lt;data-dir&gt;/skills/*/SKILL.md</code>.
