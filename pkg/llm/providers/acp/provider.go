@@ -37,7 +37,7 @@ var (
 func New(options ...Option) *Provider {
 	p := &Provider{config: config{
 		initTimeout: 15 * time.Second,
-		clientInfo:  implementation{Name: "q", Version: "2.3.0"},
+		clientInfo:  implementation{Name: "q", Version: "2.3.1"},
 	}}
 	for _, option := range options {
 		option(p)
