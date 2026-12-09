@@ -60,8 +60,8 @@ func TestSQLiteMigrationV4BackfillsPersonaCharacterProfiles(t *testing.T) {
 	defer func() { _ = st.Close() }()
 
 	var version int
-	if err := db.QueryRowContext(ctx, `SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil || version != 6 {
-		t.Fatalf("schema version = %d, err=%v, want 6", version, err)
+	if err := db.QueryRowContext(ctx, `SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil || version != 7 {
+		t.Fatalf("schema version = %d, err=%v, want 7", version, err)
 	}
 	var raw string
 	if err := db.QueryRowContext(ctx, `SELECT character_profiles_json FROM personas WHERE id = 'legacy'`).Scan(&raw); err != nil || raw != "{}" {
@@ -96,6 +96,7 @@ func TestSQLiteMigrationV5GoalsAndUsage(t *testing.T) {
 		`DELETE FROM schema_migrations WHERE version >= 5`,
 		`ALTER TABLE characters DROP COLUMN initial_goals_json`,
 		`ALTER TABLE characters DROP COLUMN tool_access_json`,
+		`ALTER TABLE characters DROP COLUMN display_role`,
 		`DROP TABLE usage_events`,
 	} {
 		if _, err := db.ExecContext(ctx, query); err != nil {
@@ -113,6 +114,9 @@ func TestSQLiteMigrationV5GoalsAndUsage(t *testing.T) {
 	}
 	if ch.ToolAccess != nil || !ch.ToolAccess.Allows("run_command") {
 		t.Fatalf("legacy character tool access = %+v, want unrestricted", ch.ToolAccess)
+	}
+	if ch.Role != "" {
+		t.Fatalf("legacy character role = %q, want empty", ch.Role)
 	}
 	ch.InitialGoals.Long = []string{"Restore the observatory"}
 	if _, err := st.Characters().Update(ctx, ch); err != nil {

@@ -29,6 +29,7 @@ type personaPatch struct {
 
 type characterInput struct {
 	Name                   string                      `json:"name"`
+	Role                   string                      `json:"role,omitempty"`
 	AvatarArtifactID       string                      `json:"avatar_artifact_id,omitempty"`
 	Personality            string                      `json:"personality,omitempty"`
 	Background             string                      `json:"background,omitempty"`
@@ -44,6 +45,7 @@ type characterInput struct {
 type characterPatch struct {
 	ExpectedVersion        *int64                      `json:"expected_version"`
 	Name                   *string                     `json:"name,omitempty"`
+	Role                   *string                     `json:"role,omitempty"`
 	AvatarArtifactID       *string                     `json:"avatar_artifact_id,omitempty"`
 	Personality            *string                     `json:"personality,omitempty"`
 	Background             *string                     `json:"background,omitempty"`
@@ -179,6 +181,7 @@ func (a *App) handleCreateCharacter(w http.ResponseWriter, r *http.Request) {
 	}
 	created, err := a.rdb.Characters().Create(r.Context(), domain.Character{
 		Name:                   in.Name,
+		Role:                   strings.TrimSpace(in.Role),
 		AvatarArtifactID:       strings.TrimSpace(in.AvatarArtifactID),
 		Personality:            in.Personality,
 		Background:             in.Background,
@@ -243,6 +246,9 @@ func (a *App) handlePatchCharacter(w http.ResponseWriter, r *http.Request) {
 				return errEmptyName
 			}
 			cur.Name = name
+		}
+		if patch.Role != nil {
+			cur.Role = strings.TrimSpace(*patch.Role)
 		}
 		if patch.AvatarArtifactID != nil {
 			cur.AvatarArtifactID = strings.TrimSpace(*patch.AvatarArtifactID)

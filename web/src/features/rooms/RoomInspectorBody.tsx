@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { CharacterAvatar } from "@/components/ui/character-avatar";
 import { Separator } from "@/components/ui/separator";
-import { cn } from "@/lib/utils";
+import { cn, formatCharacterName } from "@/lib/utils";
 
 export function RoomInspectorBody({
   detail,
@@ -62,7 +62,7 @@ export function RoomInspectorBody({
                   mediaUrl={mediaUrl}
                   size="xs"
                 />
-                {m.character_snapshot.name}
+                {formatCharacterName(m.character_snapshot)}
                 {!m.active && " (off)"}
               </button>
             );
@@ -76,7 +76,7 @@ export function RoomInspectorBody({
             mediaUrl={mediaUrl}
             size="xs"
           />
-          {primaryMember.character_snapshot.name}
+          {formatCharacterName(primaryMember.character_snapshot)}
         </div>
       )}
 

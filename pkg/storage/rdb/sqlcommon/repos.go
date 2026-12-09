@@ -261,7 +261,7 @@ func (r personaRepo) Delete(ctx context.Context, id string, deletedAt int64) err
 
 type characterRepo struct{ repoBase }
 
-const characterColumns = `id, name, avatar_artifact_id, personality, background, appearance, initial_values_json, initial_state_json, model_prefs_json, approval_policy_override, version, created_at, updated_at, deleted_at, values_json, values_revision, initial_goals_json, tool_access_json`
+const characterColumns = `id, name, avatar_artifact_id, personality, background, appearance, initial_values_json, initial_state_json, model_prefs_json, approval_policy_override, version, created_at, updated_at, deleted_at, values_json, values_revision, initial_goals_json, tool_access_json, display_role`
 
 func (r characterRepo) Create(ctx context.Context, c domain.Character) (domain.Character, error) {
 	c.Name = strings.TrimSpace(c.Name)
@@ -319,8 +319,8 @@ func (r characterRepo) Create(ctx context.Context, c domain.Character) (domain.C
 	if c.ApprovalPolicyOverride != nil {
 		approvalStr = string(*c.ApprovalPolicyOverride)
 	}
-	q := r.d.Rebind(`INSERT INTO characters (` + characterColumns + `) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`)
-	if _, err := r.q.ExecContext(ctx, q, c.ID, c.Name, c.AvatarArtifactID, c.Personality, c.Background, c.Appearance, valsJSON, initJSON, prefsArg, approvalStr, c.Version, c.CreatedAt, c.UpdatedAt, valuesJSON, c.ValuesRevision, goalsJSON, toolAccessJSON); err != nil {
+	q := r.d.Rebind(`INSERT INTO characters (` + characterColumns + `) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`)
+	if _, err := r.q.ExecContext(ctx, q, c.ID, c.Name, c.AvatarArtifactID, c.Personality, c.Background, c.Appearance, valsJSON, initJSON, prefsArg, approvalStr, c.Version, c.CreatedAt, c.UpdatedAt, valuesJSON, c.ValuesRevision, goalsJSON, toolAccessJSON, c.Role); err != nil {
 		return domain.Character{}, r.mapErr(err)
 	}
 	return c, nil
@@ -331,10 +331,11 @@ func scanCharacter(scan func(dest ...any) error) (domain.Character, error) {
 	var valsJSON, initJSON, approvalStr string
 	var prefsJSON, valuesJSON sql.NullString
 	var deleted sql.NullInt64
-	var goalsJSON, toolAccessJSON sql.NullString
-	if err := scan(&c.ID, &c.Name, &c.AvatarArtifactID, &c.Personality, &c.Background, &c.Appearance, &valsJSON, &initJSON, &prefsJSON, &approvalStr, &c.Version, &c.CreatedAt, &c.UpdatedAt, &deleted, &valuesJSON, &c.ValuesRevision, &goalsJSON, &toolAccessJSON); err != nil {
+	var goalsJSON, toolAccessJSON, role sql.NullString
+	if err := scan(&c.ID, &c.Name, &c.AvatarArtifactID, &c.Personality, &c.Background, &c.Appearance, &valsJSON, &initJSON, &prefsJSON, &approvalStr, &c.Version, &c.CreatedAt, &c.UpdatedAt, &deleted, &valuesJSON, &c.ValuesRevision, &goalsJSON, &toolAccessJSON, &role); err != nil {
 		return domain.Character{}, err
 	}
+	c.Role = role.String
 	if goalsJSON.Valid {
 		_ = json.Unmarshal([]byte(goalsJSON.String), &c.InitialGoals)
 	}
@@ -432,8 +433,8 @@ func (r characterRepo) Update(ctx context.Context, c domain.Character) (domain.C
 	if c.ApprovalPolicyOverride != nil {
 		approvalStr = string(*c.ApprovalPolicyOverride)
 	}
-	q := r.d.Rebind(`UPDATE characters SET name = ?, avatar_artifact_id = ?, personality = ?, background = ?, appearance = ?, initial_values_json = ?, initial_state_json = ?, model_prefs_json = ?, approval_policy_override = ?, tool_access_json = ?, initial_goals_json = ?, version = version + 1, updated_at = ? WHERE id = ? AND version = ? AND deleted_at IS NULL`)
-	res, err := r.q.ExecContext(ctx, q, c.Name, c.AvatarArtifactID, c.Personality, c.Background, c.Appearance, valsJSON, initJSON, prefsArg, approvalStr, toolAccessJSON, goalsJSON, c.UpdatedAt, c.ID, c.Version)
+	q := r.d.Rebind(`UPDATE characters SET name = ?, display_role = ?, avatar_artifact_id = ?, personality = ?, background = ?, appearance = ?, initial_values_json = ?, initial_state_json = ?, model_prefs_json = ?, approval_policy_override = ?, tool_access_json = ?, initial_goals_json = ?, version = version + 1, updated_at = ? WHERE id = ? AND version = ? AND deleted_at IS NULL`)
+	res, err := r.q.ExecContext(ctx, q, c.Name, c.Role, c.AvatarArtifactID, c.Personality, c.Background, c.Appearance, valsJSON, initJSON, prefsArg, approvalStr, toolAccessJSON, goalsJSON, c.UpdatedAt, c.ID, c.Version)
 	if err != nil {
 		return domain.Character{}, r.mapErr(err)
 	}

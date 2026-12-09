@@ -246,6 +246,7 @@ func (a *CharacterToolAccess) Allows(name string) bool {
 type Character struct {
 	ID                     string               `json:"id"`
 	Name                   string               `json:"name"`
+	Role                   string               `json:"role,omitempty"`
 	AvatarArtifactID       string               `json:"avatar_artifact_id,omitempty"`
 	Personality            string               `json:"personality,omitempty"`
 	Background             string               `json:"background,omitempty"`

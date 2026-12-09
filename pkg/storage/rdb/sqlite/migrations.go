@@ -263,6 +263,10 @@ var migrations = []migration{
 		version: 6,
 		stmts:   []string{`ALTER TABLE characters ADD COLUMN tool_access_json TEXT`},
 	},
+	{
+		version: 7,
+		stmts:   []string{`ALTER TABLE characters ADD COLUMN display_role TEXT`},
+	},
 }
 
 func applyMigrations(ctx context.Context, db *sql.DB) error {

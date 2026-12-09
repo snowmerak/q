@@ -75,7 +75,7 @@ import {
   UserQuestionCard,
 } from "@/features/tools/ToolCards";
 import { createRequestId } from "@/lib/requestId";
-import { cn } from "@/lib/utils";
+import { cn, formatCharacterName } from "@/lib/utils";
 import { groupTimelineActivity, mergeToolInvocations } from "./timelineActivity";
 
 interface StreamingBubble {
@@ -1189,7 +1189,7 @@ export function RoomsView({
                 >
                   {characters.map((c) => (
                     <option key={c.id} value={c.id}>
-                      {c.name}
+                      {formatCharacterName(c)}
                     </option>
                   ))}
                 </select>
@@ -1211,7 +1211,7 @@ export function RoomsView({
                             checked={checked}
                             onChange={() => toggleGroupCharacter(c.id)}
                           />
-                          <span>{c.name}</span>
+                          <span>{formatCharacterName(c)}</span>
                         </label>
                       );
                     })}
@@ -1480,7 +1480,7 @@ export function RoomsView({
                                 checked={checked}
                                 onChange={() => toggleEditCharacter(c.id)}
                               />
-                              <span>{c.name}</span>
+                              <span>{formatCharacterName(c)}</span>
                             </label>
                           );
                         })}
@@ -1665,8 +1665,8 @@ export function RoomsView({
                     const primary = (active[0] ?? item.members[0])?.character_snapshot;
                     const charName =
                       active.length > 0
-                        ? active.map((m) => m.character_snapshot.name).join(", ")
-                        : (primary?.name ?? "No character");
+                        ? active.map((m) => formatCharacterName(m.character_snapshot)).join(", ")
+                        : formatCharacterName(primary ?? { name: "No character" });
                     return (
                       <div
                         key={item.room.id}
@@ -1760,8 +1760,8 @@ export function RoomsView({
                   {detail && (
                     <div className="truncate text-[11px] text-muted-foreground">
                       {activeMembers.length > 0
-                        ? activeMembers.map((m) => m.character_snapshot.name).join(", ")
-                        : (primaryMember?.character_snapshot.name ?? "—")}
+                        ? activeMembers.map((m) => formatCharacterName(m.character_snapshot)).join(", ")
+                        : formatCharacterName(primaryMember?.character_snapshot ?? { name: "—" })}
                       {detail.room.work_dir ? ` · ${detail.room.work_dir}` : ""}
                     </div>
                   )}
@@ -1849,8 +1849,8 @@ export function RoomsView({
                 const primary = (active[0] ?? item.members[0])?.character_snapshot;
                 const charName =
                   active.length > 0
-                    ? active.map((m) => m.character_snapshot.name).join(", ")
-                    : (primary?.name ?? "No character");
+                    ? active.map((m) => formatCharacterName(m.character_snapshot)).join(", ")
+                    : formatCharacterName(primary ?? { name: "No character" });
                 return (
                   <div
                     key={item.room.id}
@@ -1913,8 +1913,8 @@ export function RoomsView({
                   <h2 className="truncate text-base font-semibold">{detail.room.title}</h2>
                   <Badge variant="secondary">
                     {activeMembers.length > 0
-                      ? activeMembers.map((m) => m.character_snapshot.name).join(", ")
-                      : (primaryMember?.character_snapshot.name ?? "—")}
+                      ? activeMembers.map((m) => formatCharacterName(m.character_snapshot)).join(", ")
+                      : formatCharacterName(primaryMember?.character_snapshot ?? { name: "—" })}
                   </Badge>
                   {detail.room.work_dir && (
                     <Badge

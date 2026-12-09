@@ -31,7 +31,7 @@ import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { cn } from "@/lib/utils";
+import { cn, formatCharacterName } from "@/lib/utils";
 import {
   acpModeOptions,
   chatModelForProvider,
@@ -140,6 +140,7 @@ export function CharactersView({ client }: { client: QClient }) {
 
   // Character form
   const [charName, setCharName] = useState("");
+  const [charRole, setCharRole] = useState("");
   const [charAvatarArtifactId, setCharAvatarArtifactId] = useState("");
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [savingCharacter, setSavingCharacter] = useState(false);
@@ -258,6 +259,7 @@ export function CharactersView({ client }: { client: QClient }) {
     setACPMode(c?.model_prefs?.acp_mode ?? "");
     setToolAccessMode(c?.tool_access?.mode ?? "all");
     setSelectedTools(c?.tool_access?.mode === "selected" ? c.tool_access.tools ?? [] : []);
+    setCharRole(c?.role ?? "");
     if (!c) {
       setSelectedCharId("__new__");
       setCharName("");
@@ -402,6 +404,7 @@ export function CharactersView({ client }: { client: QClient }) {
       : { mode: "selected", tools: selectedTools };
     const payload = {
       name: charName.trim(),
+      role: charRole.trim(),
       avatar_artifact_id: charAvatarArtifactId,
       personality,
       background,
@@ -558,7 +561,7 @@ export function CharactersView({ client }: { client: QClient }) {
                           size="sm"
                         />
                         <div className="min-w-0">
-                          <div className="truncate">{c.name}</div>
+                          <div className="truncate">{formatCharacterName(c)}</div>
                           <div className="text-[11px] text-muted-foreground">v{c.version}</div>
                         </div>
                       </div>
@@ -613,14 +616,25 @@ export function CharactersView({ client }: { client: QClient }) {
                       setBanner("");
                     }}
                   />
-                  <div className="space-y-1.5">
-                    <Label htmlFor="char-name">Name</Label>
-                    <Input
-                      id="char-name"
-                      value={charName}
-                      onChange={(e) => setCharName(e.target.value)}
-                      placeholder="Hana"
-                    />
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="char-name">Name</Label>
+                      <Input
+                        id="char-name"
+                        value={charName}
+                        onChange={(e) => setCharName(e.target.value)}
+                        placeholder="Hana"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="char-role">Role</Label>
+                      <Input
+                        id="char-role"
+                        value={charRole}
+                        onChange={(e) => setCharRole(e.target.value)}
+                        placeholder="Editor"
+                      />
+                    </div>
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="char-personality">Personality</Label>
@@ -1061,7 +1075,7 @@ export function CharactersView({ client }: { client: QClient }) {
                               aria-pressed={selected}
                               onClick={() => setSelectedProfileCharId(character.id)}
                             >
-                              {character.name}
+                              {formatCharacterName(character)}
                               {hasProfile && (
                                 <>
                                   <span className="size-1.5 rounded-full bg-current" aria-hidden="true" />

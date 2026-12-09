@@ -14,6 +14,7 @@ const addCharacterValuesColumns = `ALTER TABLE characters ADD COLUMN values_json
 const addPersonaCharacterProfilesColumn = "ALTER TABLE personas ADD COLUMN character_profiles_json LONGTEXT NULL"
 const addCharacterInitialGoalsColumn = `ALTER TABLE characters ADD COLUMN initial_goals_json LONGTEXT NULL`
 const addCharacterToolAccessColumn = `ALTER TABLE characters ADD COLUMN tool_access_json LONGTEXT NULL`
+const addCharacterDisplayRoleColumn = `ALTER TABLE characters ADD COLUMN display_role LONGTEXT NULL`
 
 type migration struct {
 	version int
@@ -284,6 +285,10 @@ var migrations = []migration{
 		version: 6,
 		stmts:   []string{addCharacterToolAccessColumn},
 	},
+	{
+		version: 7,
+		stmts:   []string{addCharacterDisplayRoleColumn},
+	},
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {
@@ -305,10 +310,13 @@ func migrate(ctx context.Context, db *sql.DB) error {
 					// MySQL commits DDL before the backfill and migration record.
 					var columns int
 					switch stmt {
-					case addCharacterInitialGoalsColumn, addCharacterToolAccessColumn:
+					case addCharacterInitialGoalsColumn, addCharacterToolAccessColumn, addCharacterDisplayRoleColumn:
 						name := "initial_goals_json"
-						if stmt == addCharacterToolAccessColumn {
+						switch stmt {
+						case addCharacterToolAccessColumn:
 							name = "tool_access_json"
+						case addCharacterDisplayRoleColumn:
+							name = "display_role"
 						}
 						if checkErr := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.COLUMNS
 							WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'characters'

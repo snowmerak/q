@@ -395,6 +395,7 @@ export interface ToolSummary {
 export interface Character {
   id: string;
   name: string;
+  role?: string;
   avatar_artifact_id?: string;
   personality?: string;
   background?: string;
@@ -417,6 +418,7 @@ export interface Character {
 
 export interface CharacterInput {
   name: string;
+  role?: string;
   avatar_artifact_id?: string;
   personality?: string;
   background?: string;

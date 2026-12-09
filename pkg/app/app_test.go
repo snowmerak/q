@@ -1014,6 +1014,83 @@ func TestRoomWorkDirCreatePatchAndClear(t *testing.T) {
 	}
 }
 
+func TestCharacterRoleUpdatesExistingRooms(t *testing.T) {
+	ctx := t.Context()
+	a, err := app.Open(ctx, app.Options{DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = a.Close(context.Background()) })
+	h := a.Handler()
+	request := func(method, path, body string, status int, out any) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body)))
+		if rec.Code != status {
+			t.Fatalf("%s %s returned %d: %s", method, path, rec.Code, rec.Body.String())
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var ch domain.Character
+	request(http.MethodPost, "/api/v1/characters", `{"name":"Aria","role":"  Editor  "}`, http.StatusCreated, &ch)
+	if ch.Role != "Editor" {
+		t.Fatalf("created role = %q, want Editor", ch.Role)
+	}
+	var persona domain.Persona
+	request(http.MethodPost, "/api/v1/personas", `{"name":"Player"}`, http.StatusCreated, &persona)
+	type roomView struct {
+		Room    domain.Room         `json:"room"`
+		Members []domain.RoomMember `json:"members"`
+	}
+	var created roomView
+	request(http.MethodPost, "/api/v1/rooms", fmt.Sprintf(`{"title":"Library","persona_id":%q,"character_ids":[%q]}`, persona.ID, ch.ID), http.StatusCreated, &created)
+
+	checkRole := func(want string) {
+		t.Helper()
+		checkMember := func(path string, room roomView) {
+			t.Helper()
+			if len(room.Members) != 1 || room.Members[0].CharacterID != ch.ID {
+				t.Fatalf("%s: unexpected members: %+v", path, room.Members)
+			}
+			if got := room.Members[0].CharacterSnapshot.Role; got != want {
+				t.Errorf("%s: role = %q, want %q", path, got, want)
+			}
+		}
+		var detail roomView
+		roomPath := "/api/v1/rooms/" + created.Room.ID
+		request(http.MethodGet, roomPath, "", http.StatusOK, &detail)
+		checkMember(roomPath, detail)
+		var list struct {
+			Items []roomView `json:"items"`
+		}
+		request(http.MethodGet, "/api/v1/rooms", "", http.StatusOK, &list)
+		for _, item := range list.Items {
+			if item.Room.ID == created.Room.ID {
+				checkMember("/api/v1/rooms", item)
+				return
+			}
+		}
+		t.Fatal("room missing from the list")
+	}
+
+	patch := func(fields string, wantRole string) {
+		t.Helper()
+		var updated domain.Character
+		request(http.MethodPatch, "/api/v1/characters/"+ch.ID, fmt.Sprintf(`{"expected_version":%d,%s}`, ch.Version, fields), http.StatusOK, &updated)
+		if updated.Role != wantRole {
+			t.Fatalf("updated role = %q, want %q", updated.Role, wantRole)
+		}
+		ch = updated
+		checkRole(wantRole)
+	}
+	checkRole("Editor")
+	patch(`"role":"Reviewer"`, "Reviewer")
+	patch(`"personality":"Thoughtful"`, "Reviewer")
+	patch(`"role":""`, "")
+}
+
 func TestMediaAndLiveCharacterAvatar(t *testing.T) {
 	ctx := t.Context()
 	a, err := app.Open(ctx, app.Options{DataDir: t.TempDir(), ListenOverride: "127.0.0.1:0"})

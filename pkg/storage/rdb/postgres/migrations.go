@@ -264,6 +264,10 @@ var migrations = []migration{
 		version: 6,
 		stmts:   []string{`ALTER TABLE characters ADD COLUMN IF NOT EXISTS tool_access_json TEXT`},
 	},
+	{
+		version: 7,
+		stmts:   []string{`ALTER TABLE characters ADD COLUMN IF NOT EXISTS display_role TEXT`},
+	},
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {
