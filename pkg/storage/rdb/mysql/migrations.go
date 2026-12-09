@@ -13,6 +13,7 @@ import (
 const addCharacterValuesColumns = `ALTER TABLE characters ADD COLUMN values_json LONGTEXT NULL, ADD COLUMN values_revision BIGINT NOT NULL DEFAULT 0`
 const addPersonaCharacterProfilesColumn = "ALTER TABLE personas ADD COLUMN character_profiles_json LONGTEXT NULL"
 const addCharacterInitialGoalsColumn = `ALTER TABLE characters ADD COLUMN initial_goals_json LONGTEXT NULL`
+const addCharacterToolAccessColumn = `ALTER TABLE characters ADD COLUMN tool_access_json LONGTEXT NULL`
 
 type migration struct {
 	version int
@@ -279,6 +280,10 @@ var migrations = []migration{
 			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 		},
 	},
+	{
+		version: 6,
+		stmts:   []string{addCharacterToolAccessColumn},
+	},
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {
@@ -300,11 +305,15 @@ func migrate(ctx context.Context, db *sql.DB) error {
 					// MySQL commits DDL before the backfill and migration record.
 					var columns int
 					switch stmt {
-					case addCharacterInitialGoalsColumn:
+					case addCharacterInitialGoalsColumn, addCharacterToolAccessColumn:
+						name := "initial_goals_json"
+						if stmt == addCharacterToolAccessColumn {
+							name = "tool_access_json"
+						}
 						if checkErr := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.COLUMNS
 							WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'characters'
-							AND COLUMN_NAME = 'initial_goals_json'`).Scan(&columns); checkErr != nil {
-							return fmt.Errorf("mysql migration v%d: verify character initial goals column: %w", m.version, checkErr)
+							AND COLUMN_NAME = ?`, name).Scan(&columns); checkErr != nil {
+							return fmt.Errorf("mysql migration v%d: verify character %s column: %w", m.version, name, checkErr)
 						}
 						if columns == 1 {
 							continue

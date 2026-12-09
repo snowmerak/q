@@ -56,6 +56,9 @@
 | `GET /api/v1/characters/{id}` | 캐릭터 단건 조회 | `Character` |
 | `PATCH /api/v1/characters/{id}` | 캐릭터 수정 (`expected_version` 필수) | `CharacterPatch` → `Character` |
 | `DELETE /api/v1/characters/{id}` | 캐릭터 삭제 (소프트 삭제, 멱등) | `204` |
+| `GET /api/v1/tools` | 캐릭터 설정에 표시할 Q 툴 목록 | `{ items: { name, description, source }[] }` |
+
+캐릭터의 `tool_access`가 없거나 `{"mode":"all"}`이면 등록된 Q 툴 전체를 사용할 수 있다. `{"mode":"selected","tools":["read_file"]}`이면 나열한 툴만 허용하며, 빈 목록은 전체 차단을 뜻한다. 캐릭터 수정에서 필드를 생략하면 기존 선택을 유지한다. 런타임은 기존 방에서도 현재 캐릭터 설정을 읽으며, 제외된 호출은 승인 요청이나 실행 전에 거부한다.
 
 ### 2.3 룸 · 메시지 · 턴 제어
 | 메서드 & 경로 | 용도 | 주요 요청 / 응답 |

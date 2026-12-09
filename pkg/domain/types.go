@@ -201,24 +201,67 @@ type ModelPrefs struct {
 	ContextWindowOverride int    `json:"context_window_override,omitempty"`
 }
 
+type ToolAccessMode string
+
+const (
+	ToolAccessAll      ToolAccessMode = "all"
+	ToolAccessSelected ToolAccessMode = "selected"
+)
+
+type CharacterToolAccess struct {
+	Mode  ToolAccessMode `json:"mode"`
+	Tools []string       `json:"tools,omitempty"`
+}
+
+func (a *CharacterToolAccess) Validate() error {
+	if a == nil {
+		return nil
+	}
+	switch a.Mode {
+	case ToolAccessAll:
+		if len(a.Tools) != 0 {
+			return fmt.Errorf("tool_access.tools requires selected mode")
+		}
+	case ToolAccessSelected:
+		seen := make(map[string]struct{}, len(a.Tools))
+		for _, name := range a.Tools {
+			if name == "" || strings.TrimSpace(name) != name {
+				return fmt.Errorf("tool_access.tools contains an invalid tool name")
+			}
+			if _, duplicate := seen[name]; duplicate {
+				return fmt.Errorf("tool_access.tools contains duplicate tool names")
+			}
+			seen[name] = struct{}{}
+		}
+	default:
+		return fmt.Errorf("tool_access.mode must be all or selected")
+	}
+	return nil
+}
+
+func (a *CharacterToolAccess) Allows(name string) bool {
+	return a == nil || a.Mode == ToolAccessAll || (a.Mode == ToolAccessSelected && slices.Contains(a.Tools, name))
+}
+
 type Character struct {
-	ID                     string           `json:"id"`
-	Name                   string           `json:"name"`
-	AvatarArtifactID       string           `json:"avatar_artifact_id,omitempty"`
-	Personality            string           `json:"personality,omitempty"`
-	Background             string           `json:"background,omitempty"`
-	Appearance             string           `json:"appearance,omitempty"`
-	InitialValues          []string         `json:"initial_values,omitempty"`
-	InitialGoals           InitialGoals     `json:"initial_goals,omitempty"`
-	Values                 []CharacterValue `json:"values,omitempty"`
-	ValuesRevision         int64            `json:"values_revision"`
-	InitialState           *InitialState    `json:"initial_state,omitempty"`
-	ModelPrefs             *ModelPrefs      `json:"model_prefs,omitempty"`
-	ApprovalPolicyOverride *ApprovalMode    `json:"approval_policy_override,omitempty"`
-	Version                int64            `json:"version"`
-	CreatedAt              int64            `json:"created_at"`
-	UpdatedAt              int64            `json:"updated_at"`
-	DeletedAt              *int64           `json:"deleted_at,omitempty"`
+	ID                     string               `json:"id"`
+	Name                   string               `json:"name"`
+	AvatarArtifactID       string               `json:"avatar_artifact_id,omitempty"`
+	Personality            string               `json:"personality,omitempty"`
+	Background             string               `json:"background,omitempty"`
+	Appearance             string               `json:"appearance,omitempty"`
+	InitialValues          []string             `json:"initial_values,omitempty"`
+	InitialGoals           InitialGoals         `json:"initial_goals,omitempty"`
+	Values                 []CharacterValue     `json:"values,omitempty"`
+	ValuesRevision         int64                `json:"values_revision"`
+	InitialState           *InitialState        `json:"initial_state,omitempty"`
+	ModelPrefs             *ModelPrefs          `json:"model_prefs,omitempty"`
+	ApprovalPolicyOverride *ApprovalMode        `json:"approval_policy_override,omitempty"`
+	ToolAccess             *CharacterToolAccess `json:"tool_access,omitempty"`
+	Version                int64                `json:"version"`
+	CreatedAt              int64                `json:"created_at"`
+	UpdatedAt              int64                `json:"updated_at"`
+	DeletedAt              *int64               `json:"deleted_at,omitempty"`
 }
 
 type GoalHorizon string

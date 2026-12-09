@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/snowmerak/q/v2/pkg/app/config"
 	"github.com/snowmerak/q/v2/pkg/domain"
+	llmprovider "github.com/snowmerak/q/v2/pkg/llm"
 	"github.com/snowmerak/q/v2/pkg/llm/gateway"
 	"github.com/snowmerak/q/v2/pkg/memory"
 	"github.com/snowmerak/q/v2/pkg/runtime"
@@ -82,10 +84,13 @@ func setupToolRuntime(
 		CharacterID: char.ID, CharacterSnapshot: char, Active: true,
 	}})
 
+	commands := task.NewCommandManager(0)
+	t.Cleanup(commands.Close)
 	reg := task.NewRegistry(task.RegistryDeps{
-		RDB:    rdb,
-		Search: idx,
-		Loom:   task.NewLoomStore(rdb, blobs, 64<<20),
+		RDB:      rdb,
+		Search:   idx,
+		Loom:     task.NewLoomStore(rdb, blobs, 64<<20),
+		Commands: commands,
 	})
 	eng := runtime.NewEngine(rdb, idx, staticProviders{snap: runtime.ProviderSnapshot{
 		Config:  cfg,
@@ -228,6 +233,173 @@ func TestToolLoopBypassRequestApproveRejectAndAskUser(t *testing.T) {
 		t.Fatalf("ResolveApproval reject: %v", err)
 	}
 	waitForEvent(t, chRej, "turn.completed", 5*time.Second)
+}
+
+func TestCharacterToolAccessAtModelAndExecution(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		approval domain.ApprovalMode
+		group    bool
+	}{
+		{name: "allowed and blocked actors share a room", approval: domain.ApprovalBypass, group: true},
+		{name: "revoked during approval", approval: domain.ApprovalRequest},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			requests := make(chan llmprovider.ChatRequest, 4)
+			var calls atomic.Int32
+			eng, rdb, roomID := setupToolRuntime(t, test.approval, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v1/models" {
+					_, _ = io.WriteString(w, `{"data":[{"id":"chat-1"}]}`)
+					return
+				}
+				var req struct {
+					llmprovider.ChatRequest
+					Stream bool `json:"stream"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					t.Error(err)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				if !req.Stream {
+					_, _ = io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"[]"}}]}`)
+					return
+				}
+				select {
+				case requests <- req.ChatRequest:
+				default:
+					t.Error("unexpected extra streaming request")
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				if req.Messages[len(req.Messages)-1].Role == llmprovider.RoleTool {
+					_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Done\"},\"finish_reason\":\"stop\"}]}\n\n")
+				} else {
+					_, _ = fmt.Fprintf(w, `data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_%d","type":"function","function":{"name":"run_command","arguments":"{\"command\":\"echo tool-access-check\"}"}}]},"finish_reason":"tool_calls"}]}`+"\n\n", calls.Add(1))
+				}
+				_, _ = io.WriteString(w, "data: [DONE]\n\n")
+			}))
+			ctx := t.Context()
+			room, err := rdb.Rooms().Get(ctx, roomID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			members, err := rdb.Rooms().ListMembers(ctx, roomID)
+			if err != nil || len(members) != 1 {
+				t.Fatalf("list members: %v, %v", members, err)
+			}
+			allowed := members[0].CharacterSnapshot
+			blockedID := allowed.ID
+			if test.group {
+				allowed.ToolAccess = &domain.CharacterToolAccess{Mode: domain.ToolAccessSelected, Tools: []string{"run_command"}}
+				if _, err := rdb.Characters().Update(ctx, allowed); err != nil {
+					t.Fatal(err)
+				}
+				blocked, err := rdb.Characters().Create(ctx, domain.Character{Name: "Iris"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				blockedID = blocked.ID
+				room.ID = ""
+				room.Mode = domain.RoomModeGroup
+				room.MaxTurnsPerInput = 2
+				room, err = rdb.Rooms().Create(ctx, room, []domain.RoomMember{
+					{CharacterID: allowed.ID, CharacterSnapshot: members[0].CharacterSnapshot, BaseSpeed: 60, Active: true},
+					{CharacterID: blocked.ID, CharacterSnapshot: blocked, BaseSpeed: 50, Active: true},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				// Both room snapshots still have the unrestricted policy.
+				blocked.ToolAccess = &domain.CharacterToolAccess{Mode: domain.ToolAccessSelected}
+				if _, err := rdb.Characters().Update(ctx, blocked); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			events, unsubscribe := eng.Events().Subscribe(room.ID, 0)
+			defer unsubscribe()
+			result, err := eng.SubmitTurn(ctx, room.ID, runtime.SubmitTurnRequest{RequestID: "tool-access", Text: "Check tool access"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var pausedID string
+			if !test.group {
+				pause := waitForEvent(t, events, "approval.required", 5*time.Second)
+				inv := pause.Data.(map[string]any)["invocation"].(domain.ToolInvocation)
+				pausedID = inv.ID
+				allowed.ToolAccess = &domain.CharacterToolAccess{Mode: domain.ToolAccessSelected}
+				if _, err := rdb.Characters().Update(ctx, allowed); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := eng.ResolveApproval(ctx, room.ID, inv.ID, "approve", "test stale approval"); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			started := 0
+			timeout := time.After(5 * time.Second)
+		waitTurn:
+			for {
+				select {
+				case ev := <-events:
+					switch ev.Type {
+					case "turn.completed":
+						break waitTurn
+					case "tool.started":
+						started++
+					case "turn.failed", "approval.required":
+						t.Fatalf("unexpected event: %v", ev)
+					}
+				case <-timeout:
+					t.Fatal("turn did not complete")
+				}
+			}
+			wantStarted := 0
+			if test.group {
+				wantStarted = 1
+			}
+			if started != wantStarted {
+				t.Fatalf("started %d tools, want %d", started, wantStarted)
+			}
+			invs, err := rdb.Tools().ListInvocationsByTurn(ctx, result.Turn.ID)
+			if err != nil || len(invs) != wantStarted+1 {
+				t.Fatalf("invocations = %+v, err = %v", invs, err)
+			}
+			for _, inv := range invs {
+				if inv.ActorID == blockedID {
+					if inv.Status != domain.ToolStatusRejected || !strings.Contains(inv.ErrorMessage, "not allowed") || (pausedID != "" && pausedID != inv.ID) {
+						t.Fatalf("blocked invocation: %+v", inv)
+					}
+				} else if inv.ActorID != allowed.ID || inv.Status != domain.ToolStatusCompleted || !strings.Contains(inv.ResultSummary, "command_id") {
+					t.Fatalf("allowed invocation: %+v", inv)
+				}
+			}
+			if len(requests) != 2*(wantStarted+1) {
+				t.Fatalf("got %d model requests", len(requests))
+			}
+			first := <-requests
+			if !slices.ContainsFunc(first.Tools, func(tool llmprovider.Tool) bool { return tool.Function.Name == "run_command" }) {
+				t.Fatal("model did not receive the allowed tool")
+			}
+			if test.group {
+				if len(first.Tools) != 1 {
+					t.Fatalf("expected exactly one tool, got %d", len(first.Tools))
+				}
+				<-requests // Allowed actor's continuation.
+				blocked := <-requests
+				if len(blocked.Tools) != 0 {
+					t.Fatalf("blocked actor received %d tools", len(blocked.Tools))
+				}
+			} else if len(first.Tools) <= 1 {
+				t.Fatal("unrestricted character did not receive the full catalog")
+			}
+			rejected := <-requests
+			last := rejected.Messages[len(rejected.Messages)-1]
+			if len(rejected.Tools) != 0 || last.Role != llmprovider.RoleTool || !strings.Contains(last.Content, "not allowed") {
+				t.Fatalf("model did not receive the rejection: %+v", last)
+			}
+		})
+	}
 }
 
 func TestIdempotentSubmitWhileAwaitingApprovalOrUserDoesNotDuplicate(t *testing.T) {

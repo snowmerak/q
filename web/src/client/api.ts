@@ -30,6 +30,7 @@ import type {
   RoomSummary,
   SkillSummary,
   ToolInvocation,
+  ToolSummary,
   TurnStatus,
   UsageSummary,
   UserQuestion,
@@ -173,6 +174,9 @@ export class QClient {
   // Characters
   listCharacters() {
     return this.request<{ items: Character[] }>("/api/v1/characters");
+  }
+  listTools() {
+    return this.request<{ items: ToolSummary[] }>("/api/v1/tools");
   }
   createCharacter(input: CharacterInput) {
     return this.request<Character>("/api/v1/characters", {

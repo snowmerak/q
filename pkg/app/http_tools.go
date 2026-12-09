@@ -3,8 +3,23 @@ package app
 import (
 	"net/http"
 
+	"github.com/snowmerak/q/v2/pkg/domain"
 	"github.com/snowmerak/q/v2/pkg/knowledge"
 )
+
+func (a *App) handleListTools(w http.ResponseWriter, _ *http.Request) {
+	type tool struct {
+		Name        string            `json:"name"`
+		Description string            `json:"description"`
+		Source      domain.ToolSource `json:"source"`
+	}
+	specs := a.tools.Specs()
+	items := make([]tool, 0, len(specs))
+	for _, spec := range specs {
+		items = append(items, tool{Name: spec.Name, Description: spec.Description, Source: spec.Source})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
 
 func (a *App) handleResolveApproval(w http.ResponseWriter, r *http.Request) {
 	roomID := r.PathValue("id")

@@ -258,6 +258,26 @@ func (e *Engine) ResolveQuestion(ctx context.Context, roomID, questionID, answer
 	return q, nil
 }
 
+func (e *Engine) currentToolAccess(ctx context.Context, actorID string) (*domain.CharacterToolAccess, error) {
+	// Room snapshots can outlive permission changes, including across approval pauses.
+	character, err := e.rdb.Characters().Get(ctx, actorID)
+	if err != nil {
+		return nil, err
+	}
+	return character.ToolAccess, character.ToolAccess.Validate()
+}
+
+func (e *Engine) toolAccessDenial(ctx context.Context, actorID, toolName string) string {
+	access, err := e.currentToolAccess(ctx, actorID)
+	if err != nil {
+		return "Could not verify this character's tool access."
+	}
+	if !access.Allows(toolName) {
+		return fmt.Sprintf("Tool %q is not allowed for this character.", toolName)
+	}
+	return ""
+}
+
 func (e *Engine) processToolCalls(
 	baseCtx context.Context,
 	specCtx context.Context,
@@ -309,11 +329,16 @@ func (e *Engine) processToolCalls(
 			}
 		}
 
+		denial := e.toolAccessDenial(baseCtx, member.CharacterID, tc.Function.Name)
+		invocationExists := resumedApproved
 		if !resumedApproved {
 			needsApproval := false
 			reason := "unknown tool"
-			if specFound {
+			if denial == "" && specFound {
 				needsApproval, reason = task.EvaluateApproval(specCtx, decEval, models.DecisionModel, effectiveMode, spec, tc.Function.Arguments, latestUserText)
+				if needsApproval {
+					denial = e.toolAccessDenial(baseCtx, member.CharacterID, tc.Function.Name)
+				}
 			}
 			inv = domain.ToolInvocation{
 				ID:             domain.NewID(),
@@ -330,7 +355,7 @@ func (e *Engine) processToolCalls(
 				CreatedAt:      domain.NowMS(),
 				UpdatedAt:      domain.NowMS(),
 			}
-			if needsApproval {
+			if needsApproval && denial == "" {
 				inv.Status = domain.ToolStatusPendingApproval
 				cp.PendingInvocationID = inv.ID
 				cp.Phase = "awaiting_approval"
@@ -353,13 +378,33 @@ func (e *Engine) processToolCalls(
 				})
 				return toolLoopPaused, nil
 			}
-			if err := e.rdb.Tools().CreateInvocation(baseCtx, inv); err != nil {
-				e.finishFailed(baseCtx, roomID, turn, "internal", err.Error(), true)
-				return toolLoopFailed, nil
+			if denial == "" {
+				if err := e.rdb.Tools().CreateInvocation(baseCtx, inv); err != nil {
+					e.finishFailed(baseCtx, roomID, turn, "internal", err.Error(), true)
+					return toolLoopFailed, nil
+				}
+				invocationExists = true
 			}
-		} else {
+		}
+
+		if denial == "" && resumedApproved {
 			inv.Status = domain.ToolStatusRunning
 			_ = e.rdb.Tools().UpdateInvocation(baseCtx, inv)
+		}
+
+		// Approval and invocation persistence can yield while the user edits the character.
+		if denial == "" {
+			denial = e.toolAccessDenial(baseCtx, member.CharacterID, tc.Function.Name)
+		}
+		if denial != "" {
+			inv.Status = domain.ToolStatusRejected
+			inv.DecisionReason = denial
+			inv.ErrorMessage = truncateSummary(denial, 1000)
+			inv.ResultSummary = inv.ErrorMessage
+			if !e.recordToolResult(baseCtx, roomID, turn, cp, inv, denial, invocationExists) {
+				return toolLoopFailed, nil
+			}
+			continue
 		}
 
 		e.events.Publish(roomID, "actor.status", map[string]any{
@@ -483,33 +528,46 @@ func (e *Engine) processToolCalls(
 		inv.ResultSummary = truncateSummary(out.Content, 1000)
 		inv.ArtifactID = out.ArtifactID
 
-		cp.ToolHistory = append(cp.ToolHistory, llmprovider.Message{
-			Role:       llmprovider.RoleTool,
-			ToolCallID: tc.ID,
-			Content:    out.Content,
-		})
-		cp.RemainingCalls = cp.RemainingCalls[1:]
-		cp.PendingInvocationID = ""
-		cp.Phase = "tool_completed"
-		cpBytes, _ := json.Marshal(cp)
-		turn.CheckpointJSON = string(cpBytes)
-
-		if err := e.rdb.Tx(baseCtx, func(tx storage.RDBTx) error {
-			if err := tx.Tools().UpdateInvocation(baseCtx, inv); err != nil {
-				return err
-			}
-			return tx.Turns().Update(baseCtx, *turn)
-		}); err != nil {
-			e.finishFailed(baseCtx, roomID, turn, "internal", err.Error(), true)
+		if !e.recordToolResult(baseCtx, roomID, turn, cp, inv, out.Content, true) {
 			return toolLoopFailed, nil
 		}
-
-		e.events.Publish(roomID, "tool.completed", map[string]any{
-			"turn_id":    turn.ID,
-			"invocation": inv,
-		})
 	}
 	return toolLoopContinue, specCtx
+}
+
+func (e *Engine) recordToolResult(ctx context.Context, roomID string, turn *domain.Turn, cp *turnCheckpoint, inv domain.ToolInvocation, result string, invocationExists bool) bool {
+	cp.ToolHistory = append(cp.ToolHistory, llmprovider.Message{
+		Role:       llmprovider.RoleTool,
+		ToolCallID: inv.CallID,
+		Content:    result,
+	})
+	cp.RemainingCalls = cp.RemainingCalls[1:]
+	cp.PendingInvocationID = ""
+	cp.Phase = "tool_completed"
+	cpBytes, _ := json.Marshal(cp)
+	turn.CheckpointJSON = string(cpBytes)
+
+	if err := e.rdb.Tx(ctx, func(tx storage.RDBTx) error {
+		var err error
+		if invocationExists {
+			err = tx.Tools().UpdateInvocation(ctx, inv)
+		} else {
+			err = tx.Tools().CreateInvocation(ctx, inv)
+		}
+		if err != nil {
+			return err
+		}
+		return tx.Turns().Update(ctx, *turn)
+	}); err != nil {
+		e.finishFailed(ctx, roomID, turn, "internal", err.Error(), true)
+		return false
+	}
+
+	e.events.Publish(roomID, "tool.completed", map[string]any{
+		"turn_id":    turn.ID,
+		"invocation": inv,
+	})
+	return true
 }
 
 func accumulateToolCallChunk(acc map[int]*llmprovider.ToolCall, fragments []llmprovider.ToolCall) {

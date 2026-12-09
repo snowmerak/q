@@ -198,7 +198,7 @@ func (r *personaRepo) Delete(ctx context.Context, id string, deletedAt int64) er
 
 type characterRepo struct{ db dbExec }
 
-const characterColumns = `id, name, avatar_artifact_id, personality, background, appearance, initial_values_json, initial_state_json, model_prefs_json, approval_policy_override, version, created_at, updated_at, deleted_at, values_json, values_revision, initial_goals_json`
+const characterColumns = `id, name, avatar_artifact_id, personality, background, appearance, initial_values_json, initial_state_json, model_prefs_json, approval_policy_override, version, created_at, updated_at, deleted_at, values_json, values_revision, initial_goals_json, tool_access_json`
 
 func (r *characterRepo) Create(ctx context.Context, c domain.Character) (domain.Character, error) {
 	if c.ID == "" {
@@ -232,6 +232,10 @@ func (r *characterRepo) Create(ctx context.Context, c domain.Character) (domain.
 	if err != nil {
 		return domain.Character{}, err
 	}
+	toolAccessJSON, err := marshalJSONString(c.ToolAccess, "null")
+	if err != nil {
+		return domain.Character{}, err
+	}
 	initState, err := marshalJSONString(c.InitialState, "{}")
 	if err != nil {
 		return domain.Character{}, err
@@ -245,8 +249,8 @@ func (r *characterRepo) Create(ctx context.Context, c domain.Character) (domain.
 		override = string(*c.ApprovalPolicyOverride)
 	}
 	_, err = r.db.ExecContext(ctx,
-		`INSERT INTO characters (`+characterColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		c.ID, c.Name, c.AvatarArtifactID, c.Personality, c.Background, c.Appearance, initVals, initState, modelPrefs, override, c.Version, c.CreatedAt, c.UpdatedAt, c.DeletedAt, values, c.ValuesRevision, goalsJSON,
+		`INSERT INTO characters (`+characterColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		c.ID, c.Name, c.AvatarArtifactID, c.Personality, c.Background, c.Appearance, initVals, initState, modelPrefs, override, c.Version, c.CreatedAt, c.UpdatedAt, c.DeletedAt, values, c.ValuesRevision, goalsJSON, toolAccessJSON,
 	)
 	if err != nil {
 		return domain.Character{}, mapSQLiteErr(err)
@@ -259,12 +263,17 @@ func scanCharacter(scan func(dest ...any) error) (domain.Character, error) {
 	var initVals, initState, modelPrefs, override string
 	var deletedAt sql.NullInt64
 	var values sql.NullString
-	var goalsJSON sql.NullString
-	if err := scan(&c.ID, &c.Name, &c.AvatarArtifactID, &c.Personality, &c.Background, &c.Appearance, &initVals, &initState, &modelPrefs, &override, &c.Version, &c.CreatedAt, &c.UpdatedAt, &deletedAt, &values, &c.ValuesRevision, &goalsJSON); err != nil {
+	var goalsJSON, toolAccessJSON sql.NullString
+	if err := scan(&c.ID, &c.Name, &c.AvatarArtifactID, &c.Personality, &c.Background, &c.Appearance, &initVals, &initState, &modelPrefs, &override, &c.Version, &c.CreatedAt, &c.UpdatedAt, &deletedAt, &values, &c.ValuesRevision, &goalsJSON, &toolAccessJSON); err != nil {
 		return domain.Character{}, mapSQLiteErr(err)
 	}
 	if goalsJSON.Valid {
 		_ = json.Unmarshal([]byte(goalsJSON.String), &c.InitialGoals)
+	}
+	if toolAccessJSON.Valid {
+		if err := json.Unmarshal([]byte(toolAccessJSON.String), &c.ToolAccess); err != nil {
+			return domain.Character{}, fmt.Errorf("decode character tool access: %w", err)
+		}
 	}
 	if values.Valid && values.String != "" && values.String != "[]" {
 		_ = json.Unmarshal([]byte(values.String), &c.Values)
@@ -333,6 +342,10 @@ func (r *characterRepo) Update(ctx context.Context, c domain.Character) (domain.
 	if err != nil {
 		return domain.Character{}, err
 	}
+	toolAccessJSON, err := marshalJSONString(c.ToolAccess, "null")
+	if err != nil {
+		return domain.Character{}, err
+	}
 	initState, err := marshalJSONString(c.InitialState, "{}")
 	if err != nil {
 		return domain.Character{}, err
@@ -346,9 +359,9 @@ func (r *characterRepo) Update(ctx context.Context, c domain.Character) (domain.
 		override = string(*c.ApprovalPolicyOverride)
 	}
 	res, err := r.db.ExecContext(ctx,
-		`UPDATE characters SET name = ?, avatar_artifact_id = ?, personality = ?, background = ?, appearance = ?, initial_values_json = ?, initial_state_json = ?, model_prefs_json = ?, approval_policy_override = ?, initial_goals_json = ?, version = ?, updated_at = ?
+		`UPDATE characters SET name = ?, avatar_artifact_id = ?, personality = ?, background = ?, appearance = ?, initial_values_json = ?, initial_state_json = ?, model_prefs_json = ?, approval_policy_override = ?, tool_access_json = ?, initial_goals_json = ?, version = ?, updated_at = ?
 		 WHERE id = ? AND version = ? AND deleted_at IS NULL`,
-		c.Name, c.AvatarArtifactID, c.Personality, c.Background, c.Appearance, initVals, initState, modelPrefs, override, goalsJSON, c.Version, c.UpdatedAt, c.ID, expected,
+		c.Name, c.AvatarArtifactID, c.Personality, c.Background, c.Appearance, initVals, initState, modelPrefs, override, toolAccessJSON, goalsJSON, c.Version, c.UpdatedAt, c.ID, expected,
 	)
 	if err != nil {
 		return domain.Character{}, mapSQLiteErr(err)

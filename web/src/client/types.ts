@@ -382,6 +382,16 @@ export interface CharacterGoal {
   cleared_at?: number;
 }
 
+export type CharacterToolAccess =
+  | { mode: "all" }
+  | { mode: "selected"; tools?: string[] };
+
+export interface ToolSummary {
+  name: string;
+  description: string;
+  source: "builtin" | "mcp" | "browser" | "subagent";
+}
+
 export interface Character {
   id: string;
   name: string;
@@ -399,6 +409,7 @@ export interface Character {
   };
   model_prefs?: ModelPrefs;
   approval_policy_override?: ApprovalMode;
+  tool_access?: CharacterToolAccess;
   version: number;
   created_at: number;
   updated_at: number;
@@ -415,6 +426,7 @@ export interface CharacterInput {
   initial_state?: Character["initial_state"];
   model_prefs?: ModelPrefs;
   approval_policy_override?: ApprovalMode;
+  tool_access?: CharacterToolAccess;
 }
 
 export interface CharacterPatch extends Partial<CharacterInput> {

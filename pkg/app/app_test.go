@@ -104,6 +104,69 @@ func TestAppLifecycleEndpointsAndSingleInstanceLock(t *testing.T) {
 	}
 }
 
+func TestCharacterToolAccessAPI(t *testing.T) {
+	a, err := app.Open(t.Context(), app.Options{DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = a.Close(context.Background()) })
+	h := a.Handler()
+	request := func(method, path, body string, wantStatus int) []byte {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)))
+		if rec.Code != wantStatus {
+			t.Fatalf("%s %s: status %d, want %d, body=%s", method, path, rec.Code, wantStatus, rec.Body.String())
+		}
+		return rec.Body.Bytes()
+	}
+	type listedTool struct {
+		Name   string            `json:"name"`
+		Source domain.ToolSource `json:"source"`
+	}
+	var catalog struct {
+		Items []listedTool `json:"items"`
+	}
+	if err := json.Unmarshal(request("GET", "/api/v1/tools", "", 200), &catalog); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(catalog.Items, func(tool listedTool) bool {
+		return tool.Name == "run_command" && tool.Source == domain.ToolSourceBuiltin
+	}) {
+		t.Fatal("tool catalog omitted run_command")
+	}
+
+	var ch domain.Character
+	if err := json.Unmarshal(request("POST", "/api/v1/characters",
+		`{"name":"Reader","tool_access":{"mode":"selected","tools":["read_file","mcp_disconnected_search"]}}`, 201), &ch); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/v1/characters/" + ch.ID
+	readCharacter := func() domain.Character {
+		t.Helper()
+		var stored domain.Character
+		if err := json.Unmarshal(request("GET", path, "", 200), &stored); err != nil {
+			t.Fatal(err)
+		}
+		return stored
+	}
+	request("PATCH", path, fmt.Sprintf(`{"expected_version":%d,"name":"Renamed"}`, ch.Version), 200)
+	ch = readCharacter()
+	if !ch.ToolAccess.Allows("read_file") || !ch.ToolAccess.Allows("mcp_disconnected_search") || ch.ToolAccess.Allows("run_command") {
+		t.Fatalf("unexpected stored policy after unrelated edit: %+v", ch.ToolAccess)
+	}
+	request("PATCH", path, fmt.Sprintf(`{"expected_version":%d,"tool_access":{"mode":"invalid"}}`, ch.Version), 400)
+	request("PATCH", path, fmt.Sprintf(`{"expected_version":%d,"tool_access":{"mode":"selected","tools":[]}}`, ch.Version), 200)
+	ch = readCharacter()
+	if ch.ToolAccess == nil || ch.ToolAccess.Mode != domain.ToolAccessSelected || ch.ToolAccess.Allows("read_file") {
+		t.Fatalf("unexpected stored empty policy: %+v", ch.ToolAccess)
+	}
+	request("PATCH", path, fmt.Sprintf(`{"expected_version":%d,"tool_access":{"mode":"all"}}`, ch.Version), 200)
+	if ch := readCharacter(); !ch.ToolAccess.Allows("run_command") {
+		t.Fatalf("unexpected stored policy after switching to all: %+v", ch.ToolAccess)
+	}
+}
+
 func TestModelsEndpointListsEnabledProviders(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/models" {

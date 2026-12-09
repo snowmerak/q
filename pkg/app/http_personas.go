@@ -28,30 +28,32 @@ type personaPatch struct {
 }
 
 type characterInput struct {
-	Name                   string               `json:"name"`
-	AvatarArtifactID       string               `json:"avatar_artifact_id,omitempty"`
-	Personality            string               `json:"personality,omitempty"`
-	Background             string               `json:"background,omitempty"`
-	Appearance             string               `json:"appearance,omitempty"`
-	InitialValues          []string             `json:"initial_values,omitempty"`
-	InitialGoals           domain.InitialGoals  `json:"initial_goals,omitempty"`
-	InitialState           *domain.InitialState `json:"initial_state,omitempty"`
-	ModelPrefs             *domain.ModelPrefs   `json:"model_prefs,omitempty"`
-	ApprovalPolicyOverride *domain.ApprovalMode `json:"approval_policy_override,omitempty"`
+	Name                   string                      `json:"name"`
+	AvatarArtifactID       string                      `json:"avatar_artifact_id,omitempty"`
+	Personality            string                      `json:"personality,omitempty"`
+	Background             string                      `json:"background,omitempty"`
+	Appearance             string                      `json:"appearance,omitempty"`
+	InitialValues          []string                    `json:"initial_values,omitempty"`
+	InitialGoals           domain.InitialGoals         `json:"initial_goals,omitempty"`
+	InitialState           *domain.InitialState        `json:"initial_state,omitempty"`
+	ModelPrefs             *domain.ModelPrefs          `json:"model_prefs,omitempty"`
+	ApprovalPolicyOverride *domain.ApprovalMode        `json:"approval_policy_override,omitempty"`
+	ToolAccess             *domain.CharacterToolAccess `json:"tool_access,omitempty"`
 }
 
 type characterPatch struct {
-	ExpectedVersion        *int64               `json:"expected_version"`
-	Name                   *string              `json:"name,omitempty"`
-	AvatarArtifactID       *string              `json:"avatar_artifact_id,omitempty"`
-	Personality            *string              `json:"personality,omitempty"`
-	Background             *string              `json:"background,omitempty"`
-	Appearance             *string              `json:"appearance,omitempty"`
-	InitialValues          *[]string            `json:"initial_values,omitempty"`
-	InitialGoals           *domain.InitialGoals `json:"initial_goals,omitempty"`
-	InitialState           *domain.InitialState `json:"initial_state,omitempty"`
-	ModelPrefs             *domain.ModelPrefs   `json:"model_prefs,omitempty"`
-	ApprovalPolicyOverride *domain.ApprovalMode `json:"approval_policy_override,omitempty"`
+	ExpectedVersion        *int64                      `json:"expected_version"`
+	Name                   *string                     `json:"name,omitempty"`
+	AvatarArtifactID       *string                     `json:"avatar_artifact_id,omitempty"`
+	Personality            *string                     `json:"personality,omitempty"`
+	Background             *string                     `json:"background,omitempty"`
+	Appearance             *string                     `json:"appearance,omitempty"`
+	InitialValues          *[]string                   `json:"initial_values,omitempty"`
+	InitialGoals           *domain.InitialGoals        `json:"initial_goals,omitempty"`
+	InitialState           *domain.InitialState        `json:"initial_state,omitempty"`
+	ModelPrefs             *domain.ModelPrefs          `json:"model_prefs,omitempty"`
+	ApprovalPolicyOverride *domain.ApprovalMode        `json:"approval_policy_override,omitempty"`
+	ToolAccess             *domain.CharacterToolAccess `json:"tool_access,omitempty"`
 }
 
 func (a *App) handleListPersonas(w http.ResponseWriter, r *http.Request) {
@@ -171,6 +173,10 @@ func (a *App) handleCreateCharacter(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_input", "invalid approval_policy_override", false, nil)
 		return
 	}
+	if err := in.ToolAccess.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_input", err.Error(), false, nil)
+		return
+	}
 	created, err := a.rdb.Characters().Create(r.Context(), domain.Character{
 		Name:                   in.Name,
 		AvatarArtifactID:       strings.TrimSpace(in.AvatarArtifactID),
@@ -182,6 +188,7 @@ func (a *App) handleCreateCharacter(w http.ResponseWriter, r *http.Request) {
 		InitialState:           in.InitialState,
 		ModelPrefs:             in.ModelPrefs,
 		ApprovalPolicyOverride: in.ApprovalPolicyOverride,
+		ToolAccess:             in.ToolAccess,
 	})
 	if err != nil {
 		writeDomainError(w, err)
@@ -211,6 +218,10 @@ func (a *App) handlePatchCharacter(w http.ResponseWriter, r *http.Request) {
 	}
 	if patch.ApprovalPolicyOverride != nil && !patch.ApprovalPolicyOverride.Valid() {
 		writeError(w, http.StatusBadRequest, "invalid_input", "invalid approval_policy_override", false, nil)
+		return
+	}
+	if err := patch.ToolAccess.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_input", err.Error(), false, nil)
 		return
 	}
 	errVersionMismatch := errors.New("character version mismatch")
@@ -259,6 +270,9 @@ func (a *App) handlePatchCharacter(w http.ResponseWriter, r *http.Request) {
 		}
 		if patch.ApprovalPolicyOverride != nil {
 			cur.ApprovalPolicyOverride = patch.ApprovalPolicyOverride
+		}
+		if patch.ToolAccess != nil {
+			cur.ToolAccess = patch.ToolAccess
 		}
 		updated, err = characters.Update(ctx, cur)
 		if err == nil && patch.InitialValues != nil && cur.ValuesRevision == 0 && len(updated.InitialValues) > 0 {

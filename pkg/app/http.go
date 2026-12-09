@@ -41,6 +41,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/models/refresh", a.handleRefreshModels)
 	mux.HandleFunc("GET /api/v1/decisions/models", a.handleGetDecisionModels)
 	mux.HandleFunc("GET /api/v1/fs/directories", a.handleListDirectories)
+	mux.HandleFunc("GET /api/v1/tools", a.handleListTools)
 
 	// Personas & Characters
 	mux.HandleFunc("GET /api/v1/personas", a.handleListPersonas)

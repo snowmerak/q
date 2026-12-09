@@ -931,7 +931,11 @@ func (e *Engine) executeActorStep(
 
 			var toolDefs []llmprovider.Tool
 			if toolReg != nil && (modelMeta.Capabilities == nil || modelMeta.Capabilities.ToolCalling == nil || *modelMeta.Capabilities.ToolCalling) {
-				toolDefs = toolReg.ToolDefinitions()
+				if access, err := e.currentToolAccess(specCtx, member.CharacterID); err == nil {
+					toolDefs = slices.DeleteFunc(toolReg.ToolDefinitions(), func(tool llmprovider.Tool) bool {
+						return !access.Allows(tool.Function.Name)
+					})
+				}
 			}
 
 			// Step 4: Stream response

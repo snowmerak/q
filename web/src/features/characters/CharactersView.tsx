@@ -5,12 +5,14 @@ import { QAPIError } from "@/client/api";
 import type {
   ApprovalMode,
   Character,
+  CharacterToolAccess,
   DecisionModelInfo,
   LLMRolesConfig,
   ModelInfo,
   Persona,
   PersonaCharacterProfile,
   ProviderSummary,
+  ToolSummary,
 } from "@/client/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -158,6 +160,10 @@ export function CharactersView({ client }: { client: QClient }) {
   const [recallPlannerModel, setRecallPlannerModel] = useState("");
   const [decisionModel, setDecisionModel] = useState("");
   const [approvalOverride, setApprovalOverride] = useState<"" | ApprovalMode>("");
+  const [toolAccessMode, setToolAccessMode] = useState<CharacterToolAccess["mode"]>("all");
+  const [selectedTools, setSelectedTools] = useState<string[]>([]);
+  const [toolCatalog, setToolCatalog] = useState<ToolSummary[]>();
+  const [toolCatalogFailed, setToolCatalogFailed] = useState(false);
   const [charVersion, setCharVersion] = useState<number>(1);
 
   // Persona form
@@ -218,6 +224,30 @@ export function CharactersView({ client }: { client: QClient }) {
     void loadAll();
   }, [loadAll]);
 
+  useEffect(() => {
+    let active = true;
+    setToolCatalogFailed(false);
+    void client.listTools().then(
+      ({ items }) => {
+        if (active) setToolCatalog(items);
+      },
+      () => {
+        if (active) setToolCatalogFailed(true);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [client]);
+
+  const unavailableTools = selectedTools.filter(
+    (name) => !toolCatalog?.some((tool) => tool.name === name),
+  );
+
+  const toggleTool = (name: string, checked: boolean) => {
+    setSelectedTools((tools) => checked ? [...tools, name] : tools.filter((tool) => tool !== name));
+  };
+
   const selectCharacter = (c: Character | null) => {
     characterSelection.current++;
     setBanner("");
@@ -226,6 +256,8 @@ export function CharactersView({ client }: { client: QClient }) {
     setChatProviderFilter("");
     setChatProviderFilterEdited(false);
     setACPMode(c?.model_prefs?.acp_mode ?? "");
+    setToolAccessMode(c?.tool_access?.mode ?? "all");
+    setSelectedTools(c?.tool_access?.mode === "selected" ? c.tool_access.tools ?? [] : []);
     if (!c) {
       setSelectedCharId("__new__");
       setCharName("");
@@ -365,6 +397,9 @@ export function CharactersView({ client }: { client: QClient }) {
       ...(recallPlannerModel ? { recall_planner_model: recallPlannerModel } : {}),
       ...(decisionModel ? { decision_model: decisionModel } : {}),
     };
+    const toolAccess: CharacterToolAccess = toolAccessMode === "all"
+      ? { mode: "all" }
+      : { mode: "selected", tools: selectedTools };
     const payload = {
       name: charName.trim(),
       avatar_artifact_id: charAvatarArtifactId,
@@ -379,6 +414,7 @@ export function CharactersView({ client }: { client: QClient }) {
           ? undefined
           : {},
       ...(approvalOverride ? { approval_policy_override: approvalOverride } : {}),
+      tool_access: toolAccess,
     };
     setSavingCharacter(true);
     try {
@@ -818,6 +854,58 @@ export function CharactersView({ client }: { client: QClient }) {
                         <option value="auto-detection">auto-detection</option>
                         <option value="request">request</option>
                       </select>
+                    </div>
+                    <div className="space-y-2 md:col-span-2">
+                      <Label htmlFor="char-tool-access">Tool Access</Label>
+                      <select
+                        id="char-tool-access"
+                        className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+                        value={toolAccessMode}
+                        onChange={(e) => setToolAccessMode(e.target.value as CharacterToolAccess["mode"])}
+                      >
+                        <option value="all">All tools</option>
+                        <option value="selected">Selected tools only</option>
+                      </select>
+                      {toolAccessMode === "selected" && (
+                        <fieldset className="min-w-0 space-y-2">
+                          <legend className="sr-only">Allowed tools</legend>
+                          <p className="text-xs text-muted-foreground">
+                            An empty selection disables all Q tools for this character.
+                          </p>
+                          {toolCatalogFailed && <p role="status" className="text-sm text-destructive">Could not load tools.</p>}
+                          {!toolCatalog && !toolCatalogFailed && <p role="status" className="text-sm text-muted-foreground">Loading tools…</p>}
+                          <div className="max-h-64 divide-y overflow-y-auto rounded-md border">
+                            {toolCatalog?.map((tool) => (
+                              <label key={tool.name} className="flex cursor-pointer items-start gap-2 p-2">
+                                <input
+                                  type="checkbox"
+                                  className="mt-0.5 accent-primary"
+                                  aria-label={tool.name}
+                                  checked={selectedTools.includes(tool.name)}
+                                  onChange={(e) => toggleTool(tool.name, e.target.checked)}
+                                />
+                                <span className="min-w-0">
+                                  <span className="block break-all font-mono text-xs">{tool.name}</span>
+                                  {tool.description && <span className="block text-xs text-muted-foreground">{tool.description}</span>}
+                                </span>
+                              </label>
+                            ))}
+                            {unavailableTools.map((name) => (
+                              <label key={name} className="flex cursor-pointer items-center gap-2 p-2">
+                                <input
+                                  type="checkbox"
+                                  className="accent-primary"
+                                  aria-label={name}
+                                  checked
+                                  onChange={(e) => toggleTool(name, e.target.checked)}
+                                />
+                                <span className="break-all font-mono text-xs">{name}</span>
+                                {toolCatalog && <span className="text-xs text-muted-foreground">Unavailable</span>}
+                              </label>
+                            ))}
+                          </div>
+                        </fieldset>
+                      )}
                     </div>
                   </div>
                   <div className="flex justify-end">

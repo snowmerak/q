@@ -260,6 +260,10 @@ var migrations = []migration{
 			`CREATE INDEX IF NOT EXISTS idx_usage_events_created ON usage_events(created_at DESC)`,
 		},
 	},
+	{
+		version: 6,
+		stmts:   []string{`ALTER TABLE characters ADD COLUMN IF NOT EXISTS tool_access_json TEXT`},
+	},
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {

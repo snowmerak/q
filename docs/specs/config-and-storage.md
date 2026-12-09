@@ -181,7 +181,7 @@
 1. **`personas`**
    - `id` (PK), `name`, `description`, `avatar_artifact_id`, `is_default` (`BOOLEAN`), `version`, `created_at`, `updated_at`, `deleted_at`
 2. **`characters`**
-   - `id` (PK), `name`, `avatar_artifact_id`, `personality`, `background`, `appearance`, `initial_values_json` (string[]), `initial_state_json`, `model_prefs_json` (primary/memory/recall/reasoning), `approval_policy_override`, `version`, `created_at`, `updated_at`, `deleted_at`
+   - `id` (PK), `name`, `avatar_artifact_id`, `personality`, `background`, `appearance`, `initial_values_json` (string[]), `initial_state_json`, `model_prefs_json` (primary/memory/recall/reasoning), `approval_policy_override`, `tool_access_json` (SQL NULL 또는 JSON null이면 전체 허용), `version`, `created_at`, `updated_at`, `deleted_at`
 3. **`rooms`**
    - `id` (PK), `title`, `mode` (`"direct"` | `"group"`), `persona_id` (FK→`personas`), `persona_snapshot_json`, `approval_mode_override`, `model_overrides_json`, `max_turns_per_input` (`INT`), `context_version` (`BIGINT`), `version`, `created_at`, `updated_at`, `deleted_at`
 4. **`room_members`**

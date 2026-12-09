@@ -120,6 +120,28 @@ func TestConversationSessionReusesThreadWithoutHistory(t *testing.T) {
 	}
 }
 
+func TestConversationLineageDoesNotReuseThreadAfterToolCatalogChange(t *testing.T) {
+	provider := New()
+	t.Cleanup(func() { _ = provider.Close() })
+	req := llmprovider.ChatRequest{
+		Messages: []llmprovider.Message{{Role: llmprovider.RoleUser, Content: "Read notes"}},
+		Tools: []llmprovider.Tool{{
+			Type:     llmprovider.ToolTypeFunction,
+			Function: llmprovider.FunctionDefinition{Name: "read_file"},
+		}},
+	}
+	assistant := llmprovider.Message{Role: llmprovider.RoleAssistant, Content: "Done"}
+	provider.saveConversationCheckpoint(req, assistant, "thread_with_tools", "turn-1")
+	req.Messages = append(req.Messages, assistant, llmprovider.Message{Role: llmprovider.RoleUser, Content: "Continue"})
+	if got := provider.inferConversation(t.Context(), req); !got.inferred || got.checkpoint.ThreadID != "thread_with_tools" {
+		t.Fatalf("unchanged catalog did not reuse the thread: %+v", got)
+	}
+	req.Tools = nil
+	if got := provider.inferConversation(t.Context(), req); got.inferred {
+		t.Fatalf("empty catalog matched a thread with tools: %+v", got)
+	}
+}
+
 func serveSessionConversation(transport *fakeTransport) error {
 	turn := 0
 	starts := 0
