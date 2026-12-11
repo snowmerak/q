@@ -1,7 +1,45 @@
+const THEME_KEY = "q-ui-theme";
+const THEME_CYCLE = { system: "light", light: "dark", dark: "system" };
+const THEME_LABELS = { system: "Auto", light: "Light", dark: "Dark" };
 const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
-const syncSystemTheme = ({ matches }) => document.documentElement.classList.toggle("dark", matches);
-syncSystemTheme(systemTheme);
-systemTheme.addEventListener("change", syncSystemTheme);
+const themeToggle = document.querySelector("#theme-toggle");
+
+function readStoredTheme() {
+  try {
+    const val = window.localStorage.getItem(THEME_KEY);
+    if (val === "light" || val === "dark" || val === "system") return val;
+  } catch {
+    // Storage can be restricted in embedded webviews.
+  }
+  return "system";
+}
+
+let themePref = readStoredTheme();
+
+function applyTheme() {
+  const dark = themePref === "dark" || (themePref === "system" && systemTheme.matches);
+  document.documentElement.classList.toggle("dark", dark);
+  document.documentElement.classList.toggle("light", !dark);
+  document.documentElement.style.colorScheme = dark ? "dark" : "light";
+  if (themeToggle) {
+    themeToggle.textContent = `Theme: ${THEME_LABELS[themePref]}`;
+    themeToggle.title = `Theme: ${THEME_LABELS[themePref]} (click to switch)`;
+  }
+}
+
+applyTheme();
+systemTheme.addEventListener("change", () => {
+  if (themePref === "system") applyTheme();
+});
+themeToggle?.addEventListener("click", () => {
+  themePref = THEME_CYCLE[themePref] ?? "system";
+  try {
+    window.localStorage.setItem(THEME_KEY, themePref);
+  } catch {
+    // Ignore storage errors.
+  }
+  applyTheme();
+});
 
 const list = document.querySelector("#sessions");
 const form = document.querySelector("#create-session");

@@ -1,5 +1,5 @@
 import type { ModelInfo, ProviderSummary } from "@/client/types";
-import { findDiscoveredModel } from "@/components/ui/reasoning-select";
+import { findDiscoveredModel } from "@/lib/reasoning";
 
 export function providerPrefixOfModel(modelId: string): string {
   const separator = modelId.indexOf("/");

@@ -1,0 +1,250 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { QClient } from "@/client/api";
+import type { ConfigView, HealthStatus, ModelInfo, UsageSummary } from "@/client/types";
+import { EmbeddingsTab } from "./components/EmbeddingsTab";
+import { ModelBehaviorTab } from "./components/ModelBehaviorTab";
+import { ModelsAndRolesTab } from "./components/ModelsAndRolesTab";
+import { ProvidersTab } from "./components/ProvidersTab";
+import { RawJsonTab } from "./components/RawJsonTab";
+import { StorageAndServerTab } from "./components/StorageAndServerTab";
+import { ToolsAndMcpTab } from "./components/ToolsAndMcpTab";
+import { UsageTab } from "./components/UsageTab";
+import {
+  cleanBehavior,
+  cleanMetadata,
+  cleanSampling,
+  findOwningProvider,
+  formatBytes,
+  parseACPEnvironment,
+  stripProviderPrefix,
+  uniqueId,
+} from "./settingsHelpers";
+import { SettingsWorkspace } from "./SettingsWorkspace";
+
+const sampleCfg: ConfigView = {
+  version: 2,
+  server: {
+    listen: "127.0.0.1:17070",
+    open_browser: false,
+    mobile_web: {
+      enabled: true,
+      listen_ip: "127.0.0.1",
+      port: 17071,
+    },
+  },
+  storage: {
+    rdb: { driver: "sqlite", sqlite_path: "q.sqlite" },
+    search: { driver: "bleve" },
+    blob: { driver: "local", loom_gc: { trigger_ratio: 0.8, target_ratio: 0.6, grace_hours: 1 } },
+  },
+  llm: {
+    providers: [
+      {
+        id: "openai",
+        type: "openai-compatible",
+        prefix: "openai",
+        enabled: true,
+        base_url: "https://api.openai.com/v1",
+        api_key_env: "OPENAI_API_KEY",
+      },
+    ],
+    roles: {
+      chat_model: "openai/gpt-4.1",
+    },
+  },
+  decisions: {
+    providers: [],
+    models: [],
+  },
+  embeddings: {
+    enabled: true,
+    provider_id: "openai",
+    model: "text-embedding-3-small",
+  },
+  tools: {
+    approval_mode: "request",
+    browser_control: { enabled: true, preferred: "cdp-q-driver" },
+  },
+};
+
+const sampleModels: ModelInfo[] = [
+  {
+    id: "openai/gpt-4.1",
+    context_length: 128000,
+    capabilities: {
+      tool_calling: true,
+      reasoning: { supported: true, control: "effort", supported_efforts: ["low", "medium", "high"] },
+    },
+  },
+];
+
+const sampleHealth: HealthStatus = {
+  status: "ready",
+  rdb: "ready",
+  search: "ready",
+  blob: "ready",
+  mobile_web: {
+    enabled: true,
+    running: true,
+    listen_ip: "127.0.0.1",
+    port: 17071,
+    bound_address: "127.0.0.1:17071",
+    urls: ["http://127.0.0.1:17071/m"],
+  },
+};
+
+const sampleUsage: UsageSummary = {
+  totals: {
+    calls: 4,
+    prompt_tokens: 1000,
+    completion_tokens: 250,
+    cached_tokens: 400,
+    cache_write_tokens: 50,
+    total_tokens: 1250,
+  },
+  by_category: [
+    {
+      category: "chat",
+      calls: 4,
+      prompt_tokens: 1000,
+      completion_tokens: 250,
+      cached_tokens: 400,
+      cache_write_tokens: 50,
+      total_tokens: 1250,
+    },
+  ],
+  by_model: [
+    {
+      model: "openai/gpt-4.1",
+      calls: 4,
+      prompt_tokens: 1000,
+      completion_tokens: 250,
+      cached_tokens: 400,
+      cache_write_tokens: 50,
+      total_tokens: 1250,
+    },
+  ],
+  by_room: [],
+};
+
+describe("Phase 5 settingsHelpers", () => {
+  it("parses ACP environment lines, strips prefixes, formats bytes, and generates unique IDs", () => {
+    expect(parseACPEnvironment("FOO=bar\n#comment_without_equals\n BAZ = a=b ")).toEqual({
+      FOO: "bar",
+      BAZ: " a=b ",
+    });
+    expect(parseACPEnvironment("no_equals_here")).toBeUndefined();
+    expect(stripProviderPrefix("openai/text-embedding-3-small", "openai")).toBe(
+      "text-embedding-3-small",
+    );
+    expect(formatBytes(512)).toBe("512 B");
+    expect(formatBytes(2048)).toBe("2.0 KiB");
+    expect(formatBytes(2 * 1024 * 1024)).toBe("2.0 MiB");
+    expect(uniqueId("openai", ["openai", "openai-2"])).toBe("openai-3");
+  });
+
+  it("cleans metadata, sampling, and behavior overrides cleanly", () => {
+    expect(cleanMetadata({ context_length: 0, capabilities: {} })).toBeUndefined();
+    expect(
+      cleanMetadata({ context_length: 131072, capabilities: { tool_calling: true } }),
+    ).toEqual({
+      context_length: 131072,
+      capabilities: { tool_calling: true },
+    });
+    expect(cleanSampling({ temperature: Number.NaN, top_p: 0.9 })).toEqual({ top_p: 0.9 });
+    expect(cleanBehavior({ output_limit: 0 })).toBeUndefined();
+    expect(findOwningProvider("openai/gpt-4.1", sampleCfg.llm.providers)).toEqual({
+      providerIndex: 0,
+      upstreamId: "gpt-4.1",
+    });
+  });
+});
+
+describe("Phase 5 Settings Liquid Glass components", () => {
+  const client = new QClient();
+
+  it("renders SettingsWorkspace header shell and all 8 tab panels cleanly", () => {
+    const workspaceHtml = renderToStaticMarkup(
+      <SettingsWorkspace client={client} routeTab="providers" onSelectTab={() => {}} />,
+    );
+    expect(workspaceHtml).toContain("Settings &amp; Configuration");
+    expect(workspaceHtml).toContain("System &amp; Storage Status");
+    expect(workspaceHtml).toContain("Refresh Models");
+
+    const rolesHtml = renderToStaticMarkup(
+      <ModelsAndRolesTab
+        cfg={sampleCfg}
+        models={sampleModels}
+        decisionModels={[]}
+        onChange={() => {}}
+      />,
+    );
+    expect(rolesHtml).toContain("Default Role Models");
+    expect(rolesHtml).toContain("Discovered Models (1)");
+    expect(rolesHtml).toContain("openai/gpt-4.1");
+
+    const behaviorHtml = renderToStaticMarkup(
+      <ModelBehaviorTab cfg={sampleCfg} models={sampleModels} onChange={() => {}} />,
+    );
+    expect(behaviorHtml).toContain("Model Behavior &amp; Metadata Overrides (1)");
+    expect(behaviorHtml).toContain("Allow missing finish reason");
+
+    const providersHtml = renderToStaticMarkup(
+      <ProvidersTab cfg={sampleCfg} decisionModels={[]} onChange={() => {}} />,
+    );
+    expect(providersHtml).toContain("LLM Providers (1)");
+    expect(providersHtml).toContain("Decisions Providers &amp; Models");
+
+    const embeddingsHtml = renderToStaticMarkup(
+      <EmbeddingsTab
+        cfg={sampleCfg}
+        models={sampleModels}
+        onChange={() => {}}
+        onReindex={async () => {}}
+      />,
+    );
+    expect(embeddingsHtml).toContain("Vector Embeddings");
+    expect(embeddingsHtml).toContain("Enable Vector Embeddings");
+
+    const toolsHtml = renderToStaticMarkup(<ToolsAndMcpTab cfg={sampleCfg} onChange={() => {}} />);
+    expect(toolsHtml).toContain("Tools, Browser Control &amp; MCP");
+    expect(toolsHtml).toContain("Browser Control Enabled");
+
+    const storageHtml = renderToStaticMarkup(
+      <StorageAndServerTab
+        cfg={sampleCfg}
+        client={client}
+        health={sampleHealth}
+        onChange={() => {}}
+      />,
+    );
+    expect(storageHtml).toContain("Mobile Web Server (Rooms Only)");
+    expect(storageHtml).toContain("http://127.0.0.1:17071/m");
+    expect(storageHtml).toContain("Loom Garbage Collection");
+
+    const usageHtml = renderToStaticMarkup(
+      <UsageTab
+        usage={sampleUsage}
+        usageLoading={false}
+        usageError=""
+        onRefresh={async () => {}}
+      />,
+    );
+    expect(usageHtml).toContain("Token Usage");
+    expect(usageHtml).toContain("40.0% cache hit rate");
+    expect(usageHtml).toContain("Cache Write Tokens");
+
+    const rawHtml = renderToStaticMarkup(
+      <RawJsonTab
+        rawJson='{"version":2}'
+        rawJsonDirty={true}
+        onChangeRawJson={() => {}}
+        onApplyRawJson={async () => {}}
+      />,
+    );
+    expect(rawHtml).toContain("Raw config.json Editor");
+    expect(rawHtml).toContain("Unsaved JSON edits");
+    expect(rawHtml).toContain("Apply Raw JSON");
+  });
+});

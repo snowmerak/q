@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties } from "react";
 
 export const MOBILE_MEDIA_QUERY = "(max-width: 767px)";
 
@@ -67,42 +67,42 @@ export function computeVisualViewportStyle(
 }
 
 export function useMobileViewportStyle(enabled: boolean): CSSProperties | undefined {
-  const readStyle = (): CSSProperties | undefined => {
-    if (!enabled || typeof window === "undefined" || !window.visualViewport) return undefined;
-    return computeVisualViewportStyle(
-      window.visualViewport.height,
-      window.visualViewport.offsetTop,
-    );
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => {
+      if (!enabled || typeof window === "undefined" || !window.visualViewport) {
+        return () => {};
+      }
+      const vv = window.visualViewport;
+      const handleResize = () => {
+        const tag = document.activeElement?.tagName;
+        if (tag !== "TEXTAREA" && tag !== "INPUT" && vv.offsetTop > 0) {
+          window.scrollTo(0, 0);
+        }
+        onStoreChange();
+      };
+      vv.addEventListener("resize", handleResize);
+      vv.addEventListener("scroll", onStoreChange);
+      window.addEventListener("orientationchange", handleResize);
+      return () => {
+        vv.removeEventListener("resize", handleResize);
+        vv.removeEventListener("scroll", onStoreChange);
+        window.removeEventListener("orientationchange", handleResize);
+      };
+    },
+    [enabled],
+  );
+
+  const getSnapshot = (): string | null => {
+    if (!enabled || typeof window === "undefined" || !window.visualViewport) return null;
+    const vv = window.visualViewport;
+    return `${vv.height}:${vv.offsetTop}`;
   };
 
-  const [style, setStyle] = useState<CSSProperties | undefined>(readStyle);
+  const snapshot = useSyncExternalStore(subscribe, getSnapshot, () => null);
 
-  useEffect(() => {
-    if (!enabled || typeof window === "undefined" || !window.visualViewport) {
-      setStyle(undefined);
-      return;
-    }
-    const vv = window.visualViewport;
-    const sync = () => {
-      setStyle(computeVisualViewportStyle(vv.height, vv.offsetTop));
-    };
-    const handleResize = () => {
-      const tag = document.activeElement?.tagName;
-      if (tag !== "TEXTAREA" && tag !== "INPUT" && vv.offsetTop > 0) {
-        window.scrollTo(0, 0);
-      }
-      sync();
-    };
-    sync();
-    vv.addEventListener("resize", handleResize);
-    vv.addEventListener("scroll", sync);
-    window.addEventListener("orientationchange", handleResize);
-    return () => {
-      vv.removeEventListener("resize", handleResize);
-      vv.removeEventListener("scroll", sync);
-      window.removeEventListener("orientationchange", handleResize);
-    };
-  }, [enabled]);
-
-  return style;
+  return useMemo(() => {
+    if (!snapshot) return undefined;
+    const [heightRaw, offsetTopRaw] = snapshot.split(":");
+    return computeVisualViewportStyle(Number(heightRaw), Number(offsetTopRaw));
+  }, [snapshot]);
 }

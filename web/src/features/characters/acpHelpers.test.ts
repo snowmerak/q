@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ModelInfo, ProviderSummary } from "@/client/types";
-import { reasoningOptions, reconcileReasoningEffort } from "@/components/ui/reasoning-select";
+import { reasoningOptions, reconcileReasoningEffort } from "@/lib/reasoning";
 import {
   acpModeOptions,
   chatModelForProvider,

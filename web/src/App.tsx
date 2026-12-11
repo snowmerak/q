@@ -1,22 +1,20 @@
 import { useEffect, useMemo, useState } from "react";
-import { BookOpen, MessagesSquare, Settings, Users } from "lucide-react";
 import { QClient } from "@/client/api";
+import { AppShell } from "@/components/app/AppShell";
+import { GlassStyles } from "@/components/liquid-glass";
 import { ThemeProvider } from "@/components/theme-provider";
-import { ThemeSwitcher } from "@/components/theme-switcher";
-import { CharactersView } from "@/features/characters/CharactersView";
-import { KnowledgeView } from "@/features/knowledge/KnowledgeView";
-import { RoomsView } from "@/features/rooms/RoomsView";
-import { SettingsView } from "@/features/settings/SettingsView";
+import { CharactersWorkspace } from "@/features/characters/CharactersWorkspace";
+import { KnowledgeWorkspace } from "@/features/knowledge/KnowledgeWorkspace";
+import { RoomsWorkspace } from "@/features/rooms/RoomsWorkspace";
+import { SettingsWorkspace } from "@/features/settings/SettingsWorkspace";
 import { useIsMobileWeb, useMobileViewportStyle } from "@/lib/mobile";
-import { cn } from "@/lib/utils";
-
-type NavSection = "rooms" | "characters" | "knowledge" | "settings";
+import { useAppRoute, type NavSection } from "@/lib/route";
 
 function WorkspaceShell() {
   const client = useMemo(() => new QClient(), []);
   const isMobileWeb = useIsMobileWeb();
   const mobileViewportStyle = useMobileViewportStyle(isMobileWeb);
-  const [section, setSection] = useState<NavSection>("rooms");
+  const { route, navigate } = useAppRoute(isMobileWeb);
   const [healthy, setHealthy] = useState<boolean | null>(null);
 
   useEffect(() => {
@@ -37,85 +35,91 @@ function WorkspaceShell() {
     };
   }, [client]);
 
-  const navItems: Array<{ id: NavSection; label: string; icon: typeof MessagesSquare }> = [
-    { id: "rooms", label: "Rooms", icon: MessagesSquare },
-    { id: "characters", label: "Characters", icon: Users },
-    { id: "knowledge", label: "Knowledge & Skills", icon: BookOpen },
-    { id: "settings", label: "Settings", icon: Settings },
-  ];
-
-  const activeSection: NavSection = isMobileWeb ? "rooms" : section;
+  const handleSelectSection = (nextSection: NavSection) => {
+    navigate({
+      section: nextSection,
+      mobilePrefix: route.mobilePrefix,
+    });
+  };
 
   return (
-    <div
-      className={cn(
-        "fixed inset-x-0 flex overflow-hidden bg-background text-foreground",
-        mobileViewportStyle ? "" : "inset-y-0",
-      )}
-      style={mobileViewportStyle}
+    <AppShell
+      section={route.section}
+      onSelectSection={handleSelectSection}
+      isMobileWeb={isMobileWeb}
+      mobileViewportStyle={mobileViewportStyle}
+      healthy={healthy}
     >
-      {!isMobileWeb && (
-        <nav className="flex w-16 shrink-0 flex-col items-center justify-between border-r border-border bg-card py-4">
-          <div className="flex flex-col items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary text-primary-foreground font-bold text-base shadow-xs">
-              Q
-            </div>
-            <div className="mt-2 flex flex-col gap-1.5">
-              {navItems.map((item) => {
-                const Icon = item.icon;
-                const active = activeSection === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    title={item.label}
-                    onClick={() => setSection(item.id)}
-                    className={cn(
-                      "flex h-10 w-10 items-center justify-center rounded-lg transition-colors cursor-pointer",
-                      active
-                        ? "bg-primary/14 text-primary"
-                        : "text-muted-foreground hover:bg-accent hover:text-foreground",
-                    )}
-                  >
-                    <Icon className="h-5 w-5" />
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="flex flex-col items-center gap-3">
-            <div
-              title={healthy === null ? "Checking…" : healthy ? "System Ready" : "System Degraded"}
-              className={cn(
-                "h-2.5 w-2.5 rounded-full",
-                healthy === null
-                  ? "bg-muted-foreground"
-                  : healthy
-                    ? "bg-emerald-500"
-                    : "bg-amber-500",
-              )}
-            />
-            <ThemeSwitcher />
-          </div>
-        </nav>
+      {route.section === "rooms" && (
+        <RoomsWorkspace
+          client={client}
+          mobile={isMobileWeb}
+          healthy={healthy}
+          routeRoomId={route.roomId}
+          onSelectRoom={(roomId, opts) =>
+            navigate(
+              {
+                section: "rooms",
+                mobilePrefix: route.mobilePrefix,
+                ...(roomId ? { roomId } : {}),
+              },
+              opts,
+            )
+          }
+        />
       )}
-
-      <div className="flex min-w-0 flex-1 overflow-hidden">
-        {activeSection === "rooms" && (
-          <RoomsView client={client} mobile={isMobileWeb} healthy={healthy} />
-        )}
-        {activeSection === "characters" && <CharactersView client={client} />}
-        {activeSection === "knowledge" && <KnowledgeView client={client} />}
-        {activeSection === "settings" && <SettingsView client={client} />}
-      </div>
-    </div>
+      {route.section === "characters" && (
+        <CharactersWorkspace
+          client={client}
+          routeTab={route.characterTab}
+          routeEntityId={route.entityId}
+          onNavigate={(tab, entityId, opts) =>
+            navigate(
+              {
+                section: "characters",
+                mobilePrefix: route.mobilePrefix,
+                characterTab: tab,
+                ...(entityId ? { entityId } : {}),
+              },
+              opts,
+            )
+          }
+        />
+      )}
+      {route.section === "knowledge" && (
+        <KnowledgeWorkspace
+          client={client}
+          routeTab={route.knowledgeTab}
+          onSelectTab={(knowledgeTab) =>
+            navigate({
+              section: "knowledge",
+              mobilePrefix: route.mobilePrefix,
+              knowledgeTab,
+            })
+          }
+        />
+      )}
+      {route.section === "settings" && (
+        <SettingsWorkspace
+          client={client}
+          routeTab={route.settingsTab}
+          onSelectTab={(settingsTab) =>
+            navigate({
+              section: "settings",
+              mobilePrefix: route.mobilePrefix,
+              settingsTab,
+            })
+          }
+        />
+      )}
+    </AppShell>
   );
 }
 
 export function App() {
   return (
     <ThemeProvider>
+      <GlassStyles />
       <WorkspaceShell />
     </ThemeProvider>
   );

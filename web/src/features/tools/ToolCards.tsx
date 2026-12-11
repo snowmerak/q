@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import {
-  Brain,
   Check,
   ChevronDown,
   ChevronRight,
@@ -12,18 +11,16 @@ import {
 } from "lucide-react";
 import type { QClient } from "@/client/api";
 import type { ArtifactReadResponse, ToolInvocation, UserQuestion } from "@/client/types";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { GLASS_DANGER_CLASS, GLASS_PRIMARY_CLASS } from "@/components/app/glassStyles";
+import { GlassButton } from "@/components/liquid-glass";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { ScrollArea } from "@/components/ui/scroll-area";
+  GlassDialog,
+  GlassDialogContent,
+  GlassDialogDescription,
+  GlassDialogTitle,
+} from "@/components/liquid-glass/glass-dialog";
+import { GlassInput } from "@/components/liquid-glass/glass-input";
+import { cn } from "@/lib/utils";
 
 export function TurnActivityDisclosure({
   thinking,
@@ -48,47 +45,46 @@ export function TurnActivityDisclosure({
   ).length;
 
   return (
-    <div className="w-full rounded-xl border border-border/70 bg-muted/25 text-xs">
+    <div className="w-full rounded-xl border border-border/75 bg-card/85 text-xs shadow-xs">
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
-        className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-left text-muted-foreground hover:text-foreground"
+        className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-left text-muted-foreground transition-colors hover:text-foreground"
         aria-expanded={open}
       >
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           {open ? (
-            <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+            <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           ) : (
-            <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+            <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           )}
           {trimmedThinking && (
-            <span className="inline-flex items-center gap-1 font-medium">
-              <Brain className="h-3 w-3 text-primary/80" />
+            <span className="inline-flex items-center gap-1 font-medium text-foreground/85">
               Thinking
             </span>
           )}
           {invocations.length > 0 && (
-            <span className="inline-flex items-center gap-1 font-medium">
-              <Wrench className="h-3 w-3 text-primary/80" />
+            <span className="inline-flex items-center gap-1 font-medium text-foreground/85">
+              <Wrench className="h-3 w-3 text-primary/80" aria-hidden="true" />
               {invocations.length} tool {invocations.length === 1 ? "call" : "calls"}
             </span>
           )}
           {runningTool ? (
-            <Badge variant="default" className="animate-pulse font-mono text-[10px]">
+            <span className="inline-flex items-center rounded-full bg-primary/15 px-2 py-0.5 font-mono text-[10px] font-medium text-primary animate-pulse">
               Running {runningTool.tool_name}
-            </Badge>
+            </span>
           ) : (
             isLive &&
             trimmedThinking && (
-              <Badge variant="secondary" className="animate-pulse text-[10px]">
+              <span className="inline-flex items-center rounded-full bg-secondary px-2 py-0.5 text-[10px] font-medium text-secondary-foreground animate-pulse">
                 thinking…
-              </Badge>
+              </span>
             )
           )}
           {failedCount > 0 && (
-            <Badge variant="destructive" className="text-[10px]">
+            <span className="inline-flex items-center rounded-full bg-destructive/15 px-2 py-0.5 text-[10px] font-medium text-destructive">
               {failedCount} failed
-            </Badge>
+            </span>
           )}
         </div>
         <span className="shrink-0 text-[11px] text-muted-foreground/80">
@@ -101,7 +97,7 @@ export function TurnActivityDisclosure({
           {trimmedThinking && (
             <div className="space-y-1">
               <div className="text-[11px] font-medium text-muted-foreground">Thinking</div>
-              <div className="max-h-64 overflow-y-auto whitespace-pre-wrap rounded-md border border-border/60 bg-background/70 px-2.5 py-2 text-xs leading-relaxed text-muted-foreground">
+              <div className="max-h-64 overflow-y-auto whitespace-pre-wrap rounded-md border border-border/60 bg-background/80 px-2.5 py-2 text-xs leading-relaxed text-muted-foreground">
                 {trimmedThinking}
               </div>
             </div>
@@ -133,35 +129,43 @@ export function ToolInvocationCard({
   invocation: ToolInvocation;
   onOpenArtifact: (artifactId: string) => void;
 }) {
+  const isFailure = invocation.status === "failed" || invocation.status === "rejected";
+  const isDone = invocation.status === "completed";
+
   return (
-    <Card className="mx-auto w-full max-w-2xl border-border/80 bg-card/70 px-3.5 py-2.5 text-xs">
+    <div className="mx-auto w-full max-w-2xl rounded-xl border border-border/80 bg-background/90 px-3.5 py-2.5 text-xs shadow-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2 font-medium">
-          <Wrench className="h-3.5 w-3.5 shrink-0 text-primary" />
+          <Wrench className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
           <span className="break-all font-mono">{invocation.tool_name}</span>
-          <Badge variant="outline">{invocation.tool_source}</Badge>
+          <span className="inline-flex items-center rounded-full border border-border px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+            {invocation.tool_source}
+          </span>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <Badge
-            variant={
-              invocation.status === "failed" || invocation.status === "rejected"
-                ? "destructive"
-                : invocation.status === "completed"
-                  ? "secondary"
-                  : "default"
-            }
+          <span
+            className={cn(
+              "inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium",
+              isFailure
+                ? "bg-destructive/15 text-destructive"
+                : isDone
+                  ? "bg-secondary text-secondary-foreground"
+                  : "bg-primary/15 text-primary",
+            )}
           >
             {invocation.status}
-          </Badge>
+          </span>
           {invocation.artifact_id && (
-            <Button
+            <GlassButton
+              type="button"
               size="sm"
-              variant="outline"
+              icon={<FileText className="h-3 w-3" aria-hidden="true" />}
+              iconPosition="start"
               onClick={() => onOpenArtifact(invocation.artifact_id!)}
+              className="h-7 px-2.5 text-xs"
             >
-              <FileText className="h-3 w-3" />
               Loom
-            </Button>
+            </GlassButton>
           )}
         </div>
       </div>
@@ -170,21 +174,24 @@ export function ToolInvocationCard({
           {invocation.result_summary}
         </div>
       )}
-    </Card>
+    </div>
   );
 }
 
 export function ApprovalRequestCard({
   invocation,
+  stale = false,
   onResolve,
 }: {
   invocation: ToolInvocation;
+  stale?: boolean;
   onResolve: (invocationId: string, decision: "approve" | "reject", reason: string) => Promise<void>;
 }) {
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
 
   const submit = async (decision: "approve" | "reject") => {
+    if (stale) return;
     setBusy(true);
     try {
       await onResolve(invocation.id, decision, reason);
@@ -194,14 +201,36 @@ export function ApprovalRequestCard({
   };
 
   return (
-    <Card className="mx-auto w-full max-w-2xl border-amber-500/50 bg-amber-500/8 p-4 text-xs space-y-2.5">
+    <div
+      className={cn(
+        "mx-auto w-full max-w-2xl space-y-2.5 rounded-xl border p-4 text-xs shadow-xs",
+        stale
+          ? "border-border bg-muted/60 opacity-85"
+          : "border-amber-500/50 bg-amber-500/8",
+      )}
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-2 font-semibold text-sm">
-          <ShieldAlert className="h-4 w-4 shrink-0 text-amber-500" />
-          Approval Required: <code className="break-all font-mono">{invocation.tool_name}</code>
+        <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm font-semibold">
+          <ShieldAlert className="h-4 w-4 shrink-0 text-amber-500" aria-hidden="true" />
+          <span>Approval Required:</span>
+          <code className="break-all font-mono">{invocation.tool_name}</code>
         </div>
-        <Badge variant="outline">{invocation.gate_mode}</Badge>
+        <div className="flex items-center gap-1.5">
+          {stale && (
+            <span className="inline-flex items-center rounded-full border border-border bg-background px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+              Superseded turn
+            </span>
+          )}
+          <span className="inline-flex items-center rounded-full border border-border px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+            {invocation.gate_mode}
+          </span>
+        </div>
       </div>
+      {stale && (
+        <p className="text-[11px] text-muted-foreground">
+          This request belongs to an earlier turn and can no longer be resumed.
+        </p>
+      )}
       {invocation.decision_reason && (
         <div className="text-muted-foreground">{invocation.decision_reason}</div>
       )}
@@ -209,39 +238,60 @@ export function ApprovalRequestCard({
         {invocation.args_json}
       </pre>
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-        <Input
+        <GlassInput
+          size="sm"
           placeholder="Optional note / rejection reason"
+          aria-label="Approval note or rejection reason"
           value={reason}
-          onChange={(e) => setReason(e.target.value)}
-          className="h-8 text-xs"
+          disabled={busy || stale}
+          onValueChange={setReason}
+          className="w-full flex-1"
         />
-        <div className="flex items-center justify-end gap-2 shrink-0">
-          <Button size="sm" disabled={busy} onClick={() => void submit("approve")}>
-            <Check className="h-3.5 w-3.5" />
+        <div className="flex shrink-0 items-center justify-end gap-2">
+          <GlassButton
+            type="button"
+            size="sm"
+            material="tinted"
+            icon={<Check aria-hidden="true" />}
+            iconPosition="start"
+            disabled={busy || stale}
+            onClick={() => void submit("approve")}
+            className={GLASS_PRIMARY_CLASS}
+          >
             Approve
-          </Button>
-          <Button size="sm" variant="destructive" disabled={busy} onClick={() => void submit("reject")}>
-            <X className="h-3.5 w-3.5" />
+          </GlassButton>
+          <GlassButton
+            type="button"
+            size="sm"
+            material="tinted"
+            icon={<X aria-hidden="true" />}
+            iconPosition="start"
+            disabled={busy || stale}
+            onClick={() => void submit("reject")}
+            className={GLASS_DANGER_CLASS}
+          >
             Reject
-          </Button>
+          </GlassButton>
         </div>
       </div>
-    </Card>
+    </div>
   );
 }
 
 export function UserQuestionCard({
   question,
+  stale = false,
   onAnswer,
 }: {
   question: UserQuestion;
+  stale?: boolean;
   onAnswer: (questionId: string, answerText: string) => Promise<void>;
 }) {
   const [freeform, setFreeform] = useState("");
   const [busy, setBusy] = useState(false);
 
   const submit = async (text: string) => {
-    if (!text.trim()) return;
+    if (stale || !text.trim()) return;
     setBusy(true);
     try {
       await onAnswer(question.id, text.trim());
@@ -251,41 +301,151 @@ export function UserQuestionCard({
   };
 
   return (
-    <Card className="mx-auto w-full max-w-2xl border-primary/40 bg-primary/8 p-4 text-xs space-y-3">
-      <div className="flex items-center gap-2 font-semibold text-sm">
-        <HelpCircle className="h-4 w-4 text-primary" />
-        Question from Character
+    <div
+      className={cn(
+        "mx-auto w-full max-w-2xl space-y-3 rounded-xl border p-4 text-xs shadow-xs",
+        stale ? "border-border bg-muted/60 opacity-85" : "border-primary/40 bg-primary/8",
+      )}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-sm font-semibold">
+          <HelpCircle className="h-4 w-4 text-primary" aria-hidden="true" />
+          <span>Question from Character</span>
+        </div>
+        {stale && (
+          <span className="inline-flex items-center rounded-full border border-border bg-background px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+            Superseded turn
+          </span>
+        )}
       </div>
+      {stale && (
+        <p className="text-[11px] text-muted-foreground">
+          This question belongs to an earlier turn and can no longer be resumed.
+        </p>
+      )}
       <div className="text-sm leading-relaxed">{question.prompt}</div>
       {question.choices && question.choices.length > 0 && (
         <div className="flex flex-wrap gap-2">
           {question.choices.map((c) => (
-            <Button
+            <GlassButton
               key={c}
+              type="button"
               size="sm"
-              variant="outline"
-              disabled={busy}
+              disabled={busy || stale}
               onClick={() => void submit(c)}
             >
               {c}
-            </Button>
+            </GlassButton>
           ))}
         </div>
       )}
       {question.allow_freeform && (
         <div className="flex items-center gap-2">
-          <Input
+          <GlassInput
+            size="sm"
             placeholder="Write a custom response…"
+            aria-label="Custom response"
             value={freeform}
-            onChange={(e) => setFreeform(e.target.value)}
-            className="h-8 text-xs"
+            disabled={busy || stale}
+            onValueChange={setFreeform}
+            className="w-full flex-1"
           />
-          <Button size="sm" disabled={busy || !freeform.trim()} onClick={() => void submit(freeform)}>
+          <GlassButton
+            type="button"
+            size="sm"
+            material="tinted"
+            disabled={busy || stale || !freeform.trim()}
+            onClick={() => void submit(freeform)}
+            className={GLASS_PRIMARY_CLASS}
+          >
             Reply
-          </Button>
+          </GlassButton>
         </div>
       )}
-    </Card>
+    </div>
+  );
+}
+
+function LoomArtifactViewer({
+  client,
+  artifactId,
+}: {
+  client: QClient;
+  artifactId: string;
+}) {
+  const [offset, setOffset] = useState(0);
+  const [state, setState] = useState<{
+    loadedOffset: number;
+    data: ArtifactReadResponse | null;
+    error: string;
+  }>({
+    loadedOffset: -1,
+    data: null,
+    error: "",
+  });
+
+  useEffect(() => {
+    let active = true;
+    void client
+      .getArtifact(artifactId, offset, 32768)
+      .then((res) => {
+        if (active) setState({ loadedOffset: offset, data: res, error: "" });
+      })
+      .catch((err) => {
+        if (active) {
+          setState({
+            loadedOffset: offset,
+            data: null,
+            error: err instanceof Error ? err.message : "Failed to load artifact",
+          });
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [client, artifactId, offset]);
+
+  const loading = state.loadedOffset !== offset;
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
+      <GlassDialogTitle>Loom Artifact {`loom://${artifactId}`}</GlassDialogTitle>
+      <GlassDialogDescription>
+        {state.data
+          ? `${state.data.artifact.media_type} · ${state.data.artifact.byte_size} bytes · offset ${offset}`
+          : loading
+            ? "Loading immutable artifact…"
+            : "Artifact details"}
+      </GlassDialogDescription>
+
+      {state.error && <div className="text-xs text-destructive">{state.error}</div>}
+
+      {state.data && (
+        <>
+          <div className="h-[55dvh] min-h-0 overflow-y-auto rounded-xl border border-border bg-background/90 p-3 sm:h-[420px]">
+            <pre className="whitespace-pre-wrap font-mono text-xs">{state.data.content}</pre>
+          </div>
+          <div className="flex items-center justify-between text-xs">
+            <GlassButton
+              type="button"
+              size="sm"
+              disabled={offset <= 0 || loading}
+              onClick={() => setOffset((prev) => Math.max(0, prev - 32768))}
+            >
+              Previous 32 KiB
+            </GlassButton>
+            <GlassButton
+              type="button"
+              size="sm"
+              disabled={!state.data.truncated || loading}
+              onClick={() => setOffset((prev) => prev + 32768)}
+            >
+              Next 32 KiB
+            </GlassButton>
+          </div>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -298,60 +458,13 @@ export function LoomArtifactDrawer({
   artifactId: string | null;
   onClose: () => void;
 }) {
-  const [data, setData] = useState<ArtifactReadResponse | null>(null);
-  const [offset, setOffset] = useState(0);
-  const [errMsg, setErrMsg] = useState("");
-
-  useEffect(() => {
-    if (!artifactId) {
-      setData(null);
-      return;
-    }
-    setErrMsg("");
-    void client
-      .getArtifact(artifactId, offset, 32768)
-      .then(setData)
-      .catch((err) => setErrMsg(err instanceof Error ? err.message : "Failed to load artifact"));
-  }, [client, artifactId, offset]);
-
   return (
-    <Dialog open={Boolean(artifactId)} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-3xl">
-        <DialogHeader>
-          <DialogTitle>Loom Artifact {artifactId ? `loom://${artifactId}` : ""}</DialogTitle>
-          <DialogDescription>
-            {data
-              ? `${data.artifact.media_type} · ${data.artifact.byte_size} bytes · offset ${offset}`
-              : "Loading immutable artifact…"}
-          </DialogDescription>
-        </DialogHeader>
-        {errMsg && <div className="text-xs text-destructive">{errMsg}</div>}
-        {data && (
-          <>
-            <ScrollArea className="h-[55dvh] sm:h-[420px] rounded-md border border-border bg-muted/40 p-3">
-              <pre className="whitespace-pre-wrap font-mono text-xs">{data.content}</pre>
-            </ScrollArea>
-            <div className="flex justify-between items-center text-xs">
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={offset <= 0}
-                onClick={() => setOffset(Math.max(0, offset - 32768))}
-              >
-                Previous 32 KiB
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={!data.truncated}
-                onClick={() => setOffset(offset + 32768)}
-              >
-                Next 32 KiB
-              </Button>
-            </div>
-          </>
+    <GlassDialog open={Boolean(artifactId)} onOpenChange={(open) => !open && onClose()}>
+      <GlassDialogContent className="flex w-[min(48rem,calc(100%-2rem))] flex-col overflow-hidden">
+        {artifactId && (
+          <LoomArtifactViewer key={artifactId} client={client} artifactId={artifactId} />
         )}
-      </DialogContent>
-    </Dialog>
+      </GlassDialogContent>
+    </GlassDialog>
   );
 }

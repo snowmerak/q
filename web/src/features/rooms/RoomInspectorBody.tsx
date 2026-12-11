@@ -1,9 +1,5 @@
 import type { RoomDetail, RoomMember, RoomMemoriesResponse, UsageSummary } from "@/client/types";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { CharacterAvatar } from "@/components/ui/character-avatar";
-import { Separator } from "@/components/ui/separator";
+import { CharacterAvatar } from "@/components/app/CharacterAvatar";
 import { cn, formatCharacterName } from "@/lib/utils";
 
 export function RoomInspectorBody({
@@ -41,7 +37,7 @@ export function RoomInspectorBody({
   return (
     <div className="space-y-5 text-xs">
       {detail.members.length > 1 ? (
-        <div className="flex flex-wrap gap-1 rounded-md border border-border bg-muted/30 p-2">
+        <div className="flex flex-wrap gap-1 rounded-lg border border-border bg-muted/35 p-2">
           {detail.members.map((m) => {
             const selected = m.character_id === primaryMember.character_id;
             return (
@@ -50,10 +46,10 @@ export function RoomInspectorBody({
                 type="button"
                 onClick={() => onSelectMember(m.character_id)}
                 className={cn(
-                  "flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors cursor-pointer",
+                  "flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors",
                   selected
                     ? "bg-primary text-primary-foreground"
-                    : "bg-background text-muted-foreground hover:text-foreground border border-border",
+                    : "border border-border bg-background text-muted-foreground hover:text-foreground",
                 )}
               >
                 <CharacterAvatar
@@ -82,7 +78,7 @@ export function RoomInspectorBody({
 
       <section className="space-y-2">
         <div className="font-semibold text-foreground">Affect &amp; Relationship</div>
-        <Card className="p-3 space-y-1.5 bg-background">
+        <div className="space-y-1.5 rounded-xl border border-border bg-background p-3 shadow-xs">
           <div className="flex justify-between">
             <span className="text-muted-foreground">Self Valence</span>
             <span className="font-mono">{primaryMember.actor_state.self.valence}</span>
@@ -97,7 +93,7 @@ export function RoomInspectorBody({
           </div>
           {primaryMember.actor_state.relationships?.[detail.room.persona_id] && (
             <>
-              <Separator className="my-1.5" />
+              <hr className="my-1.5 border-border" />
               <div className="flex justify-between">
                 <span className="text-muted-foreground">User Trust</span>
                 <span className="font-mono">
@@ -112,13 +108,15 @@ export function RoomInspectorBody({
               </div>
             </>
           )}
-        </Card>
+        </div>
       </section>
 
       <section className="space-y-2">
         <div className="flex items-center justify-between font-semibold">
           <span>Values</span>
-          <Badge variant="outline">rev {primaryMember.actor_state.values_revision}</Badge>
+          <span className="inline-flex items-center rounded-full border border-border px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+            rev {primaryMember.actor_state.values_revision}
+          </span>
         </div>
         {(primaryMember.actor_state.values ?? []).length === 0 ? (
           <p className="text-muted-foreground">No consolidated values recorded yet.</p>
@@ -136,7 +134,9 @@ export function RoomInspectorBody({
       <section className="space-y-2">
         <div className="flex items-center justify-between font-semibold">
           <span>Goals</span>
-          <Badge variant="outline">rev {primaryMember.actor_state.goals_revision ?? 0}</Badge>
+          <span className="inline-flex items-center rounded-full border border-border px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+            rev {primaryMember.actor_state.goals_revision ?? 0}
+          </span>
         </div>
         {goals.length === 0 ? (
           <p className="text-muted-foreground">No active goals recorded yet.</p>
@@ -160,12 +160,9 @@ export function RoomInspectorBody({
                         {goal.text}
                       </span>
                       {goal.status === "cleared" && (
-                        <Badge
-                          variant="outline"
-                          className="shrink-0 text-[10px] text-muted-foreground"
-                        >
+                        <span className="inline-flex shrink-0 items-center rounded-full border border-border px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
                           cleared
-                        </Badge>
+                        </span>
                       )}
                     </li>
                   ))}
@@ -181,15 +178,14 @@ export function RoomInspectorBody({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="font-semibold">Token Usage &amp; Context</h3>
             {onCompact && (
-              <Button
+              <button
                 type="button"
-                size="sm"
-                variant="outline"
                 disabled={activeTurn || compacting}
                 onClick={onCompact}
+                className="inline-flex h-8 cursor-pointer items-center justify-center rounded-md border border-border bg-background px-3 text-xs font-medium transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
               >
                 {compacting ? "Compacting…" : "Compact Context"}
-              </Button>
+              </button>
             )}
           </div>
           {roomUsage && <RoomUsageBreakdown usage={roomUsage} />}
@@ -211,7 +207,7 @@ export function RoomInspectorBody({
           {filteredMemories.map((m) => (
             <div
               key={m.id}
-              className="rounded-md border border-border bg-background p-2 space-y-1"
+              className="space-y-1 rounded-md border border-border bg-background p-2"
             >
               <div className="text-[10px] text-muted-foreground">
                 {m.kind} · {new Date(m.occurred_at).toLocaleString()}
@@ -250,7 +246,7 @@ function RoomUsageBreakdown({ usage }: { usage: UsageSummary }) {
   ];
 
   return (
-    <Card className="space-y-2 bg-background p-3">
+    <div className="space-y-2 rounded-xl border border-border bg-background p-3 shadow-xs">
       <dl className="space-y-1">
         {stats.map(({ label, value }) => (
           <div key={label} className="flex justify-between gap-2">
@@ -275,6 +271,6 @@ function RoomUsageBreakdown({ usage }: { usage: UsageSummary }) {
           </div>
         ),
       )}
-    </Card>
+    </div>
   );
 }

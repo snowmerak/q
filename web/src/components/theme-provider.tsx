@@ -49,6 +49,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     const root = document.documentElement;
     root.classList.remove("light", "dark");
     root.classList.add(resolvedTheme);
+    root.dataset.theme = resolvedTheme;
     root.style.colorScheme = resolvedTheme;
   }, [resolvedTheme]);
 
