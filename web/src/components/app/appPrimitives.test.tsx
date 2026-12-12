@@ -96,5 +96,24 @@ describe("Phase 1 app primitives", () => {
       />,
     );
     expect(reasoningHtml).toContain("Default effort: medium");
+
+    const manyModels = Array.from({ length: 12 }, (_, idx) => ({
+      id: `openai/model-${idx}`,
+      label: `model-${idx}`,
+    }));
+    const filterOrderHtml = renderToStaticMarkup(
+      <ModelSelect
+        label="Chat Model Override"
+        value="openai/model-0"
+        onChange={() => {}}
+        options={manyModels}
+      />,
+    );
+    const labelIndex = filterOrderHtml.indexOf("Chat Model Override");
+    const triggerIndex = filterOrderHtml.indexOf('role="combobox"');
+    const filterIndex = filterOrderHtml.indexOf("Filter models…");
+    expect(labelIndex).toBeGreaterThan(-1);
+    expect(triggerIndex).toBeGreaterThan(labelIndex);
+    expect(filterIndex).toBeGreaterThan(triggerIndex);
   });
 });

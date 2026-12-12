@@ -259,8 +259,8 @@ function RoomEditForm({
           className="w-full"
         />
 
-        <div className="grid gap-3 pt-1 md:grid-cols-2">
-          <div className="min-w-0 md:col-span-2">
+        <div className="space-y-4 pt-1">
+          <div className="space-y-3 border-t border-border/50 pt-3">
             <GlassSelect
               label="Chat Provider Filter"
               value={chatProviderFilter || ALL_PROVIDERS_SENTINEL}
@@ -279,91 +279,97 @@ function RoomEditForm({
               }}
               className="w-full"
             />
-          </div>
 
-          <ModelSelect
-            key={chatProviderFilter}
-            id="edit-room-chat-model"
-            label="Chat Model Override"
-            value={chatModel}
-            options={filterModelsByProvider(models, chatProviderFilter).map((m) => ({
-              id: m.id,
-              label: m.owned_by ? `${m.id} (${m.owned_by})` : m.id,
-            }))}
-            emptyLabel="Inherit Character / Global"
-            customPlaceholder={`${chatProviderFilter || "provider"}/chat-model`}
-            onChange={changeChatModel}
-          />
-
-          <ReasoningSelect
-            id="edit-room-chat-effort"
-            label="Chat Reasoning Effort"
-            modelId={effectiveRoomChatModel}
-            models={models}
-            value={chatReasoning}
-            emptyLabel="Inherit Character / Global"
-            onChange={setChatReasoning}
-          />
-
-          {(isACPModel(effectiveRoomChatModel, models, providers) || acpMode) && (
-            <div className="min-w-0 space-y-2 md:col-span-2">
-              <GlassSelect
-                label="ACP Mode Override"
-                value={acpMode || INHERIT_SENTINEL}
-                options={[
-                  { value: INHERIT_SENTINEL, label: inheritedACPModeLabel },
-                  ...acpModeOptions(effectiveRoomChatModel, acpMode, models).map((mode) => ({
-                    value: mode,
-                    label: mode,
-                  })),
-                ]}
-                onValueChange={(next) =>
-                  setAcpMode(next === null || next === INHERIT_SENTINEL ? "" : next)
-                }
-                className="w-full"
+            <div className="grid items-start gap-3 md:grid-cols-2">
+              <ModelSelect
+                key={chatProviderFilter}
+                id="edit-room-chat-model"
+                label="Chat Model Override"
+                value={chatModel}
+                options={filterModelsByProvider(models, chatProviderFilter).map((m) => ({
+                  id: m.id,
+                  label: m.owned_by ? `${m.id} (${m.owned_by})` : m.id,
+                }))}
+                emptyLabel="Inherit Character / Global"
+                customPlaceholder={`${chatProviderFilter || "provider"}/chat-model`}
+                onChange={changeChatModel}
               />
-              {!chatACP?.available_modes?.length && (
-                <GlassInput
-                  size="sm"
-                  aria-label="Custom ACP mode override"
-                  placeholder="Custom ACP mode"
-                  value={acpMode}
-                  onValueChange={setAcpMode}
+
+              <ReasoningSelect
+                id="edit-room-chat-effort"
+                label="Chat Reasoning Effort"
+                modelId={effectiveRoomChatModel}
+                models={models}
+                value={chatReasoning}
+                emptyLabel="Inherit Character / Global"
+                onChange={setChatReasoning}
+              />
+            </div>
+
+            {(isACPModel(effectiveRoomChatModel, models, providers) || acpMode) && (
+              <div className="min-w-0 space-y-2">
+                <GlassSelect
+                  label="ACP Mode Override"
+                  value={acpMode || INHERIT_SENTINEL}
+                  options={[
+                    { value: INHERIT_SENTINEL, label: inheritedACPModeLabel },
+                    ...acpModeOptions(effectiveRoomChatModel, acpMode, models).map((mode) => ({
+                      value: mode,
+                      label: mode,
+                    })),
+                  ]}
+                  onValueChange={(next) =>
+                    setAcpMode(next === null || next === INHERIT_SENTINEL ? "" : next)
+                  }
                   className="w-full"
                 />
-              )}
+                {!chatACP?.available_modes?.length && (
+                  <GlassInput
+                    size="sm"
+                    aria-label="Custom ACP mode override"
+                    placeholder="Custom ACP mode"
+                    value={acpMode}
+                    onValueChange={setAcpMode}
+                    className="w-full"
+                  />
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="border-t border-border/50 pt-3">
+            <div className="grid items-start gap-3 md:grid-cols-2">
+              <ModelSelect
+                id="edit-room-mem-model"
+                label="Memory Model Override"
+                value={memoryModel}
+                options={llmOptions}
+                emptyLabel="Inherit Character / Global"
+                customPlaceholder="provider/memory-model"
+                onChange={(v) => {
+                  setMemoryModel(v);
+                  const nextEffMem =
+                    v ||
+                    directPrefs?.memory_model ||
+                    defaultRoles.memory_model ||
+                    effectiveRoomChatModel;
+                  setMemoryReasoning((cur) => reconcileReasoningEffort(nextEffMem, cur, models));
+                }}
+              />
+
+              <ReasoningSelect
+                id="edit-room-mem-effort"
+                label="Memory Reasoning Effort"
+                modelId={effectiveRoomMemoryModel}
+                models={models}
+                value={memoryReasoning}
+                emptyLabel="Inherit Character / Global"
+                onChange={setMemoryReasoning}
+              />
             </div>
-          )}
+          </div>
 
-          <ModelSelect
-            id="edit-room-mem-model"
-            label="Memory Model Override"
-            value={memoryModel}
-            options={llmOptions}
-            emptyLabel="Inherit Character / Global"
-            customPlaceholder="provider/memory-model"
-            onChange={(v) => {
-              setMemoryModel(v);
-              const nextEffMem =
-                v ||
-                directPrefs?.memory_model ||
-                defaultRoles.memory_model ||
-                effectiveRoomChatModel;
-              setMemoryReasoning((cur) => reconcileReasoningEffort(nextEffMem, cur, models));
-            }}
-          />
-
-          <ReasoningSelect
-            id="edit-room-mem-effort"
-            label="Memory Reasoning Effort"
-            modelId={effectiveRoomMemoryModel}
-            models={models}
-            value={memoryReasoning}
-            emptyLabel="Inherit Character / Global"
-            onChange={setMemoryReasoning}
-          />
-
-          <div className="min-w-0 md:col-span-2">
+          <div className="border-t border-border/50 pt-3">
             <ModelSelect
               id="edit-room-dec-model"
               label="Decision Model Override"

@@ -81,7 +81,7 @@ export function ModelSelect({
 
   if (customMode) {
     return (
-      <div className="flex min-w-0 flex-col gap-1.5">
+      <div className="flex min-w-0 flex-col gap-2">
         {label ? <span className="text-sm font-medium text-foreground">{label}</span> : null}
         <div className="flex items-center gap-2">
           <GlassInput
@@ -109,19 +109,7 @@ export function ModelSelect({
   const mappedValue = value === "" ? (allowEmpty ? EMPTY_SENTINEL : null) : value;
 
   return (
-    <div className="flex min-w-0 flex-col gap-2">
-      {uniqueOptions.length > 10 && (
-        <GlassInput
-          size="sm"
-          start={<Search className="h-3.5 w-3.5" aria-hidden="true" />}
-          value={filterText}
-          disabled={disabled}
-          onValueChange={setFilterText}
-          placeholder="Filter models…"
-          aria-label="Filter models"
-          className="w-full"
-        />
-      )}
+    <div className="flex min-w-0 flex-col gap-1.5">
       <GlassSelect
         label={label ?? <span className="sr-only">Model</span>}
         options={selectOptions}
@@ -141,6 +129,18 @@ export function ModelSelect({
         }}
         className="w-full"
       />
+      {uniqueOptions.length > 10 && (
+        <GlassInput
+          size="sm"
+          start={<Search className="h-3.5 w-3.5" aria-hidden="true" />}
+          value={filterText}
+          disabled={disabled}
+          onValueChange={setFilterText}
+          placeholder="Filter models…"
+          aria-label={typeof label === "string" ? `Filter ${label}` : "Filter models"}
+          className="w-full"
+        />
+      )}
     </div>
   );
 }
