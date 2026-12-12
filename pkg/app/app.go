@@ -129,12 +129,14 @@ type App struct {
 	llmDegraded          string
 	decDegraded          string
 	embDegraded          string
+	asrDegraded          string
 	mcpDegraded          string
 
 	providerMu     sync.RWMutex
 	gateway        *managedGateway
 	decisionsReg   *decisions.Registry
 	embedder       appEmbedder
+	transcriber    task.Transcriber
 	degradedReason string
 
 	reindexCtx     context.Context
@@ -257,8 +259,9 @@ func Open(ctx context.Context, opts Options) (*App, error) {
 		Commands:   a.commands,
 		Skills:     a.skills,
 		MCP:        a.mcp,
-		Browser:    a.browser,
-		EmbedderFn: a.currentQueryEmbedder,
+		Browser:       a.browser,
+		EmbedderFn:    a.currentQueryEmbedder,
+		TranscriberFn: a.currentTranscriber,
 	})
 
 	a.reloadProviders(ctx, cfg)
@@ -436,6 +439,7 @@ func (a *App) reloadProviders(ctx context.Context, cfg config.Config) {
 	curMG := a.gateway
 	curDec := a.decisionsReg
 	curEmb := a.embedder
+	curASR := a.transcriber
 	a.providerMu.RUnlock()
 
 	prevInit := a.providersInitialized
@@ -544,6 +548,22 @@ func (a *App) reloadProviders(ctx context.Context, cfg config.Config) {
 		}
 	}
 
+	asrNeedsRebuild := !prevInit || gatewayChanged || !sameJSONConfig(prevCfg.ASR, cfg.ASR) || a.asrDegraded != ""
+	nextASR := curASR
+	asrDegraded := a.asrDegraded
+	if asrNeedsRebuild {
+		asrDegraded = ""
+		nextASR = nil
+		if cfg.ASR.Enabled {
+			builtASR, err := newHTTPTranscriber(cfg.ASR, cfg.LLM.Providers, os.Getenv)
+			if err != nil {
+				asrDegraded = fmt.Sprintf("asr: %v", err)
+			} else {
+				nextASR = builtASR
+			}
+		}
+	}
+
 	mcpDegraded := a.mcpDegraded
 	if mcpNeedsReconfig && a.mcp != nil {
 		var mcpMsgs []string
@@ -556,7 +576,7 @@ func (a *App) reloadProviders(ctx context.Context, cfg config.Config) {
 	}
 
 	var degradedParts []string
-	for _, part := range []string{llmDegraded, decDegraded, embDegraded, mcpDegraded} {
+	for _, part := range []string{llmDegraded, decDegraded, embDegraded, asrDegraded, mcpDegraded} {
 		if part != "" {
 			degradedParts = append(degradedParts, part)
 		}
@@ -567,6 +587,7 @@ func (a *App) reloadProviders(ctx context.Context, cfg config.Config) {
 	a.gateway = nextMG
 	a.decisionsReg = nextDec
 	a.embedder = nextEmb
+	a.transcriber = nextASR
 	a.degradedReason = strings.Join(degradedParts, "; ")
 	a.providerMu.Unlock()
 
@@ -575,6 +596,7 @@ func (a *App) reloadProviders(ctx context.Context, cfg config.Config) {
 	a.llmDegraded = llmDegraded
 	a.decDegraded = decDegraded
 	a.embDegraded = embDegraded
+	a.asrDegraded = asrDegraded
 	a.mcpDegraded = mcpDegraded
 
 	if a.outbox != nil && embNeedsRebuild {
@@ -625,6 +647,16 @@ func (a *App) currentSkillEmbedder() task.SkillEmbedder {
 		return nil
 	}
 	return emb
+}
+
+func (a *App) currentTranscriber() task.Transcriber {
+	a.providerMu.RLock()
+	tr := a.transcriber
+	a.providerMu.RUnlock()
+	if tr == nil {
+		return nil
+	}
+	return tr
 }
 
 func (a *App) currentBrowserControl() config.BrowserControlConfig {

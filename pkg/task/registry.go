@@ -17,8 +17,9 @@ type RegistryDeps struct {
 	Commands   *CommandManager
 	Skills     *SkillStore
 	MCP        *MCPManager
-	Browser    *BrowserController
-	EmbedderFn func() memory.QueryEmbedder
+	Browser       *BrowserController
+	EmbedderFn    func() memory.QueryEmbedder
+	TranscriberFn func() Transcriber
 }
 
 // Registry owns all built-in tools + external MCP tool routes and automatically
@@ -42,6 +43,7 @@ func NewRegistry(deps RegistryDeps) *Registry {
 	registerArchiveAndSkillTools(reg, deps.RDB, deps.Search, deps.EmbedderFn, deps.Skills)
 	registerLoomTools(reg, deps.Loom)
 	registerBrowserTool(reg, deps.Browser)
+	registerASRTool(reg, deps.TranscriberFn)
 	registerOrchestrationTools(reg)
 	return reg
 }

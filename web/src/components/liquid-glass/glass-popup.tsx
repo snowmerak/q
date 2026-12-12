@@ -935,10 +935,15 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
     const s = engine.resolveColor(surfaceColorOf(host.parentElement))
     surface = [s[0], s[1], s[2]]
     let light = 0.2126 * s[0] + 0.7152 * s[1] + 0.0722 * s[2] > 0.5
-    tint = light ? [1, 1, 1] : [0, 0, 0]
+    const styles = !light ? getComputedStyle(host) : null
+    const customTrigger = styles?.getPropertyValue('--glass-tint').trim()
+    const customSurface = styles?.getPropertyValue('--glass-surface-tint').trim()
+    const triggerRgb = customTrigger ? engine.resolveColor(customTrigger) : null
+    const surfaceRgb = customSurface ? engine.resolveColor(customSurface) : null
+    tint = light ? [1, 1, 1] : triggerRgb ? [triggerRgb[0], triggerRgb[1], triggerRgb[2]] : [0, 0, 0]
     cover = TINT
     cardCover = light ? CARD.tint : CARD.darkTint
-    cardTint = light ? [1, 1, 1] : CARD.dark
+    cardTint = light ? [1, 1, 1] : surfaceRgb ? [surfaceRgb[0], surfaceRgb[1], surfaceRgb[2]] : CARD.dark
     if ('glassFill' in host.dataset) {
       // A control painted in its own CSS background (`data-glass-fill`, as a tinted
       // GlassButtonGroup is): the glass takes that colour whole, and the surface follows it.

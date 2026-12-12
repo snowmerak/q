@@ -189,7 +189,7 @@ function RoomEditForm({
         Update the title, working directory, approval policy, and model settings.
       </GlassDialogDescription>
 
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
+      <div className="min-h-0 flex-1 space-y-3 overflow-x-hidden overflow-y-auto px-0.5 pr-1.5">
         <div className="space-y-1.5">
           <label htmlFor="edit-room-title" className="text-sm font-medium text-foreground">
             Room Title
@@ -260,7 +260,7 @@ function RoomEditForm({
         />
 
         <div className="grid gap-3 pt-1 md:grid-cols-2">
-          <div className="md:col-span-2">
+          <div className="min-w-0 md:col-span-2">
             <GlassSelect
               label="Chat Provider Filter"
               value={chatProviderFilter || ALL_PROVIDERS_SENTINEL}
@@ -306,7 +306,7 @@ function RoomEditForm({
           />
 
           {(isACPModel(effectiveRoomChatModel, models, providers) || acpMode) && (
-            <div className="space-y-2 md:col-span-2">
+            <div className="min-w-0 space-y-2 md:col-span-2">
               <GlassSelect
                 label="ACP Mode Override"
                 value={acpMode || INHERIT_SENTINEL}
@@ -363,7 +363,7 @@ function RoomEditForm({
             onChange={setMemoryReasoning}
           />
 
-          <div className="md:col-span-2">
+          <div className="min-w-0 md:col-span-2">
             <ModelSelect
               id="edit-room-dec-model"
               label="Decision Model Override"

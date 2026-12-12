@@ -87,7 +87,7 @@ function RoomCreateForm({
         Bind a user persona and one or more characters for a 1:1 or group chat session.
       </GlassDialogDescription>
 
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
+      <div className="min-h-0 flex-1 space-y-3 overflow-x-hidden overflow-y-auto px-0.5 pr-1.5">
         <div className="space-y-1.5">
           <span className="text-sm font-medium text-foreground">Room Mode</span>
           <GlassTabs<RoomMode>

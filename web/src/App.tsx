@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { QClient } from "@/client/api";
+import type { HealthStatus } from "@/client/types";
 import { AppShell } from "@/components/app/AppShell";
 import { GlassStyles } from "@/components/liquid-glass";
 import { ThemeProvider } from "@/components/theme-provider";
@@ -16,13 +17,17 @@ function WorkspaceShell() {
   const mobileViewportStyle = useMobileViewportStyle(isMobileWeb);
   const { route, navigate } = useAppRoute(isMobileWeb);
   const [healthy, setHealthy] = useState<boolean | null>(null);
+  const [asrHealth, setAsrHealth] = useState<HealthStatus["asr"]>(undefined);
 
   useEffect(() => {
     let active = true;
     const check = async () => {
       try {
         const h = await client.health();
-        if (active) setHealthy(h.status === "ready");
+        if (active) {
+          setHealthy(h.status === "ready");
+          setAsrHealth(h.asr);
+        }
       } catch {
         if (active) setHealthy(false);
       }
@@ -33,7 +38,7 @@ function WorkspaceShell() {
       active = false;
       clearInterval(timer);
     };
-  }, [client]);
+  }, [client, route.section]);
 
   const handleSelectSection = (nextSection: NavSection) => {
     navigate({
@@ -55,6 +60,7 @@ function WorkspaceShell() {
           client={client}
           mobile={isMobileWeb}
           healthy={healthy}
+          asr={asrHealth}
           routeRoomId={route.roomId}
           onSelectRoom={(roomId, opts) =>
             navigate(

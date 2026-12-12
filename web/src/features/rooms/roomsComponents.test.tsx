@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { QClient } from "@/client/api";
 import type { RoomDetail, RoomMember, RoomSummary, ToolInvocation, UserQuestion } from "@/client/types";
 import {
   ApprovalRequestCard,
@@ -134,6 +135,19 @@ describe("Phase 2 Rooms Liquid Glass components", () => {
     );
     expect(activeHtml).toContain("Cut-in");
     expect(activeHtml).toContain("Stop");
+
+    const voiceHtml = renderToStaticMarkup(
+      <ChatComposer
+        client={new QClient()}
+        activeTurn={false}
+        busySubmit={false}
+        asrEnabled={true}
+        defaultVoiceSendMode="auto"
+        onSendOrCutIn={async () => true}
+        onStop={() => {}}
+      />,
+    );
+    expect(voiceHtml).toContain("Upload voice audio");
   });
 
   it("renders ToolCards including stale approval/question state and RoomDeleteDialog", () => {

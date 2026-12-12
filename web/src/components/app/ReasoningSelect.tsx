@@ -52,7 +52,7 @@ export function ReasoningSelect({
   ];
 
   return (
-    <div className="space-y-1.5">
+    <div className="min-w-0 space-y-1.5">
       <GlassSelect
         label={label ?? <span className="sr-only">Reasoning effort</span>}
         options={selectOptions}

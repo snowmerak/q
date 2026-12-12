@@ -81,7 +81,7 @@ export function ModelSelect({
 
   if (customMode) {
     return (
-      <div className="flex flex-col gap-1.5">
+      <div className="flex min-w-0 flex-col gap-1.5">
         {label ? <span className="text-sm font-medium text-foreground">{label}</span> : null}
         <div className="flex items-center gap-2">
           <GlassInput
@@ -109,7 +109,7 @@ export function ModelSelect({
   const mappedValue = value === "" ? (allowEmpty ? EMPTY_SENTINEL : null) : value;
 
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex min-w-0 flex-col gap-2">
       {uniqueOptions.length > 10 && (
         <GlassInput
           size="sm"

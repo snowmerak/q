@@ -9,6 +9,7 @@ export type SettingsTab =
   | "behavior"
   | "storage"
   | "embeddings"
+  | "asr"
   | "tools"
   | "usage"
   | "raw";
@@ -31,6 +32,7 @@ const VALID_SETTINGS_TABS = new Set<SettingsTab>([
   "behavior",
   "storage",
   "embeddings",
+  "asr",
   "tools",
   "usage",
   "raw",

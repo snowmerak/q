@@ -41,6 +41,20 @@ export interface DesktopStatus {
   autostart_error?: string;
 }
 
+export type VoiceSendMode = "auto" | "draft";
+
+export interface ASRHealthStatus {
+  enabled: boolean;
+  voice_send_mode?: VoiceSendMode;
+}
+
+export interface ASRTranscriptionResponse {
+  text: string;
+  language?: string;
+  duration?: number;
+  model?: string;
+}
+
 export interface HealthStatus {
   work_session?: string;
   status: "ready" | "degraded";
@@ -51,6 +65,7 @@ export interface HealthStatus {
   ui_mode?: "mobile";
   mobile_web?: MobileWebStatus;
   desktop?: DesktopStatus;
+  asr?: ASRHealthStatus;
 }
 
 export interface ACPCapabilities {
@@ -291,6 +306,17 @@ export interface ConfigView {
     query_prefix?: string;
     document_prefix?: string;
     timeout_ms?: number;
+  };
+  asr?: {
+    enabled: boolean;
+    provider_id?: string;
+    base_url?: string;
+    api_key_env?: string;
+    model?: string;
+    language?: string;
+    prompt?: string;
+    timeout_ms?: number;
+    voice_send_mode?: VoiceSendMode;
   };
   tools: {
     approval_mode: ApprovalMode;

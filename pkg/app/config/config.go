@@ -32,6 +32,7 @@ type Config struct {
 	LLM        LLMConfig        `json:"llm"`
 	Decisions  decisions.Config `json:"decisions"`
 	Embeddings EmbeddingsConfig `json:"embeddings"`
+	ASR        ASRConfig        `json:"asr"`
 	Tools      ToolsConfig      `json:"tools"`
 }
 
@@ -141,6 +142,18 @@ type EmbeddingsConfig struct {
 	TimeoutMS      int    `json:"timeout_ms,omitempty"`
 }
 
+type ASRConfig struct {
+	Enabled       bool   `json:"enabled"`
+	ProviderID    string `json:"provider_id,omitempty"`
+	BaseURL       string `json:"base_url,omitempty"`
+	APIKeyEnv     string `json:"api_key_env,omitempty"`
+	Model         string `json:"model,omitempty"`
+	Language      string `json:"language,omitempty"`
+	Prompt        string `json:"prompt,omitempty"`
+	TimeoutMS     int    `json:"timeout_ms,omitempty"`
+	VoiceSendMode string `json:"voice_send_mode,omitempty"` // "auto" | "draft"
+}
+
 type ToolsConfig struct {
 	ApprovalMode     domain.ApprovalMode            `json:"approval_mode"`
 	ToolOverrides    map[string]domain.ApprovalMode `json:"tool_overrides,omitempty"`
@@ -222,6 +235,11 @@ func Default() Config {
 		Embeddings: EmbeddingsConfig{
 			Enabled:   false,
 			TimeoutMS: 15000,
+		},
+		ASR: ASRConfig{
+			Enabled:       false,
+			TimeoutMS:     240000,
+			VoiceSendMode: "auto",
 		},
 		Tools: ToolsConfig{
 			ApprovalMode: domain.ApprovalAutoDetection,
@@ -427,6 +445,13 @@ func (c Config) withDefaults() Config {
 	if c.Embeddings.TimeoutMS == 0 {
 		c.Embeddings.TimeoutMS = def.Embeddings.TimeoutMS
 	}
+	if c.ASR.TimeoutMS == 0 {
+		c.ASR.TimeoutMS = def.ASR.TimeoutMS
+	}
+	c.ASR.VoiceSendMode = strings.ToLower(strings.TrimSpace(c.ASR.VoiceSendMode))
+	if c.ASR.VoiceSendMode == "" {
+		c.ASR.VoiceSendMode = def.ASR.VoiceSendMode
+	}
 	if c.Tools.ApprovalMode == "" {
 		c.Tools.ApprovalMode = def.Tools.ApprovalMode
 	}
@@ -537,6 +562,38 @@ func (c Config) Validate() error {
 			}
 		} else if strings.TrimSpace(c.Embeddings.BaseURL) == "" {
 			return errors.New("config: enabled embeddings require provider_id or base_url")
+		}
+	}
+	switch c.ASR.VoiceSendMode {
+	case "auto", "draft":
+	default:
+		return fmt.Errorf("config: invalid asr.voice_send_mode %q (want auto or draft)", c.ASR.VoiceSendMode)
+	}
+	if c.ASR.TimeoutMS < 1000 {
+		return errors.New("config: asr.timeout_ms must be at least 1000")
+	}
+	if c.ASR.Enabled {
+		if strings.TrimSpace(c.ASR.Model) == "" {
+			return errors.New("config: enabled asr requires model")
+		}
+		if pid := strings.TrimSpace(c.ASR.ProviderID); pid != "" {
+			var found *gateway.ProviderConfig
+			for i := range c.LLM.Providers {
+				if strings.TrimSpace(c.LLM.Providers[i].ID) == pid {
+					found = &c.LLM.Providers[i]
+					break
+				}
+			}
+			if found == nil {
+				return fmt.Errorf("config: asr provider_id %q not found in llm.providers", pid)
+			}
+			switch found.Type {
+			case "openai-compatible", "openrouter", "grok", "xai":
+			default:
+				return fmt.Errorf("config: asr provider_id %q type %q does not support OpenAI-compatible audio transcriptions", pid, found.Type)
+			}
+		} else if strings.TrimSpace(c.ASR.BaseURL) == "" {
+			return errors.New("config: enabled asr requires provider_id or base_url")
 		}
 	}
 	if !c.Tools.ApprovalMode.Valid() {

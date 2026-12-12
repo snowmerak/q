@@ -83,6 +83,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/skills", a.handleListSkills)
 	mux.HandleFunc("POST /api/v1/media", a.handleUploadMedia)
 	mux.HandleFunc("GET /api/v1/media/{id}", a.handleGetMedia)
+	mux.HandleFunc("POST /api/v1/audio/transcriptions", a.handleTranscribeAudio)
 	mux.HandleFunc("GET /api/v1/artifacts/{id}", a.handleGetArtifact)
 	mux.HandleFunc("GET /api/v1/storage/loom/stats", a.handleLoomStats)
 	mux.HandleFunc("POST /api/v1/storage/loom/gc", a.handleLoomGC)
@@ -122,6 +123,7 @@ func (a *App) MobileHandler() http.Handler {
 	mux.HandleFunc("POST /api/v1/rooms/{id}/approvals/{invocationId}", a.handleResolveApproval)
 	mux.HandleFunc("POST /api/v1/rooms/{id}/questions/{questionId}", a.handleResolveQuestion)
 	mux.HandleFunc("GET /api/v1/media/{id}", a.handleGetMedia)
+	mux.HandleFunc("POST /api/v1/audio/transcriptions", a.handleTranscribeAudio)
 	mux.HandleFunc("GET /api/v1/artifacts/{id}", a.handleGetArtifact)
 
 	return a.serveSPAOrAPI(mux, true)
@@ -227,11 +229,16 @@ func (a *App) buildHealthPayload(ctx *http.Request) map[string]any {
 	if rdbStatus != "ready" || searchStatus != "ready" || blobStatus != "ready" || degradedReason != "" {
 		overall = "degraded"
 	}
+	cfg := a.currentConfig()
 	resp := map[string]any{
 		"status": overall,
 		"rdb":    rdbStatus,
 		"search": searchStatus,
 		"blob":   blobStatus,
+		"asr": map[string]any{
+			"enabled":         cfg.ASR.Enabled && a.currentTranscriber() != nil,
+			"voice_send_mode": cfg.ASR.VoiceSendMode,
+		},
 	}
 	if a.workSession != "" {
 		resp["work_session"] = a.workSession

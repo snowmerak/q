@@ -2,6 +2,7 @@ import type {
   APIErrorPayload,
   ApprovalMode,
   ArtifactReadResponse,
+  ASRTranscriptionResponse,
   Character,
   CharacterInput,
   CharacterPatch,
@@ -305,6 +306,20 @@ export class QClient {
     const form = new FormData();
     form.append("file", file);
     return this.request<{ artifact_id: string; url: string }>("/api/v1/media", {
+      method: "POST",
+      body: form,
+    });
+  }
+  async transcribeAudio(
+    file: Blob | File,
+    opts?: { filename?: string; language?: string; prompt?: string },
+  ) {
+    const form = new FormData();
+    const fallbackName = file instanceof File && file.name ? file.name : "speech.wav";
+    form.append("file", file, opts?.filename || fallbackName);
+    if (opts?.language?.trim()) form.append("language", opts.language.trim());
+    if (opts?.prompt?.trim()) form.append("prompt", opts.prompt.trim());
+    return this.request<ASRTranscriptionResponse>("/api/v1/audio/transcriptions", {
       method: "POST",
       body: form,
     });

@@ -4,6 +4,7 @@ import type { QClient } from "@/client/api";
 import type {
   Character,
   DecisionModelInfo,
+  HealthStatus,
   LLMRolesConfig,
   ModelInfo,
   Persona,
@@ -40,6 +41,7 @@ function ActiveRoomPane({
   roomId,
   refreshTick,
   mobile,
+  asr,
   onBackMobile,
   onOpenEdit,
   onOpenArtifact,
@@ -48,6 +50,7 @@ function ActiveRoomPane({
   roomId: string;
   refreshTick: number;
   mobile: boolean;
+  asr?: HealthStatus["asr"];
   onBackMobile?: () => void;
   onOpenEdit: (detail: RoomDetail) => void;
   onOpenArtifact: (artifactId: string) => void;
@@ -171,9 +174,12 @@ function ActiveRoomPane({
         />
 
         <ChatComposer
+          client={client}
           activeTurn={activeTurn}
           busySubmit={state.busySubmit}
           mobile={mobile}
+          asrEnabled={Boolean(asr?.enabled)}
+          defaultVoiceSendMode={asr?.voice_send_mode ?? "auto"}
           onSendOrCutIn={sendOrCutIn}
           onStop={() => void stopTurn()}
         />
@@ -247,12 +253,14 @@ export function RoomsWorkspace({
   client,
   mobile = false,
   healthy = null,
+  asr,
   routeRoomId,
   onSelectRoom,
 }: {
   client: QClient;
   mobile?: boolean;
   healthy?: boolean | null;
+  asr?: HealthStatus["asr"];
   routeRoomId?: string;
   onSelectRoom: (roomId?: string, opts?: { replace?: boolean }) => void;
 }) {
@@ -423,6 +431,7 @@ export function RoomsWorkspace({
           roomId={selectedRoomId}
           refreshTick={roomRefreshTick}
           mobile
+          asr={asr}
           onBackMobile={() => onSelectRoom(undefined)}
           onOpenEdit={(d) => void openEditDialog(d)}
           onOpenArtifact={setOpenArtifactId}
@@ -472,6 +481,7 @@ export function RoomsWorkspace({
           roomId={selectedRoomId}
           refreshTick={roomRefreshTick}
           mobile={false}
+          asr={asr}
           onOpenEdit={(d) => void openEditDialog(d)}
           onOpenArtifact={setOpenArtifactId}
         />

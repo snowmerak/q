@@ -26,15 +26,15 @@ export const glassTokens: Record<GlassThemeName, GlassTokens> = {
     well: 'rgba(0, 0, 0, 0.055)',
   },
   dark: {
-    surface: '#17181c',
-    track: '#34353b',
+    surface: '#202632',
+    track: '#434d61',
     accent: '#3291FF',
     accentDeep: '#02458f',
-    frostCenter: '#2a2c31',
-    frostEdge: '#1c1d21',
+    frostCenter: '#384154',
+    frostEdge: '#272e3d',
     text: '#f5f5f7',
-    textMuted: '#8d8d95',
-    well: 'rgba(255, 255, 255, 0.06)',
+    textMuted: '#a6b0c3',
+    well: 'rgba(255, 255, 255, 0.1)',
   },
 }
 

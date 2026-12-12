@@ -151,6 +151,61 @@ func TestValidateEmbeddingsProviderID(t *testing.T) {
 	}
 }
 
+func TestValidateASRConfig(t *testing.T) {
+	def := Default()
+	if def.ASR.TimeoutMS != 240000 || def.ASR.VoiceSendMode != "auto" || def.ASR.Enabled {
+		t.Fatalf("unexpected default ASR config: %+v", def.ASR)
+	}
+
+	parsed, err := Parse([]byte(`{"version":2,"asr":{"enabled":true,"base_url":"http://192.168.219.119/v1","api_key_env":"TIINY_API_KEY","model":"Qwen/Qwen3-ASR-1.7B","voice_send_mode":"draft"}}`))
+	if err != nil {
+		t.Fatalf("expected valid standalone ASR config, got %v", err)
+	}
+	if parsed.ASR.TimeoutMS != 240000 || parsed.ASR.VoiceSendMode != "draft" {
+		t.Fatalf("unexpected parsed ASR defaults: %+v", parsed.ASR)
+	}
+
+	base := Default()
+	base.LLM.Providers = []gateway.ProviderConfig{
+		{ID: "openai", Type: "openai-compatible", Prefix: "openai", Enabled: true, BaseURL: "https://api.openai.com/v1"},
+		{ID: "anthropic", Type: "anthropic", Prefix: "anthropic", Enabled: true, BaseURL: "https://api.anthropic.com"},
+	}
+	base.ASR = ASRConfig{
+		Enabled:    true,
+		ProviderID: "openai",
+		Model:      "whisper-1",
+	}
+	base = base.withDefaults()
+	if err := base.Validate(); err != nil {
+		t.Fatalf("expected valid provider_id ASR config, got %v", err)
+	}
+
+	badMode := base
+	badMode.ASR.VoiceSendMode = "instant"
+	if err := badMode.Validate(); err == nil {
+		t.Fatal("expected error for invalid asr.voice_send_mode")
+	}
+
+	missingModel := base
+	missingModel.ASR.Model = ""
+	if err := missingModel.Validate(); err == nil {
+		t.Fatal("expected error when enabled asr has empty model")
+	}
+
+	unsupportedType := base
+	unsupportedType.ASR.ProviderID = "anthropic"
+	if err := unsupportedType.Validate(); err == nil {
+		t.Fatal("expected error when asr.provider_id points to anthropic provider")
+	}
+
+	missingEndpoint := base
+	missingEndpoint.ASR.ProviderID = ""
+	missingEndpoint.ASR.BaseURL = ""
+	if err := missingEndpoint.Validate(); err == nil {
+		t.Fatal("expected error when neither asr.provider_id nor base_url is set")
+	}
+}
+
 func TestValidateRoleReasoningEfforts(t *testing.T) {
 	cfg := Default()
 	cfg.LLM.Roles = LLMRolesConfig{

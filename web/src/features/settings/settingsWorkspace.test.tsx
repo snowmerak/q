@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { QClient } from "@/client/api";
 import type { ConfigView, HealthStatus, ModelInfo, UsageSummary } from "@/client/types";
+import { AsrTab } from "./components/AsrTab";
 import { EmbeddingsTab } from "./components/EmbeddingsTab";
 import { ModelBehaviorTab } from "./components/ModelBehaviorTab";
 import { ModelsAndRolesTab } from "./components/ModelsAndRolesTab";
@@ -206,6 +207,10 @@ describe("Phase 5 Settings Liquid Glass components", () => {
     );
     expect(embeddingsHtml).toContain("Vector Embeddings");
     expect(embeddingsHtml).toContain("Enable Vector Embeddings");
+
+    const asrHtml = renderToStaticMarkup(<AsrTab cfg={sampleCfg} onChange={() => {}} />);
+    expect(asrHtml).toContain("Voice Commands &amp; Speech-to-Text (ASR)");
+    expect(asrHtml).toContain("Enable Voice Commands &amp; ASR");
 
     const toolsHtml = renderToStaticMarkup(<ToolsAndMcpTab cfg={sampleCfg} onChange={() => {}} />);
     expect(toolsHtml).toContain("Tools, Browser Control &amp; MCP");

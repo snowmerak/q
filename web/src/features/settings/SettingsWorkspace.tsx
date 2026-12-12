@@ -3,6 +3,7 @@ import type { QClient } from "@/client/api";
 import { GlassButton, GlassTabs, type GlassTabOption } from "@/components/liquid-glass";
 import type { SettingsTab } from "@/lib/route";
 import { cn } from "@/lib/utils";
+import { AsrTab } from "./components/AsrTab";
 import { EmbeddingsTab } from "./components/EmbeddingsTab";
 import { ModelBehaviorTab } from "./components/ModelBehaviorTab";
 import { ModelsAndRolesTab } from "./components/ModelsAndRolesTab";
@@ -55,6 +56,7 @@ export function SettingsWorkspace({
         { value: "behavior", label: "Model Behavior" },
         { value: "providers", label: `Providers (${cfg.llm.providers.length})` },
         { value: "embeddings", label: `Embeddings ${cfg.embeddings.enabled ? "(On)" : "(Off)"}` },
+        { value: "asr", label: `Voice & ASR ${cfg.asr?.enabled ? "(On)" : "(Off)"}` },
         { value: "tools", label: "Tools & MCP" },
         { value: "storage", label: "Storage & Server" },
         { value: "usage", label: "Usage" },
@@ -200,6 +202,8 @@ export function SettingsWorkspace({
                 onReindex={handleReindex}
               />
             )}
+
+            {routeTab === "asr" && <AsrTab cfg={cfg} onChange={updateCfg} />}
 
             {routeTab === "tools" && <ToolsAndMcpTab cfg={cfg} onChange={updateCfg} />}
 

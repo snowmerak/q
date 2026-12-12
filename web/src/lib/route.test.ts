@@ -37,6 +37,11 @@ describe("parseAppRoute", () => {
       mobilePrefix: "",
       settingsTab: "behavior",
     });
+    expect(parseAppRoute("/settings/asr")).toEqual({
+      section: "settings",
+      mobilePrefix: "",
+      settingsTab: "asr",
+    });
   });
 
   it("handles unknown routes, invalid tabs, and malformed percent encodings safely", () => {
@@ -99,6 +104,9 @@ describe("formatAppRoute and resolveEffectiveRoute", () => {
     expect(
       formatAppRoute({ section: "settings", mobilePrefix: "", settingsTab: "behavior" }),
     ).toBe("/settings/behavior");
+    expect(
+      formatAppRoute({ section: "settings", mobilePrefix: "", settingsTab: "asr" }),
+    ).toBe("/settings/asr");
     expect(formatAppRoute({ section: "rooms", mobilePrefix: "/m" })).toBe("/m");
     expect(formatAppRoute({ section: "rooms", mobilePrefix: "/m", roomId: "r-9" })).toBe(
       "/m/rooms/r-9",
