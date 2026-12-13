@@ -179,7 +179,9 @@ function ActiveRoomPane({
           busySubmit={state.busySubmit}
           mobile={mobile}
           asrEnabled={Boolean(asr?.enabled)}
-          defaultVoiceSendMode={asr?.voice_send_mode ?? "auto"}
+          defaultVoiceSendMode={asr?.voice_send_mode ?? "draft"}
+          vadMode={asr?.vad_mode ?? "rms"}
+          silenceMs={asr?.silence_ms ?? 1500}
           onSendOrCutIn={sendOrCutIn}
           onStop={() => void stopTurn()}
         />

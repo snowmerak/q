@@ -152,6 +152,8 @@ type ASRConfig struct {
 	Prompt        string `json:"prompt,omitempty"`
 	TimeoutMS     int    `json:"timeout_ms,omitempty"`
 	VoiceSendMode string `json:"voice_send_mode,omitempty"` // "auto" | "draft"
+	VADMode       string `json:"vad_mode,omitempty"`        // "rms" | "silero" | "off"
+	SilenceMS     int    `json:"silence_ms,omitempty"`
 }
 
 type ToolsConfig struct {
@@ -239,7 +241,9 @@ func Default() Config {
 		ASR: ASRConfig{
 			Enabled:       false,
 			TimeoutMS:     240000,
-			VoiceSendMode: "auto",
+			VoiceSendMode: "draft",
+			VADMode:       "rms",
+			SilenceMS:     1500,
 		},
 		Tools: ToolsConfig{
 			ApprovalMode: domain.ApprovalAutoDetection,
@@ -452,6 +456,13 @@ func (c Config) withDefaults() Config {
 	if c.ASR.VoiceSendMode == "" {
 		c.ASR.VoiceSendMode = def.ASR.VoiceSendMode
 	}
+	c.ASR.VADMode = strings.ToLower(strings.TrimSpace(c.ASR.VADMode))
+	if c.ASR.VADMode == "" {
+		c.ASR.VADMode = def.ASR.VADMode
+	}
+	if c.ASR.SilenceMS == 0 {
+		c.ASR.SilenceMS = def.ASR.SilenceMS
+	}
 	if c.Tools.ApprovalMode == "" {
 		c.Tools.ApprovalMode = def.Tools.ApprovalMode
 	}
@@ -568,6 +579,14 @@ func (c Config) Validate() error {
 	case "auto", "draft":
 	default:
 		return fmt.Errorf("config: invalid asr.voice_send_mode %q (want auto or draft)", c.ASR.VoiceSendMode)
+	}
+	switch c.ASR.VADMode {
+	case "rms", "silero", "off":
+	default:
+		return fmt.Errorf("config: invalid asr.vad_mode %q (want rms, silero, or off)", c.ASR.VADMode)
+	}
+	if c.ASR.SilenceMS < 300 || c.ASR.SilenceMS > 15000 {
+		return errors.New("config: asr.silence_ms must be between 300 and 15000")
 	}
 	if c.ASR.TimeoutMS < 1000 {
 		return errors.New("config: asr.timeout_ms must be at least 1000")

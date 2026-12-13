@@ -10,6 +10,7 @@ export interface AutoSaverOptions<T, R = unknown> {
 
 export interface AutoSaver<T> {
   schedule: (value: T) => void;
+  cancel: () => void;
   flush: (overrideValue?: T) => Promise<void>;
   dispose: () => void;
 }
@@ -101,6 +102,13 @@ export function createAutoSaver<T, R = unknown>(
     return drain();
   };
 
+  const cancel = () => {
+    latestSeq += 1;
+    clearTimer();
+    hasPending = false;
+    pendingValue = undefined;
+  };
+
   const dispose = () => {
     clearTimer();
     disposed = true;
@@ -109,5 +117,5 @@ export function createAutoSaver<T, R = unknown>(
     }
   };
 
-  return { schedule, flush, dispose };
+  return { schedule, cancel, flush, dispose };
 }

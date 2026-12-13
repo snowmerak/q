@@ -9,6 +9,7 @@ import type {
 } from "@/client/types";
 import { toast } from "@/components/liquid-glass/glass-toast";
 import { createAutoSaver, type AutoSaveState } from "@/features/settings/autosave";
+import { getIncompleteConfigReason } from "@/features/settings/settingsHelpers";
 
 export function useSettingsConfig(client: QClient) {
   const [health, setHealth] = useState<HealthStatus | null>(null);
@@ -156,6 +157,14 @@ export function useSettingsConfig(client: QClient) {
     setCfg(next);
     setRawJson(JSON.stringify(next, null, 2));
     setRawJsonDirty(false);
+    const incomplete = getIncompleteConfigReason(next);
+    if (incomplete) {
+      autoSaverRef.current?.cancel();
+      setSaveState("pending");
+      setStatusMsg(incomplete);
+      return;
+    }
+    setStatusMsg("");
     autoSaverRef.current?.schedule(next);
   }, []);
 
@@ -166,6 +175,13 @@ export function useSettingsConfig(client: QClient) {
 
   const handleSaveStructured = useCallback(async () => {
     if (!cfg || !autoSaverRef.current) return;
+    const incomplete = getIncompleteConfigReason(cfg);
+    if (incomplete) {
+      autoSaverRef.current.cancel();
+      setSaveState("pending");
+      setStatusMsg(incomplete);
+      return;
+    }
     await autoSaverRef.current.flush(cfg);
   }, [cfg]);
 
@@ -190,7 +206,7 @@ export function useSettingsConfig(client: QClient) {
   const handleRefreshModels = useCallback(async () => {
     setStatusMsg("");
     try {
-      if (cfg && (saveState === "pending" || saveState === "error")) {
+      if (cfg && !getIncompleteConfigReason(cfg) && (saveState === "pending" || saveState === "error")) {
         await autoSaverRef.current?.flush(cfg);
       }
       const res = await client.refreshModels();

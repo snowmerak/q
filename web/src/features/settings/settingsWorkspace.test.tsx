@@ -17,6 +17,7 @@ import {
   cleanSampling,
   findOwningProvider,
   formatBytes,
+  getIncompleteConfigReason,
   parseACPEnvironment,
   stripProviderPrefix,
   uniqueId,
@@ -159,6 +160,34 @@ describe("Phase 5 settingsHelpers", () => {
       providerIndex: 0,
       upstreamId: "gpt-4.1",
     });
+
+    expect(
+      getIncompleteConfigReason({
+        ...sampleCfg,
+        embeddings: { enabled: false },
+        asr: { enabled: true },
+      }),
+    ).toBe("Select a Provider or enter a Base URL for ASR to auto-save.");
+    expect(
+      getIncompleteConfigReason({
+        ...sampleCfg,
+        embeddings: { enabled: false },
+        asr: { enabled: true, base_url: "http://192.168.219.119/v1" },
+      }),
+    ).toBe("Select an ASR model to auto-save.");
+    expect(
+      getIncompleteConfigReason({
+        ...sampleCfg,
+        embeddings: { enabled: false },
+        asr: { enabled: true, base_url: "http://192.168.219.119/v1", model: "Qwen/Qwen3-ASR-1.7B" },
+      }),
+    ).toBeNull();
+    expect(
+      getIncompleteConfigReason({
+        ...sampleCfg,
+        embeddings: { enabled: true, provider_id: "openai", model: "text-embedding-3-small" },
+      }),
+    ).toBe("Set Embeddings model and positive dimensions to auto-save.");
   });
 });
 
@@ -208,9 +237,15 @@ describe("Phase 5 Settings Liquid Glass components", () => {
     expect(embeddingsHtml).toContain("Vector Embeddings");
     expect(embeddingsHtml).toContain("Enable Vector Embeddings");
 
-    const asrHtml = renderToStaticMarkup(<AsrTab cfg={sampleCfg} onChange={() => {}} />);
+    const asrHtml = renderToStaticMarkup(
+      <AsrTab cfg={sampleCfg} models={sampleModels} client={client} onChange={() => {}} />,
+    );
     expect(asrHtml).toContain("Voice Commands &amp; Speech-to-Text (ASR)");
     expect(asrHtml).toContain("Enable Voice Commands &amp; ASR");
+    expect(asrHtml).toContain("Auto-Stop &amp; Voice Activity Detection");
+    expect(asrHtml).toContain("Silence Auto-Stop Delay (ms)");
+    expect(asrHtml).toContain("Fetch Models");
+    expect(asrHtml).toContain('role="combobox"');
 
     const toolsHtml = renderToStaticMarkup(<ToolsAndMcpTab cfg={sampleCfg} onChange={() => {}} />);
     expect(toolsHtml).toContain("Tools, Browser Control &amp; MCP");

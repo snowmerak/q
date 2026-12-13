@@ -111,4 +111,22 @@ describe("createAutoSaver", () => {
     await Promise.resolve();
     expect(saved).toEqual(["pending-on-unmount"]);
   });
+
+  it("drops pending save without firing when cancel() is called", async () => {
+    const saved: string[] = [];
+    const states: AutoSaveState[] = [];
+    const saver = createAutoSaver<string>({
+      delayMs: 200,
+      save: async (v) => {
+        saved.push(v);
+      },
+      onStateChange: (s) => states.push(s),
+    });
+
+    saver.schedule("draft");
+    saver.cancel();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(saved).toEqual([]);
+    expect(states).toEqual(["pending"]);
+  });
 });

@@ -2,6 +2,7 @@ import type {
   APIErrorPayload,
   ApprovalMode,
   ArtifactReadResponse,
+  ASRModelOption,
   ASRTranscriptionResponse,
   Character,
   CharacterInput,
@@ -13,6 +14,7 @@ import type {
   HealthStatus,
   KnowledgeDoc,
   KnowledgeHit,
+  ListASRModelsRequest,
   LLMRolesConfig,
   LoomGCResult,
   LoomStats,
@@ -322,6 +324,12 @@ export class QClient {
     return this.request<ASRTranscriptionResponse>("/api/v1/audio/transcriptions", {
       method: "POST",
       body: form,
+    });
+  }
+  listASRModels(req: ListASRModelsRequest) {
+    return this.request<{ models: ASRModelOption[] }>("/api/v1/audio/models", {
+      method: "POST",
+      body: JSON.stringify(req),
     });
   }
 

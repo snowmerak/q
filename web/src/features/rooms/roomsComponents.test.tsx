@@ -143,6 +143,8 @@ describe("Phase 2 Rooms Liquid Glass components", () => {
         busySubmit={false}
         asrEnabled={true}
         defaultVoiceSendMode="auto"
+        vadMode="silero"
+        silenceMs={1800}
         onSendOrCutIn={async () => true}
         onStop={() => {}}
       />,

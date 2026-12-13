@@ -42,10 +42,13 @@ export interface DesktopStatus {
 }
 
 export type VoiceSendMode = "auto" | "draft";
+export type ASRVADMode = "rms" | "silero" | "off";
 
 export interface ASRHealthStatus {
   enabled: boolean;
   voice_send_mode?: VoiceSendMode;
+  vad_mode?: ASRVADMode;
+  silence_ms?: number;
 }
 
 export interface ASRTranscriptionResponse {
@@ -53,6 +56,17 @@ export interface ASRTranscriptionResponse {
   language?: string;
   duration?: number;
   model?: string;
+}
+
+export interface ASRModelOption {
+  id: string;
+  owned_by?: string;
+}
+
+export interface ListASRModelsRequest {
+  provider_id?: string;
+  base_url?: string;
+  api_key_env?: string;
 }
 
 export interface HealthStatus {
@@ -317,6 +331,8 @@ export interface ConfigView {
     prompt?: string;
     timeout_ms?: number;
     voice_send_mode?: VoiceSendMode;
+    vad_mode?: ASRVADMode;
+    silence_ms?: number;
   };
   tools: {
     approval_mode: ApprovalMode;

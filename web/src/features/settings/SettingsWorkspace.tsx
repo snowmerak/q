@@ -18,6 +18,7 @@ import { StorageAndServerTab } from "./components/StorageAndServerTab";
 import { ToolsAndMcpTab } from "./components/ToolsAndMcpTab";
 import { UsageTab } from "./components/UsageTab";
 import { useSettingsConfig } from "./hooks/useSettingsConfig";
+import { getIncompleteConfigReason } from "./settingsHelpers";
 
 export function SettingsWorkspace({
   client,
@@ -50,6 +51,8 @@ export function SettingsWorkspace({
     refreshUsage,
   } = useSettingsConfig(client);
 
+  const incompleteReason = cfg ? getIncompleteConfigReason(cfg) : null;
+
   const tabOptions: readonly GlassTabOption<SettingsTab>[] = cfg
     ? [
         { value: "models", label: `Models & Roles (${models.length})` },
@@ -78,7 +81,7 @@ export function SettingsWorkspace({
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {saveState === "saving" && <span className={PILL_MUTED_CLASS}>Saving…</span>}
-            {saveState === "pending" && (
+            {saveState === "pending" && !statusMsg && (
               <span className={PILL_OUTLINE_CLASS}>Pending auto-save…</span>
             )}
             {saveState === "saved" && !statusMsg && (
@@ -95,7 +98,7 @@ export function SettingsWorkspace({
                 {statusMsg}
               </span>
             )}
-            {cfg && (saveState === "pending" || saveState === "error") && (
+            {cfg && ((saveState === "pending" && !incompleteReason) || saveState === "error") && (
               <GlassButton
                 type="button"
                 size="sm"
@@ -167,7 +170,7 @@ export function SettingsWorkspace({
 
         {cfg && (
           <div className="space-y-5">
-            <div className="overflow-x-auto pb-1">
+            <div className="overflow-x-auto overflow-y-hidden py-1">
               <GlassTabs<SettingsTab>
                 aria-label="Settings sections"
                 size="sm"
@@ -203,7 +206,9 @@ export function SettingsWorkspace({
               />
             )}
 
-            {routeTab === "asr" && <AsrTab cfg={cfg} onChange={updateCfg} />}
+            {routeTab === "asr" && (
+              <AsrTab cfg={cfg} models={models} client={client} onChange={updateCfg} />
+            )}
 
             {routeTab === "tools" && <ToolsAndMcpTab cfg={cfg} onChange={updateCfg} />}
 

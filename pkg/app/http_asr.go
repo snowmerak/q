@@ -1,8 +1,11 @@
 package app
 
 import (
+	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -74,4 +77,44 @@ func (a *App) handleTranscribeAudio(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+func (a *App) handleListASRModels(w http.ResponseWriter, r *http.Request) {
+	cfg := a.currentConfig()
+	reqCfg := cfg.ASR
+
+	var body struct {
+		ProviderID *string `json:"provider_id"`
+		BaseURL    *string `json:"base_url"`
+		APIKeyEnv  *string `json:"api_key_env"`
+	}
+	if r.Body != nil {
+		decErr := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&body)
+		if decErr != nil && !errors.Is(decErr, io.EOF) {
+			writeError(w, http.StatusBadRequest, "invalid_input", "invalid JSON request body", false, nil)
+			return
+		}
+		if decErr == nil {
+			if body.ProviderID != nil {
+				reqCfg.ProviderID = strings.TrimSpace(*body.ProviderID)
+			}
+			if body.BaseURL != nil {
+				reqCfg.BaseURL = strings.TrimSpace(*body.BaseURL)
+			}
+			if body.APIKeyEnv != nil {
+				reqCfg.APIKeyEnv = strings.TrimSpace(*body.APIKeyEnv)
+			}
+		}
+	}
+
+	models, err := fetchASRModels(r.Context(), reqCfg, cfg.LLM.Providers, os.Getenv)
+	if err != nil {
+		if errors.Is(err, errASRInvalidInput) {
+			writeError(w, http.StatusBadRequest, "invalid_input", err.Error(), false, nil)
+			return
+		}
+		writeError(w, http.StatusBadGateway, "asr_upstream_error", err.Error(), true, nil)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"models": models})
 }

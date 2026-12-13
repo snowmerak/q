@@ -153,15 +153,15 @@ func TestValidateEmbeddingsProviderID(t *testing.T) {
 
 func TestValidateASRConfig(t *testing.T) {
 	def := Default()
-	if def.ASR.TimeoutMS != 240000 || def.ASR.VoiceSendMode != "auto" || def.ASR.Enabled {
+	if def.ASR.TimeoutMS != 240000 || def.ASR.VoiceSendMode != "draft" || def.ASR.VADMode != "rms" || def.ASR.SilenceMS != 1500 || def.ASR.Enabled {
 		t.Fatalf("unexpected default ASR config: %+v", def.ASR)
 	}
 
-	parsed, err := Parse([]byte(`{"version":2,"asr":{"enabled":true,"base_url":"http://192.168.219.119/v1","api_key_env":"TIINY_API_KEY","model":"Qwen/Qwen3-ASR-1.7B","voice_send_mode":"draft"}}`))
+	parsed, err := Parse([]byte(`{"version":2,"asr":{"enabled":true,"base_url":"http://192.168.219.119/v1","api_key_env":"TIINY_API_KEY","model":"Qwen/Qwen3-ASR-1.7B","voice_send_mode":"draft","vad_mode":"silero","silence_ms":2200}}`))
 	if err != nil {
 		t.Fatalf("expected valid standalone ASR config, got %v", err)
 	}
-	if parsed.ASR.TimeoutMS != 240000 || parsed.ASR.VoiceSendMode != "draft" {
+	if parsed.ASR.TimeoutMS != 240000 || parsed.ASR.VoiceSendMode != "draft" || parsed.ASR.VADMode != "silero" || parsed.ASR.SilenceMS != 2200 {
 		t.Fatalf("unexpected parsed ASR defaults: %+v", parsed.ASR)
 	}
 
@@ -184,6 +184,30 @@ func TestValidateASRConfig(t *testing.T) {
 	badMode.ASR.VoiceSendMode = "instant"
 	if err := badMode.Validate(); err == nil {
 		t.Fatal("expected error for invalid asr.voice_send_mode")
+	}
+
+	badVAD := base
+	badVAD.ASR.VADMode = "webrtc"
+	if err := badVAD.Validate(); err == nil {
+		t.Fatal("expected error for invalid asr.vad_mode")
+	}
+
+	offVAD := base
+	offVAD.ASR.VADMode = "off"
+	if err := offVAD.Validate(); err != nil {
+		t.Fatalf("expected valid off asr.vad_mode, got %v", err)
+	}
+
+	shortSilence := base
+	shortSilence.ASR.SilenceMS = 100
+	if err := shortSilence.Validate(); err == nil {
+		t.Fatal("expected error for too small asr.silence_ms")
+	}
+
+	longSilence := base
+	longSilence.ASR.SilenceMS = 20000
+	if err := longSilence.Validate(); err == nil {
+		t.Fatal("expected error for too large asr.silence_ms")
 	}
 
 	missingModel := base

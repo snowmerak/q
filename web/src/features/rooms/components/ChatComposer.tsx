@@ -1,12 +1,14 @@
-import { useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
 import { Loader2, Mic, Send, Square, Upload, Zap } from "lucide-react";
 import type { QClient } from "@/client/api";
-import type { VoiceSendMode } from "@/client/types";
+import type { ASRVADMode, VoiceSendMode } from "@/client/types";
 import { GLASS_DANGER_CLASS, GLASS_PRIMARY_CLASS } from "@/components/app/glassStyles";
 import { GlassButton } from "@/components/liquid-glass";
 import { toast } from "@/components/liquid-glass/glass-toast";
 import { useVoiceRecorder } from "@/features/rooms/hooks/useVoiceRecorder";
 import { cn } from "@/lib/utils";
+
+const LEVEL_BAR_WEIGHTS = [0.22, 0.38, 0.54, 0.7, 0.86] as const;
 
 function formatElapsed(sec: number): string {
   const m = Math.floor(sec / 60);
@@ -20,7 +22,9 @@ export function ChatComposer({
   busySubmit,
   mobile = false,
   asrEnabled = false,
-  defaultVoiceSendMode = "auto",
+  defaultVoiceSendMode = "draft",
+  vadMode = "rms",
+  silenceMs = 1500,
   onSendOrCutIn,
   onStop,
 }: {
@@ -30,16 +34,27 @@ export function ChatComposer({
   mobile?: boolean;
   asrEnabled?: boolean;
   defaultVoiceSendMode?: VoiceSendMode;
+  vadMode?: ASRVADMode;
+  silenceMs?: number;
   onSendOrCutIn: (text: string) => Promise<boolean>;
   onStop: () => void;
 }) {
   const [composerText, setComposerText] = useState("");
   const [voiceModeOverride, setVoiceModeOverride] = useState<VoiceSendMode | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const handleTranscriptRef = useRef<(transcript: string | null) => Promise<void>>(async () => {});
 
-  const voice = useVoiceRecorder(client);
   const voiceSendMode: VoiceSendMode = voiceModeOverride ?? defaultVoiceSendMode;
   const showVoice = Boolean(asrEnabled && client);
+
+  const voice = useVoiceRecorder(client, {
+    vadMode,
+    silenceMs,
+    continuous: voiceSendMode === "draft",
+    onAutoTranscript: (text) => handleTranscriptRef.current(text),
+    onNotice: (msg) => toast(msg),
+  });
 
   const submit = async () => {
     const trimmed = composerText.trim();
@@ -72,13 +87,22 @@ export function ChatComposer({
     }
 
     setComposerText((prev) => (prev.trim() ? `${prev.trimEnd()} ${clean}` : clean));
+    window.setTimeout(() => {
+      textareaRef.current?.focus();
+    }, 0);
   };
+
+  useEffect(() => {
+    handleTranscriptRef.current = handleTranscript;
+  });
 
   const handleMicPress = async () => {
     if (voice.phase === "transcribing" || busySubmit) return;
     if (voice.phase === "recording") {
       const text = await voice.stopAndTranscribe();
-      await handleTranscript(text);
+      if (text !== null) {
+        await handleTranscript(text);
+      }
       return;
     }
     if (!voice.canRecordMic) {
@@ -130,12 +154,47 @@ export function ChatComposer({
 
         {showVoice && voice.phase === "recording" && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-red-500/35 bg-red-500/10 px-3 py-2 text-xs">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="h-2.5 w-2.5 rounded-full bg-red-500 animate-pulse" aria-hidden="true" />
               <span className="font-medium text-foreground">
                 Recording{" "}
                 <span className="font-mono tabular-nums">{formatElapsed(voice.elapsedSec)}</span>
               </span>
+              <span className="flex h-4 items-end gap-0.5" aria-hidden="true">
+                {LEVEL_BAR_WEIGHTS.map((w, idx) => (
+                  <span
+                    key={idx}
+                    className={cn(
+                      "w-1 rounded-full transition-colors",
+                      voice.audioLevel >= w ? "bg-red-500" : "bg-red-500/25",
+                    )}
+                    style={{ height: `${35 + idx * 14}%` }}
+                  />
+                ))}
+              </span>
+              <span className="rounded-full border border-border/70 bg-background/70 px-2 py-0.5 text-[11px] text-muted-foreground">
+                {voice.vadLoading
+                  ? "Loading Silero VAD…"
+                  : voice.activeVadMode === "off"
+                    ? "Manual stop"
+                    : voice.silenceProgress > 0.25
+                      ? voiceSendMode === "draft"
+                        ? "Cutting utterance…"
+                        : "Auto-stopping…"
+                      : voice.speechDetected
+                        ? voice.activeVadMode === "silero"
+                          ? "Speaking (Silero)"
+                          : "Speaking"
+                        : voice.activeVadMode === "silero"
+                          ? "Listening (Silero)"
+                          : "Listening…"}
+              </span>
+              {voice.transcribingCount > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-border/70 bg-background/70 px-2 py-0.5 text-[11px] text-primary">
+                  <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                  Transcribing…
+                </span>
+              )}
               <button
                 type="button"
                 onClick={() =>
@@ -162,7 +221,7 @@ export function ChatComposer({
                   ? activeTurn
                     ? "Stop & Cut-in"
                     : "Stop & Send"
-                  : "Stop & Insert"}
+                  : "Stop"}
               </GlassButton>
             </div>
           </div>
@@ -224,6 +283,7 @@ export function ChatComposer({
           )}
 
           <textarea
+            ref={textareaRef}
             value={composerText}
             onChange={(e) => setComposerText(e.target.value)}
             onKeyDown={onKeyDown}

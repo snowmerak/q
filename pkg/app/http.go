@@ -84,6 +84,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/media", a.handleUploadMedia)
 	mux.HandleFunc("GET /api/v1/media/{id}", a.handleGetMedia)
 	mux.HandleFunc("POST /api/v1/audio/transcriptions", a.handleTranscribeAudio)
+	mux.HandleFunc("POST /api/v1/audio/models", a.handleListASRModels)
 	mux.HandleFunc("GET /api/v1/artifacts/{id}", a.handleGetArtifact)
 	mux.HandleFunc("GET /api/v1/storage/loom/stats", a.handleLoomStats)
 	mux.HandleFunc("POST /api/v1/storage/loom/gc", a.handleLoomGC)
@@ -166,10 +167,18 @@ func (a *App) serveSPAOrAPI(mux *http.ServeMux, forceMobile bool) http.Handler {
 			return
 		}
 		if info, err := fs.Stat(distFS, clean); err == nil && !info.IsDir() {
-			if strings.HasPrefix(clean, "assets/") {
+			if strings.HasPrefix(clean, "assets/") || strings.HasPrefix(clean, "vad/") {
 				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 			} else if clean == "index.html" {
 				w.Header().Set("Cache-Control", "no-cache")
+			}
+			switch strings.ToLower(path.Ext(clean)) {
+			case ".wasm":
+				w.Header().Set("Content-Type", "application/wasm")
+			case ".mjs":
+				w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+			case ".onnx":
+				w.Header().Set("Content-Type", "application/octet-stream")
 			}
 			fileServer.ServeHTTP(w, r)
 			return
@@ -238,6 +247,8 @@ func (a *App) buildHealthPayload(ctx *http.Request) map[string]any {
 		"asr": map[string]any{
 			"enabled":         cfg.ASR.Enabled && a.currentTranscriber() != nil,
 			"voice_send_mode": cfg.ASR.VoiceSendMode,
+			"vad_mode":        cfg.ASR.VADMode,
+			"silence_ms":      cfg.ASR.SilenceMS,
 		},
 	}
 	if a.workSession != "" {

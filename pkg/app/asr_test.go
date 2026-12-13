@@ -78,6 +78,8 @@ func TestASREndpointAndMobileAccess(t *testing.T) {
 		Language:      "ko",
 		TimeoutMS:     30000,
 		VoiceSendMode: "auto",
+		VADMode:       "silero",
+		SilenceMS:     1800,
 	}
 	cfgBytes, err := json.Marshal(cfg)
 	if err != nil {
@@ -102,12 +104,17 @@ func TestASREndpointAndMobileAccess(t *testing.T) {
 		ASR struct {
 			Enabled       bool   `json:"enabled"`
 			VoiceSendMode string `json:"voice_send_mode"`
+			VADMode       string `json:"vad_mode"`
+			SilenceMS     int    `json:"silence_ms"`
 		} `json:"asr"`
 	}
 	if err := json.Unmarshal(mHealthRec.Body.Bytes(), &healthPayload); err != nil {
 		t.Fatalf("decode mobile health: %v", err)
 	}
-	if !healthPayload.ASR.Enabled || healthPayload.ASR.VoiceSendMode != "auto" {
+	if !healthPayload.ASR.Enabled ||
+		healthPayload.ASR.VoiceSendMode != "auto" ||
+		healthPayload.ASR.VADMode != "silero" ||
+		healthPayload.ASR.SilenceMS != 1800 {
 		t.Fatalf("unexpected mobile health ASR state: %+v", healthPayload.ASR)
 	}
 
@@ -161,4 +168,60 @@ func postMultipartAudio(t *testing.T, handler http.Handler, path, filename strin
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	return rec
+}
+
+func TestASRModelsDiscoveryEndpoint(t *testing.T) {
+	var gotAuth string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			http.Error(w, "unexpected path: "+r.URL.Path, http.StatusNotFound)
+			return
+		}
+		gotAuth = r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"Qwen/Qwen3-ASR-1.7B","owned_by":"qwen"},{"id":"openai/whisper-large-v3","owned_by":"openai"}]}`)
+	}))
+	defer upstream.Close()
+
+	t.Setenv("TEST_ASR_MODELS_KEY", "test-models-key")
+
+	ctx := context.Background()
+	a, err := app.Open(ctx, app.Options{DataDir: t.TempDir(), ListenOverride: "127.0.0.1:0"})
+	if err != nil {
+		t.Fatalf("app.Open: %v", err)
+	}
+	defer func() { _ = a.Close(ctx) }()
+
+	mainH := a.Handler()
+
+	// Standalone custom endpoint discovery (even when /audio/transcriptions suffix is supplied).
+	payload, _ := json.Marshal(map[string]string{
+		"base_url":    upstream.URL + "/v1/audio/transcriptions",
+		"api_key_env": "TEST_ASR_MODELS_KEY",
+	})
+	rec := httptest.NewRecorder()
+	mainH.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/audio/models", bytes.NewReader(payload)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/v1/audio/models failed: %d body=%s", rec.Code, rec.Body.String())
+	}
+	if gotAuth != "Bearer test-models-key" {
+		t.Fatalf("expected auth header Bearer test-models-key, got %q", gotAuth)
+	}
+
+	var decoded struct {
+		Models []app.ASRModelInfo `json:"models"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &decoded); err != nil {
+		t.Fatalf("decode models response: %v", err)
+	}
+	if len(decoded.Models) != 2 || decoded.Models[0].ID != "Qwen/Qwen3-ASR-1.7B" || decoded.Models[1].ID != "openai/whisper-large-v3" {
+		t.Fatalf("unexpected discovered models: %+v", decoded.Models)
+	}
+
+	// Missing base URL and provider returns 400 invalid_input.
+	badRec := httptest.NewRecorder()
+	mainH.ServeHTTP(badRec, httptest.NewRequest(http.MethodPost, "/api/v1/audio/models", bytes.NewReader([]byte(`{}`))))
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on missing base_url, got %d body=%s", badRec.Code, badRec.Body.String())
+	}
 }

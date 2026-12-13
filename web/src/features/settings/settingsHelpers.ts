@@ -1,4 +1,5 @@
 import type {
+  ConfigView,
   ModelBehaviorConfig,
   ModelCapabilities,
   ModelMetadataConfig,
@@ -136,4 +137,26 @@ export function cleanBehavior(b: ModelBehaviorConfig): ModelBehaviorConfig | und
     ...(sampling ? { sampling } : {}),
   };
   return Object.keys(next).length > 0 ? next : undefined;
+}
+
+export function getIncompleteConfigReason(cfg: ConfigView): string | null {
+  if (cfg.asr?.enabled) {
+    const hasEndpoint = Boolean(cfg.asr.provider_id?.trim() || cfg.asr.base_url?.trim());
+    if (!hasEndpoint) {
+      return "Select a Provider or enter a Base URL for ASR to auto-save.";
+    }
+    if (!cfg.asr.model?.trim()) {
+      return "Select an ASR model to auto-save.";
+    }
+  }
+  if (cfg.embeddings.enabled) {
+    const hasEndpoint = Boolean(cfg.embeddings.provider_id?.trim() || cfg.embeddings.base_url?.trim());
+    if (!hasEndpoint) {
+      return "Select a Provider or enter a Base URL for Embeddings to auto-save.";
+    }
+    if (!cfg.embeddings.model?.trim() || !(cfg.embeddings.dimensions && cfg.embeddings.dimensions >= 1)) {
+      return "Set Embeddings model and positive dimensions to auto-save.";
+    }
+  }
+  return null;
 }
