@@ -23,8 +23,11 @@ func TestGatewayDirectChatStreamAndEmbed(t *testing.T) {
 				t.Fatal(err)
 			}
 			var req struct {
-				Model          string `json:"model"`
-				Stream         bool   `json:"stream"`
+				Model         string `json:"model"`
+				Stream        bool   `json:"stream"`
+				StreamOptions *struct {
+					IncludeUsage bool `json:"include_usage"`
+				} `json:"stream_options"`
 				PromptCacheKey string `json:"prompt_cache_key"`
 			}
 			if err := json.Unmarshal(body, &req); err != nil {
@@ -37,11 +40,17 @@ func TestGatewayDirectChatStreamAndEmbed(t *testing.T) {
 				t.Fatal("expected prompt_cache_key prepared by gateway")
 			}
 			if req.Stream {
+				if req.StreamOptions == nil || !req.StreamOptions.IncludeUsage {
+					t.Error("missing streamed usage request")
+				}
 				w.Header().Set("Content-Type", "text/event-stream")
 				_, _ = io.WriteString(w, "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"model\":\"m1\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"hello \"}}]}\n\n")
 				_, _ = io.WriteString(w, "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"model\":\"m1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"world\"},\"finish_reason\":\"stop\"}]}\n\n")
 				_, _ = io.WriteString(w, "data: [DONE]\n\n")
 				return
+			}
+			if req.StreamOptions != nil {
+				t.Error("unexpected stream_options on plain chat")
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"id":"r1","object":"chat.completion","model":"m1","choices":[{"index":0,"message":{"role":"assistant","content":"hi there"},"finish_reason":"stop"}]}`)

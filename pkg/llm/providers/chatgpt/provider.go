@@ -545,12 +545,7 @@ func responseChat(body json.RawMessage) (*llmprovider.ChatResponse, error) {
 		ID     string            `json:"id"`
 		Model  string            `json:"model"`
 		Output []json.RawMessage `json:"output"`
-		Usage  struct {
-			Input   int                       `json:"input_tokens"`
-			Output  int                       `json:"output_tokens"`
-			Total   int                       `json:"total_tokens"`
-			Details *llmprovider.TokenDetails `json:"input_tokens_details"`
-		} `json:"usage"`
+		Usage  llmprovider.Usage `json:"usage"`
 	}
 	if err := json.Unmarshal(body, &document); err != nil {
 		return nil, err
@@ -590,7 +585,7 @@ func responseChat(body json.RawMessage) (*llmprovider.ChatResponse, error) {
 	if len(message.ToolCalls) > 0 {
 		finish = "tool_calls"
 	}
-	return &llmprovider.ChatResponse{ID: document.ID, Object: "chat.completion", Model: document.Model, Choices: []llmprovider.Choice{{Message: message, FinishReason: finish}}, Usage: llmprovider.Usage{PromptTokens: document.Usage.Input, CompletionTokens: document.Usage.Output, TotalTokens: document.Usage.Total, PromptDetails: document.Usage.Details}}, nil
+	return &llmprovider.ChatResponse{ID: document.ID, Object: "chat.completion", Model: document.Model, Choices: []llmprovider.Choice{{Message: message, FinishReason: finish}}, Usage: document.Usage}, nil
 }
 
 func (p *Provider) Chat(ctx context.Context, request llmprovider.ChatRequest) (*llmprovider.ChatResponse, error) {
@@ -702,7 +697,7 @@ func (s *chatStream) Recv() (*llmprovider.ChatChunk, error) {
 			}
 			message.Content = strings.TrimPrefix(message.Content, s.text.String())
 			s.completed = true
-			return &llmprovider.ChatChunk{ID: response.ID, Model: response.Model, Usage: &response.Usage, Choices: []llmprovider.Choice{{Delta: &message, FinishReason: response.Choices[0].FinishReason}}}, nil
+			return &llmprovider.ChatChunk{ID: response.ID, Model: response.Model, Usage: response.Usage.OrNil(), Choices: []llmprovider.Choice{{Delta: &message, FinishReason: response.Choices[0].FinishReason}}}, nil
 		}
 	}
 }

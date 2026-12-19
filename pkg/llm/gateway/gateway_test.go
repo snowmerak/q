@@ -738,6 +738,65 @@ func TestGeminiGatewayRequiresConfiguredKey(t *testing.T) {
 	}
 }
 
+func TestChatStreamUsageDefaults(t *testing.T) {
+	for _, tc := range []struct {
+		name                        string
+		configured, requested, want string
+	}{
+		{"default", "", "", `{"include_usage":true}`},
+		{"other fields", "", `{"include_obfuscation":false}`, `{"include_obfuscation":false,"include_usage":true}`},
+		{"opt out", "", `{"include_usage":false}`, `{"include_usage":false}`},
+		{"provider opt out", `{"include_usage":false}`, "", `{"include_usage":false}`},
+		{"override", `{"include_usage":false,"other":true}`, `{"include_usage":true}`, `{"include_usage":true,"other":true}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == "GET" {
+					io.WriteString(w, `{"data":[{"id":"demo"}]}`)
+					return
+				}
+				var body map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+				}
+				got, _ := json.Marshal(body["stream_options"])
+				if string(got) != tc.want {
+					t.Errorf("upstream stream_options = %s, want %s", got, tc.want)
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				io.WriteString(w, "data: [DONE]\n\n")
+			}))
+			defer upstream.Close()
+			p := ProviderConfig{ID: "test", Type: "openrouter", Enabled: true, BaseURL: upstream.URL, APIKey: "test"}
+			if tc.configured != "" {
+				if err := json.Unmarshal([]byte(`{"stream_options":`+tc.configured+`}`), &p.Body); err != nil {
+					t.Fatal(err)
+				}
+			}
+			gw, err := New(Config{Providers: []ProviderConfig{p}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer gw.Close()
+			body := `{"model":"test/demo","stream":true,"messages":[{"role":"user","content":"hello"}]`
+			if tc.requested != "" {
+				body += `,"stream_options":` + tc.requested
+			}
+			rec := httptest.NewRecorder()
+			gw.InferenceHandler().ServeHTTP(rec, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(body+"}")))
+			if rec.Code != 200 || !strings.Contains(rec.Body.String(), "[DONE]") {
+				t.Fatalf("stream failed: %d %s", rec.Code, rec.Body)
+			}
+			if tc.configured != "" {
+				got, _ := json.Marshal(p.Body["stream_options"])
+				if string(got) != tc.configured {
+					t.Fatalf("mutated config: %s", got)
+				}
+			}
+		})
+	}
+}
+
 func TestStreamingPreservesPrefixedModelAndProviderConversationID(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.Method == http.MethodGet {

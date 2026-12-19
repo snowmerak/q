@@ -10,17 +10,44 @@ import (
 	"strings"
 
 	llmprovider "github.com/snowmerak/q/v2/pkg/llm"
+	"github.com/snowmerak/q/v2/pkg/llm/decisions"
 )
 
 func (g *Gateway) Handler() http.Handler {
+	mux := g.inferenceMux(g.decisions)
+	mux.HandleFunc("GET /v1/providers/{provider}/chatgpt", g.handleChatGPTAuth)
+	mux.HandleFunc("POST /v1/providers/{provider}/chatgpt/{action}", g.handleChatGPTAuth)
+	return mux
+}
+
+// InferenceHandler excludes provider account management from shared listeners.
+func (g *Gateway) InferenceHandler() http.Handler {
+	return g.inferenceMux(g.decisions)
+}
+
+// InferenceHandlerWithDecisions shares the host's independently reloaded
+// Decisions registry. A nil Gateway permits a Decisions-only work session.
+func (g *Gateway) InferenceHandlerWithDecisions(reg *decisions.Registry) http.Handler {
+	if reg == nil && g != nil {
+		reg = g.decisions
+	}
+	return g.inferenceMux(reg)
+}
+
+func (g *Gateway) inferenceMux(reg *decisions.Registry) *http.ServeMux {
 	mux := http.NewServeMux()
+	registerDecisionRoutes(mux, reg)
+	if g == nil {
+		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+			writeError(w, http.StatusServiceUnavailable, errors.New("no LLM provider available"))
+		})
+		return mux
+	}
 	mux.HandleFunc("GET /v1/models", g.handleModels)
 	mux.HandleFunc("GET /v1/models/{id...}", g.handleModel)
 	mux.HandleFunc("POST /v1/chat/completions", g.handleChatCompletions)
 	mux.HandleFunc("POST /v1/responses", g.handleResponses)
 	mux.HandleFunc("POST /v1/embeddings", g.handleEmbeddings)
-	mux.HandleFunc("GET /v1/providers/{provider}/chatgpt", g.handleChatGPTAuth)
-	mux.HandleFunc("POST /v1/providers/{provider}/chatgpt/{action}", g.handleChatGPTAuth)
 	return mux
 }
 
@@ -80,14 +107,14 @@ func (g *Gateway) handleChatCompletions(writer http.ResponseWriter, request *htt
 	}
 	copySelectedHeaders(writer.Header(), response.Headers, route.forwardResponseHeaders)
 	if _, compatible := route.provider.(llmprovider.OpenAIWireProvider); compatible && len(response.Raw) > 0 {
-		writeRawJSON(writer, http.StatusOK, rewriteChatResponse(response.Raw, externalModel, response.ConversationID))
+		writeRawJSON(writer, http.StatusOK, rewriteChatResponse(response.Raw, externalModel, response.ConversationID, &response.Usage))
 		return
 	}
 	writeJSON(writer, http.StatusOK, response)
 }
 
 func (g *Gateway) streamChat(writer http.ResponseWriter, ctx context.Context, route *route, externalModel, cacheConversationID string, request llmprovider.ChatRequest) {
-	stream, err := route.provider.ChatStream(ctx, request)
+	stream, err := route.chatStream(ctx, request, externalModel, cacheConversationID)
 	if err != nil {
 		writeProviderError(writer, err)
 		return
@@ -106,7 +133,6 @@ func (g *Gateway) streamChat(writer http.ResponseWriter, ctx context.Context, ro
 	}
 	writer.WriteHeader(http.StatusOK)
 	encoder := json.NewEncoder(writer)
-	responseConversationID := cacheConversationID
 	for {
 		chunk, recvErr := stream.Recv()
 		if errors.Is(recvErr, io.EOF) {
@@ -120,14 +146,9 @@ func (g *Gateway) streamChat(writer http.ResponseWriter, ctx context.Context, ro
 			flusher.Flush()
 			return
 		}
-		chunk.Model = externalModel
-		if chunk.ConversationID != "" {
-			responseConversationID = chunk.ConversationID
-		}
-		chunk.ConversationID = responseConversationID
 		_, _ = io.WriteString(writer, "data: ")
 		if _, compatible := route.provider.(llmprovider.OpenAIWireProvider); compatible && len(chunk.Raw) > 0 {
-			if _, err := writer.Write(rewriteChatResponse(chunk.Raw, externalModel, chunk.ConversationID)); err != nil {
+			if _, err := writer.Write(rewriteChatChunk(chunk)); err != nil {
 				return
 			}
 			_, _ = io.WriteString(writer, "\n")

@@ -263,6 +263,7 @@ func (a *App) buildHealthPayload(ctx *http.Request) map[string]any {
 func (a *App) handleHealth(w http.ResponseWriter, r *http.Request) {
 	resp := a.buildHealthPayload(r)
 	resp["mobile_web"] = a.MobileWebStatus()
+	resp["gateway"] = a.publicGateway.status()
 	if ds := a.DesktopStatus(); ds.Managed {
 		resp["desktop"] = ds
 	}
@@ -292,6 +293,11 @@ func (a *App) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	a.applyMu.Lock()
 	prev := a.currentConfig()
+	// The settings UI sends the redacted GET snapshot back on listener edits.
+	// Preserve inline credentials only if the provider list is unchanged.
+	if sameJSONConfig(next.LLM.Providers, prev.Redact().LLM.Providers) {
+		next.LLM.Providers = prev.LLM.Providers
+	}
 	if err := config.Save(a.configPath, next); err != nil {
 		a.applyMu.Unlock()
 		writeError(w, http.StatusInternalServerError, "internal", "failed to save config", true, nil)

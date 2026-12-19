@@ -497,10 +497,10 @@ type responseBlock struct {
 }
 
 type usageResponse struct {
-	InputTokens              int `json:"input_tokens"`
-	OutputTokens             int `json:"output_tokens"`
-	CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
-	CacheReadInputTokens     int `json:"cache_read_input_tokens"`
+	InputTokens              *int `json:"input_tokens"`
+	OutputTokens             *int `json:"output_tokens"`
+	CacheCreationInputTokens *int `json:"cache_creation_input_tokens"`
+	CacheReadInputTokens     *int `json:"cache_read_input_tokens"`
 }
 
 func (m messageResponse) toChatResponse() (*llmprovider.ChatResponse, error) {
@@ -533,13 +533,18 @@ func (m messageResponse) toChatResponse() (*llmprovider.ChatResponse, error) {
 }
 
 func normalizeUsage(value usageResponse) llmprovider.Usage {
-	prompt := value.InputTokens + value.CacheCreationInputTokens + value.CacheReadInputTokens
-	return llmprovider.Usage{
-		PromptTokens: prompt, CompletionTokens: value.OutputTokens, TotalTokens: prompt + value.OutputTokens,
-		PromptDetails: &llmprovider.TokenDetails{
-			CachedTokens: value.CacheReadInputTokens, CacheWriteTokens: value.CacheCreationInputTokens,
-		},
+	var prompt *int
+	if value.InputTokens != nil {
+		prompt = new(*value.InputTokens)
+		if value.CacheCreationInputTokens != nil {
+			*prompt += *value.CacheCreationInputTokens
+		}
+		if value.CacheReadInputTokens != nil {
+			*prompt += *value.CacheReadInputTokens
+		}
 	}
+	return llmprovider.UsageCounts{Input: prompt, Output: value.OutputTokens,
+		CacheRead: value.CacheReadInputTokens, CacheWrite: value.CacheCreationInputTokens}.Normalize()
 }
 
 func finishReason(reason string) string {

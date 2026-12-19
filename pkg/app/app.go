@@ -151,7 +151,8 @@ type App struct {
 	serverClosed bool
 	closeOnce    sync.Once
 
-	applyMu sync.Mutex
+	applyMu       sync.Mutex
+	publicGateway gatewayListener
 
 	desktopMu        sync.RWMutex
 	desktopStatus    DesktopStatus
@@ -253,12 +254,12 @@ func Open(ctx context.Context, opts Options) (*App, error) {
 	a.mcp = task.NewMCPManager()
 	a.browser = task.NewBrowserController(a.currentBrowserControl, nil)
 	a.tools = task.NewRegistry(task.RegistryDeps{
-		RDB:        a.rdb,
-		Search:     a.search,
-		Loom:       a.loom,
-		Commands:   a.commands,
-		Skills:     a.skills,
-		MCP:        a.mcp,
+		RDB:           a.rdb,
+		Search:        a.search,
+		Loom:          a.loom,
+		Commands:      a.commands,
+		Skills:        a.skills,
+		MCP:           a.mcp,
 		Browser:       a.browser,
 		EmbedderFn:    a.currentQueryEmbedder,
 		TranscriberFn: a.currentTranscriber,
@@ -417,15 +418,14 @@ func sameJSONConfig(a, b any) bool {
 	return errA == nil && errB == nil && string(ba) == string(bb)
 }
 
-func (a *App) gatewayConfig(cfg config.Config) gateway.Config {
-	result := cfg.GatewayConfig()
-	if a.workSession == "" {
+func sessionGatewayConfig(result gateway.Config, dataDir, workSession string) gateway.Config {
+	if workSession == "" || workSession == config.DefaultWorkSession {
 		return result
 	}
 	for i := range result.Providers {
 		provider := &result.Providers[i]
 		if strings.EqualFold(strings.TrimSpace(provider.Type), "chatgpt") && strings.TrimSpace(provider.ChatGPT.Directory) == "" {
-			provider.ChatGPT.Directory = filepath.Join(a.dataDir, "chatgpt")
+			provider.ChatGPT.Directory = filepath.Join(dataDir, "chatgpt")
 		}
 	}
 	return result
@@ -445,7 +445,7 @@ func (a *App) reloadProviders(ctx context.Context, cfg config.Config) {
 	prevInit := a.providersInitialized
 	prevCfg := a.lastCfg
 
-	llmNeedsRebuild := !prevInit || !sameJSONConfig(prevCfg.GatewayConfig(), cfg.GatewayConfig()) || (curMG == nil && a.llmDegraded != "")
+	llmNeedsRebuild := !prevInit || !sameJSONConfig(prevCfg.LLMGatewayConfig(), cfg.LLMGatewayConfig()) || (curMG == nil && a.llmDegraded != "")
 	decNeedsRebuild := !prevInit || !sameJSONConfig(prevCfg.Decisions, cfg.Decisions) || (curDec == nil && a.decDegraded != "")
 	mcpNeedsReconfig := !prevInit || !sameJSONConfig(prevCfg.Tools.MCPServers, cfg.Tools.MCPServers) || a.mcpDegraded != ""
 
@@ -463,7 +463,8 @@ func (a *App) reloadProviders(ctx context.Context, cfg config.Config) {
 			}
 		}
 		if hasEnabledLLM {
-			built, err := gateway.NewPartialContext(ctx, a.gatewayConfig(cfg))
+			providers := sessionGatewayConfig(cfg.LLMGatewayConfig(), a.dataDir, a.workSession)
+			built, err := gateway.NewPartialContext(ctx, providers)
 			if err != nil {
 				llmDegraded = fmt.Sprintf("llm: %v", err)
 				nextMG = nil
@@ -612,6 +613,7 @@ func (a *App) reloadProviders(ctx context.Context, cfg config.Config) {
 	if a.skills != nil {
 		a.skills.ResetSyncCache()
 	}
+	a.publicGateway.configure(cfg.Server.Gateway, nextMG, nextDec)
 	if oldMG != nil && oldMG != nextMG {
 		oldMG.Release()
 	}
@@ -799,6 +801,7 @@ func (a *App) StartAsync(ctx context.Context) (string, <-chan error, error) {
 	a.mobileServing = true
 	a.mobileMu.Unlock()
 	a.reconcileMobileWeb(a.currentConfig())
+	a.publicGateway.start(a.logger)
 
 	errCh := make(chan error, 1)
 	go func() {
@@ -815,6 +818,7 @@ func (a *App) StartAsync(ctx context.Context) (string, <-chan error, error) {
 		select {
 		case err := <-serveErrCh:
 			cancelServe()
+			a.publicGateway.close()
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			if shutdownErr := a.shutdownMobileWeb(shutdownCtx); shutdownErr != nil {
@@ -822,6 +826,7 @@ func (a *App) StartAsync(ctx context.Context) (string, <-chan error, error) {
 			}
 			errCh <- err
 		case <-serveCtx.Done():
+			a.publicGateway.close()
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			serverErr := srv.Shutdown(shutdownCtx)
@@ -933,6 +938,7 @@ func (a *App) Close(ctx context.Context) error {
 		if cancelServe != nil {
 			cancelServe()
 		}
+		a.publicGateway.close()
 		if srv != nil {
 			if err := srv.Shutdown(ctx); err != nil {
 				closeErr = errors.Join(closeErr, err, srv.Close())

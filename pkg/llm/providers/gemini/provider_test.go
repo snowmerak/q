@@ -140,7 +140,8 @@ func TestChatWireAndToolContinuation(t *testing.T) {
 		t.Errorf("other choices = %#v", response.Choices[1:])
 	}
 	usage := response.Usage
-	if usage.PromptTokens != 20 || usage.CompletionTokens != 13 || usage.TotalTokens != 33 || usage.PromptDetails == nil || usage.PromptDetails.CachedTokens != 10 {
+	if usage.PromptTokens != 20 || usage.CompletionTokens != 13 || usage.TotalTokens != 33 || usage.PromptDetails == nil || usage.PromptDetails.CachedTokens != 10 ||
+		usage.CompletionDetails == nil || usage.CompletionDetails.ReasoningTokens != 8 {
 		t.Errorf("usage = %#v", usage)
 	}
 	response, err = p.Chat(t.Context(), llmprovider.ChatRequest{
@@ -471,7 +472,8 @@ func TestChatStreamThoughtsToolCallsAndUsage(t *testing.T) {
 			`data: {"candidates":[{"content":{"parts":[{"thoughtSignature":"hidden"},{"text":" second","thought":true},{"text":"answer"},{"functionCall":{"id":"stream-native","name":"lookup","args":{"q":"a"}},"thoughtSignature":"stream-signature"}]}}]}`+"\n\n"+
 			`data: {"candidates":[{"content":{"parts":[{"functionCall":{"name":"other"}}]}},{"index":1,"content":{"parts":[{"thought":true,"text":"trailing"}]}}]}`+"\n\n"+
 			`data: {"candidates":[{"finishReason":"STOP"},{"index":2,"finishReason":"SAFETY"}]}`+"\n\n"+
-			`data: {"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":5,"thoughtsTokenCount":3,"totalTokenCount":18}}`)
+			`data: {"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":5}}`+"\n\n"+
+			`data: {"usageMetadata":{"thoughtsTokenCount":3,"totalTokenCount":18}}`)
 	})
 	stream, err := p.ChatStream(t.Context(), llmprovider.ChatRequest{
 		Model: "models/gemini-3-flash", ReasoningEffort: "high", Messages: []llmprovider.Message{{Role: llmprovider.RoleUser, Content: "test"}},
@@ -512,7 +514,8 @@ func TestChatStreamThoughtsToolCallsAndUsage(t *testing.T) {
 	if text != [3]string{"<think>first second</think>answer", "<think>trailing</think>", ""} || finish != [3]string{"tool_calls", "", "content_filter"} {
 		t.Errorf("streamed text = %q, finishes = %q", text, finish)
 	}
-	if usage == nil || usage.PromptTokens != 10 || usage.CompletionTokens != 8 || usage.TotalTokens != 18 || usage.PromptDetails != nil {
+	if usage == nil || usage.PromptTokens != 10 || usage.CompletionTokens != 8 || usage.TotalTokens != 18 || usage.PromptDetails != nil ||
+		usage.CompletionDetails == nil || usage.CompletionDetails.ReasoningTokens != 3 {
 		t.Errorf("stream usage = %#v", usage)
 	}
 	if len(calls) != 2 || calls[0].ID != "stream-native" || !strings.HasPrefix(calls[1].ID, "call_") || calls[0].Index != 0 || calls[1].Index != 1 || calls[0].Type != llmprovider.ToolTypeFunction {

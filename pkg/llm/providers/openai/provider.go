@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"strings"
@@ -25,6 +26,7 @@ type config struct {
 	httpClient            *http.Client
 	headers               http.Header
 	body                  map[string]any
+	streamUsage           bool
 	reasoningEffortObject bool
 }
 
@@ -60,6 +62,12 @@ func WithBodyField(key string, value any) Option {
 			c.body[key] = value
 		}
 	}
+}
+
+// WithStreamUsage requests usage on streamed Chat Completions by default.
+// Provider and request stream_options can explicitly opt out.
+func WithStreamUsage() Option {
+	return func(c *config) { c.streamUsage = true }
 }
 
 // WithReasoningEffortObject maps ChatRequest.ReasoningEffort to
@@ -245,6 +253,16 @@ func (p *Provider) do(ctx context.Context, request llmprovider.ChatRequest, stre
 	payload["model"] = request.Model
 	payload["messages"] = request.Messages
 	payload["stream"] = stream
+	if stream && p.config.streamUsage {
+		// Keep provider defaults and caller-owned maps immutable across requests.
+		if overrides, ok := payload["stream_options"].(map[string]any); ok || payload["stream_options"] == nil {
+			options := map[string]any{"include_usage": true}
+			defaults, _ := p.config.body["stream_options"].(map[string]any)
+			maps.Copy(options, defaults)
+			maps.Copy(options, overrides)
+			payload["stream_options"] = options
+		}
+	}
 	if request.ConversationID != "" {
 		payload["conversation_id"] = request.ConversationID
 	}

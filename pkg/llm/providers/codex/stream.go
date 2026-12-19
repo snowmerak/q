@@ -88,7 +88,7 @@ func (s *turnState) queueDelegatedToolsLocked() {
 		usage := s.usage
 		s.queue = append(s.queue, &llmprovider.ChatChunk{
 			ID: s.turnID, Object: "chat.completion.chunk", Model: s.model,
-			ConversationID: s.threadID, Usage: &usage,
+			ConversationID: s.threadID, Usage: usage.OrNil(),
 			Choices: []llmprovider.Choice{{
 				Index: 0,
 				Delta: &llmprovider.Message{

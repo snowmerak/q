@@ -749,8 +749,9 @@ func (p *Provider) Embed(ctx context.Context, request llmprovider.EmbeddingReque
 		Values []float32 `json:"values"`
 	}
 	var result struct {
-		Embedding  *vector  `json:"embedding"`
-		Embeddings []vector `json:"embeddings"`
+		Embedding  *vector       `json:"embedding"`
+		Embeddings []vector      `json:"embeddings"`
+		Usage      usageMetadata `json:"usageMetadata"`
 	}
 	if err := decodeResponse(response, &result); err != nil {
 		return nil, err
@@ -770,7 +771,10 @@ func (p *Provider) Embed(ctx context.Context, request llmprovider.EmbeddingReque
 	for index, vector := range vectors {
 		data = append(data, llmprovider.Embedding{Object: "embedding", Index: index, Embedding: vector.Values})
 	}
-	return &llmprovider.EmbeddingResponse{Object: "list", Model: model, Data: data, Headers: response.Header.Clone()}, nil
+	if result.Usage.TotalTokens == nil {
+		result.Usage.TotalTokens = result.Usage.PromptTokens
+	}
+	return &llmprovider.EmbeddingResponse{Object: "list", Model: model, Data: data, Usage: result.Usage.normalize(), Headers: response.Header.Clone()}, nil
 }
 
 func (p *Provider) doRequest(ctx context.Context, method, path string, payload any, headers http.Header, stream bool) (*http.Response, error) {

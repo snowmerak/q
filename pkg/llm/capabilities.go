@@ -25,10 +25,7 @@ type Embedding struct {
 	Index     int    `json:"index"`
 }
 
-type EmbeddingUsage struct {
-	PromptTokens int `json:"prompt_tokens"`
-	TotalTokens  int `json:"total_tokens"`
-}
+type EmbeddingUsage = Usage
 
 type EmbeddingResponse struct {
 	Object  string          `json:"object"`

@@ -86,6 +86,7 @@ const sampleHealth: HealthStatus = {
   rdb: "ready",
   search: "ready",
   blob: "ready",
+  gateway: { enabled: true, running: true, no_auth: true, urls: ["http://127.0.0.1:17072"] },
   mobile_web: {
     enabled: true,
     running: true,
@@ -253,13 +254,23 @@ describe("Phase 5 Settings Liquid Glass components", () => {
 
     const storageHtml = renderToStaticMarkup(
       <StorageAndServerTab
-        cfg={sampleCfg}
+        cfg={{
+          ...sampleCfg,
+          server: {
+            ...sampleCfg.server,
+            gateway: { enabled: true, listen_ip: "127.0.0.1", port: 17072, no_auth: true },
+          },
+        }}
         client={client}
         health={sampleHealth}
         onChange={() => {}}
       />,
     );
     expect(storageHtml).toContain("Mobile Web Server (Rooms Only)");
+    expect(storageHtml).toContain("OpenAI-compatible Gateway");
+    expect(storageHtml).toContain("Listening · No auth");
+    expect(storageHtml).toContain("incur charges");
+    expect(storageHtml).toContain("http://127.0.0.1:17072/v1");
     expect(storageHtml).toContain("http://127.0.0.1:17071/m");
     expect(storageHtml).toContain("Loom Garbage Collection");
 

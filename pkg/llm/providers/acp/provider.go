@@ -289,7 +289,7 @@ func (p *Provider) Chat(ctx context.Context, req llmprovider.ChatRequest) (*llmp
 			response.Choices[0].FinishReason = choice.FinishReason
 		}
 		if chunk.Usage != nil {
-			response.Usage = *chunk.Usage
+			response.Usage.Merge(*chunk.Usage)
 		}
 	}
 	response.Choices[0].Message.Content = content.String()
@@ -337,11 +337,7 @@ func (p *Provider) ChatStream(ctx context.Context, req llmprovider.ChatRequest) 
 		return nil, err
 	}
 
-	start := len(s.sent)
-	if start < len(history) && s.reply != "" && history[start].Role == llmprovider.RoleAssistant && history[start].Content == s.reply {
-		start++ // The agent already has its own preceding response.
-	}
-	text := formatPrompt(history[start:], fresh)
+	text := formatPrompt(s.unsent(history), fresh)
 	params := map[string]any{
 		"sessionId": s.ID,
 		"prompt":    []map[string]string{{"type": "text", "text": text}},
@@ -428,6 +424,16 @@ func (c *connection) setOption(ctx context.Context, s *session, option *configOp
 	return nil
 }
 
+// unsent assumes the saved history is a prefix. The agent also knows its
+// previous reply, which some clients echo back before the next user turn.
+func (s *session) unsent(history []llmprovider.Message) []llmprovider.Message {
+	remaining := history[len(s.sent):]
+	if len(remaining) > 0 && s.reply != "" && remaining[0].Role == llmprovider.RoleAssistant && remaining[0].Content == s.reply {
+		remaining = remaining[1:]
+	}
+	return remaining
+}
+
 func (c *connection) takeSession(cwd, convID string, messages []llmprovider.Message) (*session, []string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -439,8 +445,11 @@ func (c *connection) takeSession(cwd, convID string, messages []llmprovider.Mess
 			continue
 		}
 		matchesID := convID != "" && s.convID == convID
-		if !isMessagePrefix(s.sent, messages) {
-			if matchesID {
+		prefix := isMessagePrefix(s.sent, messages)
+		// Replaying identical history needs a fresh session, otherwise the
+		// incremental prompt would be empty.
+		if !prefix || len(s.unsent(messages)) == 0 {
+			if matchesID || (prefix && convID == "" && s.convID == "") {
 				delete(c.idle, s.ID)
 				stale = append(stale, s.ID)
 			}

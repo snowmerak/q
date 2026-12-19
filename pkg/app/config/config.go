@@ -4,6 +4,8 @@ package config
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -37,11 +39,41 @@ type Config struct {
 }
 
 type ServerConfig struct {
-	Listen       string          `json:"listen"`
-	OpenBrowser  bool            `json:"open_browser"`
-	StartAtLogin *bool           `json:"start_at_login,omitempty"`
-	MobileWeb    MobileWebConfig `json:"mobile_web"`
-	CORSOrigins  []string        `json:"cors_origins,omitempty"`
+	Listen       string              `json:"listen"`
+	OpenBrowser  bool                `json:"open_browser"`
+	StartAtLogin *bool               `json:"start_at_login,omitempty"`
+	MobileWeb    MobileWebConfig     `json:"mobile_web"`
+	Gateway      GatewayServerConfig `json:"gateway"`
+	CORSOrigins  []string            `json:"cors_origins,omitempty"`
+}
+
+// GatewayServerConfig controls inbound OpenAI-compatible requests. Only
+// SHA-256 digests of randomly generated client keys are persisted.
+type GatewayServerConfig struct {
+	Enabled      bool     `json:"enabled"`
+	ListenIP     string   `json:"listen_ip"`
+	Port         int      `json:"port"`
+	NoAuth       bool     `json:"no_auth"`
+	APIKeyHashes []string `json:"api_key_hashes,omitempty"`
+}
+
+func (g GatewayServerConfig) Address() string {
+	return net.JoinHostPort(g.ListenIP, strconv.Itoa(g.Port))
+}
+
+func (g GatewayServerConfig) Validate() error {
+	if net.ParseIP(g.ListenIP) == nil || g.Port < 1 || g.Port > 65535 {
+		return errors.New("config: server.gateway requires a valid listen_ip and port (1–65535)")
+	}
+	if g.Enabled && !g.NoAuth && len(g.APIKeyHashes) == 0 {
+		return errors.New("config: server.gateway requires an API key unless no_auth is explicitly enabled")
+	}
+	for _, hash := range g.APIKeyHashes {
+		if b, err := hex.DecodeString(hash); err != nil || len(b) != sha256.Size || hash != strings.ToLower(hash) {
+			return errors.New("config: server.gateway.api_key_hashes must contain lowercase hex SHA-256 digests")
+		}
+	}
+	return nil
 }
 
 type MobileWebConfig struct {
@@ -194,6 +226,7 @@ func Default() Config {
 		Server: ServerConfig{
 			Listen:      "127.0.0.1:17070",
 			OpenBrowser: false,
+			Gateway:     GatewayServerConfig{ListenIP: "127.0.0.1", Port: 17072},
 			MobileWeb: MobileWebConfig{
 				Enabled:  false,
 				ListenIP: "0.0.0.0",
@@ -401,6 +434,13 @@ func (c Config) withDefaults() Config {
 	if c.Server.MobileWeb.Port == 0 {
 		c.Server.MobileWeb.Port = def.Server.MobileWeb.Port
 	}
+	c.Server.Gateway.ListenIP = strings.TrimSpace(c.Server.Gateway.ListenIP)
+	if c.Server.Gateway.ListenIP == "" {
+		c.Server.Gateway.ListenIP = def.Server.Gateway.ListenIP
+	}
+	if c.Server.Gateway.Port == 0 {
+		c.Server.Gateway.Port = def.Server.Gateway.Port
+	}
 	c.Storage.RDB.Driver = strings.ToLower(strings.TrimSpace(c.Storage.RDB.Driver))
 	if c.Storage.RDB.Driver == "" {
 		c.Storage.RDB.Driver = def.Storage.RDB.Driver
@@ -497,6 +537,20 @@ func (c Config) Validate() error {
 					return fmt.Errorf("config: server.mobile_web (%s) conflicts with server.listen (%s); choose a different port", c.Server.MobileWeb.Address(), c.Server.Listen)
 				}
 			}
+		}
+	}
+	g := c.Server.Gateway
+	if err := g.Validate(); err != nil {
+		return err
+	}
+	if g.Enabled {
+		if host, port, err := net.SplitHostPort(strings.TrimSpace(c.Server.Listen)); err == nil {
+			if n, err := strconv.Atoi(port); err == nil && n == g.Port && hostsConflict(host, net.ParseIP(g.ListenIP)) {
+				return errors.New("config: server.gateway conflicts with server.listen")
+			}
+		}
+		if c.Server.MobileWeb.Enabled && g.Port == c.Server.MobileWeb.Port && hostsConflict(g.ListenIP, mobileIP) {
+			return errors.New("config: server.gateway conflicts with server.mobile_web")
 		}
 	}
 	switch c.Storage.RDB.Driver {
@@ -671,8 +725,15 @@ func (c Config) Validate() error {
 	return nil
 }
 
-// GatewayConfig converts LLMConfig into pkg/llm/gateway.Config.
+// GatewayConfig includes both catalogs for standalone inference.
 func (c Config) GatewayConfig() gateway.Config {
+	result := c.LLMGatewayConfig()
+	result.Decisions = c.Decisions
+	return result
+}
+
+// LLMGatewayConfig is used by the app, which manages Decisions separately.
+func (c Config) LLMGatewayConfig() gateway.Config {
 	var behaviors map[string]gateway.ModelBehavior
 	if len(c.LLM.ModelBehaviors) > 0 {
 		behaviors = make(map[string]gateway.ModelBehavior, len(c.LLM.ModelBehaviors))

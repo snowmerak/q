@@ -41,6 +41,42 @@ func TestLoadDefaultWhenMissingAndSaveRoundTrip(t *testing.T) {
 	}
 }
 
+func TestGatewayConfig(t *testing.T) {
+	cfg, err := Parse([]byte(`{"version":2}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := &cfg.Server.Gateway
+	if g.Enabled || g.NoAuth || g.Address() != "127.0.0.1:17072" {
+		t.Fatalf("unsafe defaults: %+v", g)
+	}
+	g.Enabled = true
+	if cfg.Validate() == nil {
+		t.Fatal("accepted gateway without keys")
+	}
+	g.NoAuth = true
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	g.APIKeyHashes = []string{"not-a-digest"}
+	if cfg.Validate() == nil {
+		t.Fatal("accepted malformed hash")
+	}
+	g.APIKeyHashes = nil
+	cfg.Server.MobileWeb.Enabled = true
+	for _, port := range []int{-1, 65536, 17070, 17071} {
+		g.Port = port
+		if cfg.Validate() == nil {
+			t.Errorf("accepted invalid or conflicting port %d", port)
+		}
+	}
+	g.Port = 17072
+	g.ListenIP = "invalid"
+	if cfg.Validate() == nil {
+		t.Fatal("accepted invalid gateway IP")
+	}
+}
+
 func TestParseRejectsUnknownFields(t *testing.T) {
 	_, err := Parse([]byte(`{"version":2,"unknown_top_level":true}`))
 	if err == nil {

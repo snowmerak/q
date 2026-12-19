@@ -1038,25 +1038,15 @@ func (p *Provider) handleNotification(method string, params json.RawMessage) {
 	case "thread/tokenUsage/updated":
 		var event struct {
 			TokenUsage struct {
-				ModelContextWindow int64 `json:"modelContextWindow"`
-				Last               struct {
-					InputTokens           int `json:"inputTokens"`
-					CachedInputTokens     int `json:"cachedInputTokens"`
-					CacheWriteInputTokens int `json:"cacheWriteInputTokens"`
-					OutputTokens          int `json:"outputTokens"`
-					TotalTokens           int `json:"totalTokens"`
-				} `json:"last"`
+				ModelContextWindow int64           `json:"modelContextWindow"`
+				Last               json.RawMessage `json:"last"`
 			} `json:"tokenUsage"`
 		}
 		if json.Unmarshal(params, &event) == nil {
 			p.rememberModelContextLength(state.model, event.TokenUsage.ModelContextWindow)
-			last := event.TokenUsage.Last
-			state.setUsage(llmprovider.Usage{
-				PromptTokens: last.InputTokens, CompletionTokens: last.OutputTokens, TotalTokens: last.TotalTokens,
-				PromptDetails: &llmprovider.TokenDetails{
-					CachedTokens: last.CachedInputTokens, CacheWriteTokens: last.CacheWriteInputTokens,
-				},
-			})
+			if usage := llmprovider.AgentUsage(event.TokenUsage.Last); usage.Available() {
+				state.setUsage(usage)
+			}
 		}
 	case "error":
 		var event struct {
@@ -1099,7 +1089,7 @@ func (p *Provider) handleNotification(method string, params json.RawMessage) {
 			usage := state.usageValue()
 			state.enqueue(&llmprovider.ChatChunk{
 				ID: state.id(), Object: "chat.completion.chunk", Model: state.model,
-				ConversationID: state.threadID, Usage: &usage,
+				ConversationID: state.threadID, Usage: usage.OrNil(),
 				Choices: []llmprovider.Choice{{Index: 0, Delta: &llmprovider.Message{}, FinishReason: finishReason}},
 			})
 		}

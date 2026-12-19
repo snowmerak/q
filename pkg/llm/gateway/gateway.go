@@ -14,6 +14,7 @@ import (
 	"time"
 
 	llmprovider "github.com/snowmerak/q/v2/pkg/llm"
+	"github.com/snowmerak/q/v2/pkg/llm/decisions"
 	"github.com/snowmerak/q/v2/pkg/llm/providers/acp"
 	"github.com/snowmerak/q/v2/pkg/llm/providers/anthropic"
 	"github.com/snowmerak/q/v2/pkg/llm/providers/chatgpt"
@@ -52,6 +53,7 @@ type route struct {
 	providerType                   string
 	providerKind                   string
 	provider                       llmprovider.Provider
+	omitStreamUsage                bool
 	models                         []string
 	modelFilter                    *regexp.Regexp
 	modelMetadata                  map[string]llmprovider.ModelMetadata
@@ -67,6 +69,7 @@ type route struct {
 }
 
 type Gateway struct {
+	decisions            *decisions.Registry
 	routes               map[string]*route
 	order                []*route
 	providerInitErr      error
@@ -118,6 +121,24 @@ func newContext(ctx context.Context, config Config, allowPartial bool) (*Gateway
 	}
 	prefixes := make(map[string]struct{}, len(config.Providers))
 	var providerErrors []error
+	if len(config.Decisions.Providers) > 0 || len(config.Decisions.Models) > 0 || config.Decisions.DefaultModelID != "" {
+		build := decisions.NewRegistry
+		if allowPartial {
+			build = decisions.NewPartialRegistry
+		}
+		reg, err := build(config.Decisions, os.Getenv)
+		if err != nil {
+			if !allowPartial {
+				return nil, err
+			}
+			providerErrors = append(providerErrors, err)
+		} else {
+			gateway.decisions = reg
+			if err := reg.ProviderInitError(); err != nil {
+				providerErrors = append(providerErrors, err)
+			}
+		}
+	}
 	for _, providerConfig := range config.Providers {
 		if !providerConfig.Enabled {
 			continue
@@ -164,6 +185,9 @@ func newContext(ctx context.Context, config Config, allowPartial bool) (*Gateway
 			forwardHeaders:                 headerSet(append(defaultRequestHeaders, providerConfig.ForwardHeaders...)),
 			forwardResponseHeaders:         headerSet(append(defaultResponseHeaders, providerConfig.ForwardResponseHeaders...)),
 		}
+		if opts, ok := providerConfig.Body["stream_options"].(map[string]any); ok {
+			route.omitStreamUsage = opts["include_usage"] == false
+		}
 		for index, model := range route.models {
 			route.models[index] = route.normalizeStaticModelID(model)
 		}
@@ -171,7 +195,7 @@ func newContext(ctx context.Context, config Config, allowPartial bool) (*Gateway
 		gateway.order = append(gateway.order, route)
 	}
 	gateway.providerInitErr = errors.Join(providerErrors...)
-	if len(gateway.routes) == 0 {
+	if len(gateway.routes) == 0 && gateway.decisions == nil {
 		if gateway.providerInitErr != nil {
 			return nil, gateway.providerInitErr
 		}
@@ -377,7 +401,7 @@ func buildProvider(config ProviderConfig) (llmprovider.Provider, error) {
 		if (config.Type == "openrouter" || config.Type == "grok" || config.Type == "xai") && apiKey == "" {
 			return nil, fmt.Errorf("gateway: provider %q requires api_key or api_key_env", config.ID)
 		}
-		options := []openai.Option{openai.WithBaseURL(baseURL), openai.WithAPIKey(apiKey)}
+		options := []openai.Option{openai.WithBaseURL(baseURL), openai.WithAPIKey(apiKey), openai.WithStreamUsage()}
 		if config.Type == "openrouter" {
 			options = append(options, openai.WithReasoningEffortObject())
 		}
@@ -595,6 +619,9 @@ func knownXAIReasoningCapabilities(model string) (*llmprovider.ReasoningCapabili
 
 func (g *Gateway) refreshModelCache(ctx context.Context) {
 	var wait sync.WaitGroup
+	if g.decisions != nil {
+		wait.Go(func() { _ = g.decisions.RefreshModels(ctx) })
+	}
 	for _, routeEntry := range g.order {
 		wait.Add(1)
 		go func(routeEntry *route) {

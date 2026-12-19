@@ -2,6 +2,7 @@ package gemini
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,21 +43,24 @@ func (r generationResponse) promptBlockError() *APIError {
 }
 
 type usageMetadata struct {
-	PromptTokens    int `json:"promptTokenCount"`
-	CandidateTokens int `json:"candidatesTokenCount"`
-	ThoughtTokens   int `json:"thoughtsTokenCount"`
-	TotalTokens     int `json:"totalTokenCount"`
-	CachedTokens    int `json:"cachedContentTokenCount"`
+	PromptTokens    *int `json:"promptTokenCount"`
+	CandidateTokens *int `json:"candidatesTokenCount"`
+	ThoughtTokens   *int `json:"thoughtsTokenCount"`
+	TotalTokens     *int `json:"totalTokenCount"`
+	CachedTokens    *int `json:"cachedContentTokenCount"`
 }
 
 func (u usageMetadata) normalize() llmprovider.Usage {
-	usage := llmprovider.Usage{
-		PromptTokens: u.PromptTokens, CompletionTokens: u.CandidateTokens + u.ThoughtTokens, TotalTokens: u.TotalTokens,
+	output := u.CandidateTokens
+	if u.ThoughtTokens != nil {
+		output = new(*u.ThoughtTokens)
+		if u.CandidateTokens != nil {
+			*output += *u.CandidateTokens
+		}
 	}
-	if u.CachedTokens > 0 {
-		usage.PromptDetails = &llmprovider.TokenDetails{CachedTokens: u.CachedTokens}
-	}
-	return usage
+	return llmprovider.UsageCounts{
+		Input: u.PromptTokens, Output: output, Total: u.TotalTokens, CacheRead: u.CachedTokens, Reasoning: u.ThoughtTokens,
+	}.Normalize()
 }
 
 type candidateState struct {
@@ -127,6 +131,7 @@ type sseStream struct {
 	model      string
 	candidates map[int]*candidateState
 	sawFinish  bool
+	usage      usageMetadata
 }
 
 func newSSEStream(provider *Provider, model string, response *http.Response) *sseStream {
@@ -192,8 +197,17 @@ func (s *sseStream) Recv() (*llmprovider.ChatChunk, error) {
 		}
 		chunk := s.chunk()
 		if response.Usage != nil {
-			usage := response.Usage.normalize()
-			chunk.Usage = &usage
+			// Candidate and thought counts can arrive in separate snapshots.
+			next := response.Usage
+			s.usage = usageMetadata{
+				PromptTokens:    cmp.Or(next.PromptTokens, s.usage.PromptTokens),
+				CandidateTokens: cmp.Or(next.CandidateTokens, s.usage.CandidateTokens),
+				ThoughtTokens:   cmp.Or(next.ThoughtTokens, s.usage.ThoughtTokens),
+				CachedTokens:    cmp.Or(next.CachedTokens, s.usage.CachedTokens),
+				TotalTokens:     next.TotalTokens,
+			}
+			usage := s.usage.normalize()
+			chunk.Usage = usage.OrNil()
 		}
 		for _, candidate := range response.Candidates {
 			if candidate.FinishReason != "" {

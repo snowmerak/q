@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 
@@ -125,11 +126,22 @@ func (g *Gateway) ChatStream(ctx context.Context, request llmprovider.ChatReques
 	if err != nil {
 		return nil, err
 	}
-	stream, err := route.provider.ChatStream(ctx, request)
+	return route.chatStream(ctx, request, externalModel, cacheConversationID)
+}
+
+func (r *route) chatStream(ctx context.Context, request llmprovider.ChatRequest, externalModel, cacheConversationID string) (llmprovider.Stream, error) {
+	stream, err := r.provider.ChatStream(ctx, request)
 	if err != nil {
 		return nil, err
 	}
+	omit := r.omitStreamUsage
+	if opts, ok := request.Extra["stream_options"].(map[string]any); ok {
+		if include, ok := opts["include_usage"].(bool); ok {
+			omit = !include
+		}
+	}
 	return &prefixedStream{
+		omitUsage:      omit,
 		inner:          stream,
 		externalModel:  externalModel,
 		conversationID: cacheConversationID,
@@ -163,22 +175,52 @@ func (g *Gateway) Embed(ctx context.Context, request llmprovider.EmbeddingReques
 }
 
 type prefixedStream struct {
-	inner          llmprovider.Stream
-	externalModel  string
-	conversationID string
+	inner                         llmprovider.Stream
+	externalModel, conversationID string
+	omitUsage, done               bool
+	usage                         llmprovider.Usage
+	final                         llmprovider.ChatChunk
 }
 
+// Forward deltas immediately. Emit a single cumulative usage chunk only on
+// clean EOF, after the last finish_reason and before the HTTP [DONE] marker.
 func (s *prefixedStream) Recv() (*llmprovider.ChatChunk, error) {
-	chunk, err := s.inner.Recv()
-	if err != nil {
-		return nil, err
+	for !s.done {
+		chunk, err := s.inner.Recv()
+		if err != nil {
+			s.done = true
+			if errors.Is(err, io.EOF) && !s.omitUsage && s.usage.Available() {
+				s.final.Object = "chat.completion.chunk"
+				s.final.Model = s.externalModel
+				s.final.ConversationID = s.conversationID
+				s.final.Choices = []llmprovider.Choice{}
+				s.final.Usage = &s.usage
+				return &s.final, nil
+			}
+			return nil, err
+		}
+		chunk.Model = s.externalModel
+		if chunk.ConversationID != "" {
+			s.conversationID = chunk.ConversationID
+		}
+		chunk.ConversationID = s.conversationID
+		if chunk.ID != "" {
+			s.final.ID = chunk.ID
+		}
+		if chunk.Created != 0 {
+			s.final.Created = chunk.Created
+		}
+		if chunk.Usage != nil {
+			s.usage.Merge(*chunk.Usage)
+			chunk.Usage = nil
+			if len(chunk.Choices) == 0 {
+				s.final.Raw = chunk.Raw
+				continue
+			}
+		}
+		return chunk, nil
 	}
-	chunk.Model = s.externalModel
-	if chunk.ConversationID != "" {
-		s.conversationID = chunk.ConversationID
-	}
-	chunk.ConversationID = s.conversationID
-	return chunk, nil
+	return nil, io.EOF
 }
 
 func (s *prefixedStream) Close() error {

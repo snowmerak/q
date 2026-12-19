@@ -140,14 +140,18 @@ func (s *sseStream) Recv() (*llmprovider.ChatChunk, error) {
 				Delta struct {
 					StopReason string `json:"stop_reason"`
 				} `json:"delta"`
-				Usage usageResponse `json:"usage"`
+				Usage json.RawMessage `json:"usage"`
 			}
 			if err := json.Unmarshal(data, &value); err != nil {
 				return nil, fmt.Errorf("anthropic: decode message_delta: %w", err)
 			}
-			s.usage.OutputTokens = value.Usage.OutputTokens
+			if len(value.Usage) > 0 {
+				if err := json.Unmarshal(value.Usage, &s.usage); err != nil {
+					return nil, fmt.Errorf("anthropic: decode usage: %w", err)
+				}
+			}
 			usage := normalizeUsage(s.usage)
-			return s.chunk(&llmprovider.Message{Role: llmprovider.RoleAssistant}, finishReason(value.Delta.StopReason), &usage), nil
+			return s.chunk(&llmprovider.Message{Role: llmprovider.RoleAssistant}, finishReason(value.Delta.StopReason), usage.OrNil()), nil
 		case "message_stop":
 			s.done = true
 			_ = s.body.Close()

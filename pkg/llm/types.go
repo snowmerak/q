@@ -241,13 +241,6 @@ type Choice struct {
 	Phase string `json:"phase,omitempty"`
 }
 
-type Usage struct {
-	PromptTokens     int           `json:"prompt_tokens,omitempty"`
-	CompletionTokens int           `json:"completion_tokens,omitempty"`
-	TotalTokens      int           `json:"total_tokens,omitempty"`
-	PromptDetails    *TokenDetails `json:"prompt_tokens_details,omitempty"`
-}
-
 // TokenDetails normalizes prompt-cache accounting exposed by compatible
 // providers while retaining the OpenAI field names on the wire.
 type TokenDetails struct {

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	llmprovider "github.com/snowmerak/q/v2/pkg/llm"
+	"github.com/snowmerak/q/v2/pkg/llm/decisions"
 )
 
 const defaultOpenRouterBaseURL = "https://openrouter.ai/api/v1"
@@ -39,6 +40,7 @@ type ModelBehavior struct {
 }
 
 type Config struct {
+	Decisions                 decisions.Config         `json:"decisions,omitzero"`
 	Listen                    string                   `json:"listen"`
 	ModelCacheRefreshInterval string                   `json:"model_cache_refresh_interval,omitempty"`
 	ModelCacheRefreshTimeout  string                   `json:"model_cache_refresh_timeout,omitempty"`

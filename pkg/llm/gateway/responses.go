@@ -340,20 +340,13 @@ func newResponseID(prefix string) string {
 func buildResponseObject(model string, request responseRequest, chat *llmprovider.ChatResponse) map[string]any {
 	responseID := newResponseID("resp_")
 	output := responseOutput(chat, responseID)
-	usage := map[string]any{
-		"input_tokens": chat.Usage.PromptTokens, "output_tokens": chat.Usage.CompletionTokens,
-		"total_tokens": chat.Usage.TotalTokens,
-	}
-	if chat.Usage.PromptDetails != nil {
-		usage["input_tokens_details"] = map[string]any{"cached_tokens": chat.Usage.PromptDetails.CachedTokens}
-	}
 	return map[string]any{
 		"id": responseID, "object": "response", "created_at": time.Now().Unix(), "status": "completed",
 		"error": nil, "incomplete_details": nil, "instructions": nullableString(request.Instructions),
 		"max_output_tokens": request.MaxOutputTokens, "model": model, "output": output,
 		"parallel_tool_calls": boolValue(request.ParallelToolCalls, true), "temperature": request.Temperature,
 		"tool_choice": request.ToolChoice, "tools": request.Tools, "top_p": request.TopP,
-		"usage": usage,
+		"usage": chat.Usage.ResponseFields(),
 	}
 }
 
@@ -413,6 +406,7 @@ func (g *Gateway) streamNativeResponse(writer http.ResponseWriter, ctx context.C
 		copySelectedHeaders(writer.Header(), headerer.ResponseHeaders(), route.forwardResponseHeaders)
 	}
 	writer.WriteHeader(http.StatusOK)
+	var usage llmprovider.Usage
 	for {
 		event, recvErr := stream.Recv()
 		if errors.Is(recvErr, io.EOF) {
@@ -423,7 +417,7 @@ func (g *Gateway) streamNativeResponse(writer http.ResponseWriter, ctx context.C
 			flusher.Flush()
 			return
 		}
-		writeSSEEvent(writer, event.Event, rewriteResponseEventModel(event.Data, model))
+		writeSSEEvent(writer, event.Event, rewriteResponseEventModel(event.Data, model, event.Event, &usage))
 		flusher.Flush()
 	}
 }
@@ -477,7 +471,7 @@ func (g *Gateway) streamAdaptedResponse(writer http.ResponseWriter, ctx context.
 			return
 		}
 		if chunk.Usage != nil {
-			usage = *chunk.Usage
+			usage.Merge(*chunk.Usage)
 		}
 		for _, choice := range chunk.Choices {
 			if choice.Delta == nil {
@@ -558,7 +552,7 @@ func (g *Gateway) streamAdaptedResponse(writer http.ResponseWriter, ctx context.
 		emit("response.output_item.done", map[string]any{"output_index": outputIndex, "item": item})
 	}
 	completed := map[string]any{"id": responseID, "object": "response", "created_at": base["created_at"], "status": "completed", "model": model, "output": output,
-		"usage": map[string]any{"input_tokens": usage.PromptTokens, "output_tokens": usage.CompletionTokens, "total_tokens": usage.TotalTokens}}
+		"usage": usage.ResponseFields()}
 	_ = request
 	emit("response.completed", map[string]any{"response": completed})
 }

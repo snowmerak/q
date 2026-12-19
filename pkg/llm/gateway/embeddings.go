@@ -37,7 +37,7 @@ func (g *Gateway) handleEmbeddings(writer http.ResponseWriter, request *http.Req
 	response.Model = externalModel
 	copySelectedHeaders(writer.Header(), response.Headers, route.forwardResponseHeaders)
 	if len(response.Raw) > 0 {
-		writeRawJSON(writer, http.StatusOK, rewriteTopLevelModel(response.Raw, externalModel))
+		writeRawJSON(writer, http.StatusOK, rewriteChatResponse(response.Raw, externalModel, "", &response.Usage))
 		return
 	}
 	writeJSON(writer, http.StatusOK, response)

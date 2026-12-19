@@ -146,35 +146,7 @@ func contentText(content json.RawMessage) string {
 }
 
 func readUsage(data json.RawMessage) *llmprovider.Usage {
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(data, &fields) != nil {
-		return nil
-	}
-	read := func(keys ...string) (int, bool) {
-		for _, key := range keys {
-			var value *int
-			if raw, ok := fields[key]; ok && json.Unmarshal(raw, &value) == nil && value != nil {
-				return *value, true
-			}
-		}
-		return 0, false
-	}
-	input, hasInput := read("inputTokens", "input_tokens")
-	output, hasOutput := read("outputTokens", "output_tokens")
-	total, hasTotal := read("totalTokens", "total_tokens")
-	cachedRead, hasRead := read("cachedReadTokens", "cached_read_tokens")
-	cachedWrite, hasWrite := read("cachedWriteTokens", "cached_write_tokens")
-	if !hasInput && !hasOutput && !hasTotal && !hasRead && !hasWrite {
-		return nil
-	}
-	if !hasTotal {
-		total = input + output
-	}
-	usage := &llmprovider.Usage{PromptTokens: input, CompletionTokens: output, TotalTokens: total}
-	if hasRead || hasWrite {
-		usage.PromptDetails = &llmprovider.TokenDetails{CachedTokens: cachedRead, CacheWriteTokens: cachedWrite}
-	}
-	return usage
+	return llmprovider.AgentUsage(data).OrNil()
 }
 
 type rpcMessage struct {

@@ -25,6 +25,14 @@ export interface MobileWebConfig {
   port: number;
 }
 
+export interface GatewayServerConfig {
+  enabled: boolean;
+  listen_ip: string;
+  port: number;
+  no_auth: boolean;
+  api_key_hashes?: string[];
+}
+
 export interface MobileWebStatus {
   enabled: boolean;
   running: boolean;
@@ -78,6 +86,13 @@ export interface HealthStatus {
   reason?: string;
   ui_mode?: "mobile";
   mobile_web?: MobileWebStatus;
+  gateway?: {
+    enabled: boolean;
+    running: boolean;
+    no_auth: boolean;
+    urls?: string[];
+    error?: string;
+  };
   desktop?: DesktopStatus;
   asr?: ASRHealthStatus;
 }
@@ -283,6 +298,7 @@ export interface ConfigView {
     open_browser: boolean;
     start_at_login?: boolean;
     mobile_web: MobileWebConfig;
+    gateway?: GatewayServerConfig;
     cors_origins?: string[];
   };
   storage: {

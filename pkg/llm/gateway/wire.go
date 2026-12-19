@@ -1,10 +1,14 @@
 package gateway
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	llmprovider "github.com/snowmerak/q/v2/pkg/llm"
+)
 
 func rewriteTopLevelModel(data []byte, model string) []byte {
 	var object map[string]json.RawMessage
-	if err := json.Unmarshal(data, &object); err != nil {
+	if err := json.Unmarshal(data, &object); err != nil || object == nil {
 		return data
 	}
 	encoded, err := json.Marshal(model)
@@ -12,6 +16,11 @@ func rewriteTopLevelModel(data []byte, model string) []byte {
 		return data
 	}
 	object["model"] = encoded
+	var usage llmprovider.Usage
+	if raw, ok := object["usage"]; ok {
+		_ = json.Unmarshal(raw, &usage)
+	}
+	object["usage"] = mustJSON(usage.ResponseFields())
 	result, err := json.Marshal(object)
 	if err != nil {
 		return data
@@ -19,9 +28,9 @@ func rewriteTopLevelModel(data []byte, model string) []byte {
 	return result
 }
 
-func rewriteChatResponse(data []byte, model, conversationID string) []byte {
+func rewriteChatResponse(data []byte, model, conversationID string, usage *llmprovider.Usage) []byte {
 	var object map[string]json.RawMessage
-	if err := json.Unmarshal(data, &object); err != nil {
+	if err := json.Unmarshal(data, &object); err != nil || object == nil {
 		return data
 	}
 	encodedModel, err := json.Marshal(model)
@@ -29,6 +38,11 @@ func rewriteChatResponse(data []byte, model, conversationID string) []byte {
 		return data
 	}
 	object["model"] = encodedModel
+	if usage == nil {
+		delete(object, "usage")
+	} else {
+		object["usage"] = mustJSON(usage)
+	}
 	if conversationID != "" {
 		encodedConversationID, encodeErr := json.Marshal(conversationID)
 		if encodeErr != nil {
@@ -43,7 +57,25 @@ func rewriteChatResponse(data []byte, model, conversationID string) []byte {
 	return result
 }
 
-func rewriteResponseEventModel(data []byte, model string) []byte {
+// A provider may send just {"usage": ...} without the standard chunk
+// envelope. Keep its extensions but always emit the final empty choices array.
+func rewriteChatChunk(chunk *llmprovider.ChatChunk) []byte {
+	if chunk.Usage == nil {
+		return rewriteChatResponse(chunk.Raw, chunk.Model, chunk.ConversationID, nil)
+	}
+	var object map[string]json.RawMessage
+	if json.Unmarshal(chunk.Raw, &object) != nil || object == nil {
+		return mustJSON(chunk)
+	}
+	// Unmarshaling into the existing map overwrites only the chunk fields.
+	normalized := mustJSON(chunk)
+	if json.Unmarshal(normalized, &object) != nil {
+		return normalized
+	}
+	return mustJSON(object)
+}
+
+func rewriteResponseEventModel(data []byte, model, event string, usage *llmprovider.Usage) []byte {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(data, &object); err != nil {
 		return data
@@ -52,14 +84,35 @@ func rewriteResponseEventModel(data []byte, model string) []byte {
 	if _, ok := object["model"]; ok {
 		object["model"] = encoded
 	}
+	var kind string
+	if json.Unmarshal(object["type"], &kind) == nil && kind != "" {
+		event = kind
+	}
+	terminal := event == "response.completed" || event == "response.incomplete" || event == "response.failed"
+	collect := func(fields map[string]json.RawMessage) {
+		if raw, ok := fields["usage"]; ok {
+			var snapshot llmprovider.Usage
+			if json.Unmarshal(raw, &snapshot) == nil {
+				usage.Merge(snapshot)
+			}
+			delete(fields, "usage")
+		}
+	}
+	collect(object)
 	if rawResponse, ok := object["response"]; ok {
 		var response map[string]json.RawMessage
-		if json.Unmarshal(rawResponse, &response) == nil {
+		if json.Unmarshal(rawResponse, &response) == nil && response != nil {
 			response["model"] = encoded
+			collect(response)
+			if terminal {
+				response["usage"] = mustJSON(usage.ResponseFields())
+			}
 			if rewritten, err := json.Marshal(response); err == nil {
 				object["response"] = rewritten
 			}
 		}
+	} else if terminal && object != nil {
+		object["usage"] = mustJSON(usage.ResponseFields())
 	}
 	result, err := json.Marshal(object)
 	if err != nil {

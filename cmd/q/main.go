@@ -1,5 +1,4 @@
-// Command q runs the single-instance q v2 server or dispatches `q cdp`
-// directly to the embedded CDP browser CLI.
+// Command q runs the Q server, the standalone LLM gateway, or the CDP CLI.
 package main
 
 import (
@@ -24,6 +23,9 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) int {
+	if len(args) > 0 && args[0] == "gateway" {
+		return runGateway(ctx, args[1:])
+	}
 	if len(args) > 0 && args[0] == "cdp" {
 		return cdpcli.MainWithOptions(ctx, args[1:], os.Stdin, os.Stdout, os.Stderr, cdpcli.Options{
 			CommandPrefix: []string{"cdp"},
@@ -71,6 +73,35 @@ func run(ctx context.Context, args []string) int {
 	}
 	if err != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "q: server error: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func runGateway(ctx context.Context, args []string) int {
+	if len(args) == 0 || args[0] != "start" {
+		fmt.Fprintln(os.Stderr, "usage: q gateway start [--host IP] [--port PORT] [--no-auth | --api-key-env NAME]")
+		return 2
+	}
+	fs := flag.NewFlagSet("q gateway start", flag.ContinueOnError)
+	var opts app.GatewayOptions
+	fs.StringVar(&opts.DataDir, "data-dir", "", "Q data directory")
+	fs.StringVar(&opts.WorkSession, "work-session", "", "Q work session")
+	fs.StringVar(&opts.Host, "host", "", "override gateway listen IP")
+	fs.IntVar(&opts.Port, "port", 0, "override gateway port")
+	fs.StringVar(&opts.APIKeyEnv, "api-key-env", "", "use only the bearer key from this environment variable")
+	noAuth := fs.Bool("no-auth", false, "allow requests without a bearer key")
+	fs.BoolVar(noAuth, "no_auth", false, "alias for --no-auth")
+	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
+		return 2
+	}
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "no-auth" || f.Name == "no_auth" {
+			opts.NoAuth = noAuth
+		}
+	})
+	if err := app.RunGateway(ctx, opts); err != nil {
+		fmt.Fprintf(os.Stderr, "q gateway: %v\n", err)
 		return 1
 	}
 	return 0

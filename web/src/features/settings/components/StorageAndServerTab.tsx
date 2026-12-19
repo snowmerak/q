@@ -12,6 +12,7 @@ import { GlassButton } from "@/components/liquid-glass";
 import { Switch } from "@/components/liquid-glass/controls/Switch";
 import { cn } from "@/lib/utils";
 import { formatBytes, parseFloatOpt, parseIntOpt } from "../settingsHelpers";
+import { GatewaySettings } from "./GatewaySettings";
 import {
   INPUT_CLASS,
   LABEL_CLASS,
@@ -59,7 +60,7 @@ export function StorageAndServerTab({
 
   const handleCopyUrl = async (url: string) => {
     try {
-      await navigator.clipboard?.writeText(url);
+      await navigator.clipboard.writeText(url);
       setCopiedUrl(url);
       setTimeout(() => {
         setCopiedUrl((cur) => (cur === url ? "" : cur));
@@ -152,6 +153,13 @@ export function StorageAndServerTab({
 
   return (
     <div className="space-y-5">
+      <GatewaySettings
+        value={server.gateway}
+        status={health?.gateway}
+        onChange={(gateway) => onChange({ ...cfg, server: { ...server, gateway } })}
+        onCopy={handleCopyUrl}
+        copiedUrl={copiedUrl}
+      />
       <section className={SECTION_CARD_CLASS}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">

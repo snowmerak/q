@@ -379,6 +379,31 @@ func TestSessionReuseAndLegacyConfiguration(t *testing.T) {
 	answer("three", "[User]\ndifferent\n\n[User]\nnew cwd", moved)
 }
 
+func TestRepeatedPromptStartsFreshSession(t *testing.T) {
+	for _, id := range []string{"", "conv"} {
+		t.Run("conversation="+id, func(t *testing.T) {
+			p, agent := newTestProvider(t)
+			req := llmprovider.ChatRequest{ConversationID: id, Messages: []llmprovider.Message{user("repeat")}}
+			run := func() <-chan asyncResult[*llmprovider.ChatResponse] {
+				return startAsync(func() (*llmprovider.ChatResponse, error) { return p.Chat(t.Context(), req) })
+			}
+			first := run()
+			agent.initialize(t, true, "q", "2.4.0")
+			agent.session(t, os.TempDir(), `{"sessionId":"one"}`)
+			agent.respond(t, agent.prompt(t, "one", "repeat"), `{"stopReason":"end_turn"}`)
+			mustResult(t, first)
+
+			second := run()
+			agent.closeSession(t, "one")
+			agent.session(t, os.TempDir(), `{"sessionId":"two"}`)
+			agent.respond(t, agent.prompt(t, "two", "repeat"), `{"stopReason":"end_turn","usage":{"totalTokens":7}}`)
+			if got := mustResult(t, second); got.ConversationID != "two" || got.Usage.TotalTokens != 7 {
+				t.Fatalf("repeated prompt = %+v", got)
+			}
+		})
+	}
+}
+
 func TestPermissions(t *testing.T) {
 	for _, tt := range []struct {
 		name, configured, policy, kind, options, choice string
