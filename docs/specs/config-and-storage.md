@@ -187,6 +187,29 @@ Q Desktop과 `q serve`는 작업 세션별로 `server.gateway.enabled`가 켜진
 
 ---
 
+### 폴백 그룹
+
+**Settings → Models & Roles → Fallback Groups**에서 모델 후보를 순서대로 지정한다. 아래 예시는 Q의 `config.json`에서 `llm` 안에 추가할 항목이다. 독립 게이트웨이 설정에서는 최상위에 넣는다. `first`와 `second`는 구성한 공급자 접두사로 바꾼다.
+
+```json
+{
+  "model_groups": {
+    "heavy": {
+      "candidates": [
+        { "model": "first/alpha", "timeout": "45s", "reasoning_effort": "high" },
+        { "model": "second/beta", "timeout": "90s" }
+      ]
+    }
+  }
+}
+```
+
+`group:heavy`를 기본 대화 모델이나 API 요청의 `model`로 지정한다. 각 후보는 실제 공급자 모델이어야 하고, 같은 그룹에서 중복될 수 없다. `timeout`을 비우면 개별 제한 시간을 추가하지 않는다. `reasoning_effort`는 지정한 후보에만 적용하며 생략 시 요청값을 유지한다.
+
+- 비활성 공급자나 초기화되지 않은 공급자는 건너뛴다. 후보 요청 시간 초과 또는 HTTP 5xx에서 다음 후보를 시도한다. HTTP 4xx(429 포함), 사용자 취소, 입력 오류는 그대로 반환한다. 첫 스트리밍 이벤트를 받은 뒤에는 다른 후보로 재시도하지 않는다.
+- 한 모델이 그룹 요청에서 일시적 오류를 세 번 누적하면 30초간 건너뛴다. 이후 한 번의 시험 요청이 성공하면 다시 사용한다. 이 상태는 게이트웨이 인스턴스별이며 개별 모델 직접 호출에 적용하지 않는다.
+- 다른 후보로 전환할 때 이전 공급자의 대화 ID와 세션 헤더를 전달하지 않는다. 후속 요청에서 같은 모델로 이어가려면 [응답 모델 정보](./api-and-events.md#응답-모델-정보)의 `actual_model`을 사용한다. 폴백 시 입력 내용이 다른 공급자에도 전송될 수 있다.
+
 ### MCP 서버 인증
 
 `tools.mcp_servers[]`의 HTTP 서버는 `auth`를 생략하거나 `{"type":"none"}`으로 두면 기존처럼 연결한다. 인증을 설정할 때는 사용자 정보, 쿼리, 프래그먼트가 없는 HTTPS 주소를 사용한다.

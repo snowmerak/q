@@ -69,6 +69,8 @@ type route struct {
 }
 
 type Gateway struct {
+	groups               map[string][]modelCandidate
+	circuits             sync.Map // concrete model ID -> *modelCircuit
 	decisions            *decisions.Registry
 	routes               map[string]*route
 	order                []*route
@@ -109,11 +111,16 @@ func newContext(ctx context.Context, config Config, allowPartial bool) (*Gateway
 	if err := ValidateModelBehaviors(config.ModelBehaviors); err != nil {
 		return nil, fmt.Errorf("gateway: %w", err)
 	}
+	groups, err := compileModelGroups(config)
+	if err != nil {
+		return nil, err
+	}
 	refreshInterval, refreshTimeout, err := modelCacheSettings(config)
 	if err != nil {
 		return nil, err
 	}
 	gateway := &Gateway{
+		groups:               groups,
 		routes:               make(map[string]*route),
 		modelBehaviors:       cloneModelBehaviors(config.ModelBehaviors),
 		modelRefreshInterval: refreshInterval,
@@ -427,6 +434,9 @@ func (g *Gateway) Models(ctx context.Context) ([]llmprovider.Model, error) {
 		}
 		models = append(models, route.modelsFromCache()...)
 	}
+	for _, id := range sortedGroupIDs(g.groups) {
+		models = append(models, groupModel(id))
+	}
 	return models, nil
 }
 
@@ -457,6 +467,9 @@ func (g *Gateway) WaitForAuthentication(ctx context.Context) error {
 
 // Model returns the OpenAI-compatible model object for a prefixed model ID.
 func (g *Gateway) Model(ctx context.Context, id string) (llmprovider.Model, error) {
+	if _, ok := g.groups[id]; ok {
+		return groupModel(id), nil
+	}
 	prefix, backendModel, found := strings.Cut(id, "/")
 	if !found || prefix == "" {
 		return llmprovider.Model{}, fmt.Errorf("gateway: model %q must use a configured provider prefix", id)

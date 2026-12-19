@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,61 +41,95 @@ func (g *Gateway) handleResponses(writer http.ResponseWriter, request *http.Requ
 		writeError(writer, http.StatusBadRequest, err)
 		return
 	}
-	route, backendModel, err := g.resolve(decoded.Model)
-	if err != nil {
-		writeError(writer, http.StatusBadRequest, err)
-		return
-	}
-	externalModel := decoded.Model
-	backendBody, err := replaceRequestModel(data, backendModel)
-	if err != nil {
-		writeError(writer, http.StatusBadRequest, err)
-		return
-	}
-	backendBody, err = prepareResponseCache(route, backendBody)
-	if err != nil {
-		writeError(writer, http.StatusBadRequest, err)
-		return
-	}
-	headers := selectedHeaders(request.Header, route.forwardHeaders)
-	headers.Del("X-Q-Require-Native-Responses")
-	if native, ok := route.provider.(llmprovider.ResponsesProvider); ok {
-		if decoded.Stream {
-			g.streamNativeResponse(writer, request.Context(), route, native, backendBody, headers, externalModel)
-			return
-		}
-		response, err := native.CreateResponse(request.Context(), backendBody, headers)
+	var send func()
+	selected, err := g.dispatch(request.Context(), decoded.Model, func(a *modelAttempt) error {
+		route := a.route
+		backendBody, err := replaceRequestModel(data, a)
 		if err != nil {
-			writeProviderError(writer, err)
-			return
+			return requestError{err}
 		}
-		copySelectedHeaders(writer.Header(), response.Headers, route.forwardResponseHeaders)
-		writeRawJSON(writer, http.StatusOK, rewriteTopLevelModel(response.Body, externalModel))
-		return
-	}
-	if request.Header.Get("X-Q-Require-Native-Responses") == "true" {
-		writeError(writer, http.StatusBadRequest, fmt.Errorf("model %q does not support native Responses", externalModel))
-		return
-	}
-
-	chatRequest, err := responseToChat(decoded)
-	if err != nil {
-		writeError(writer, http.StatusBadRequest, err)
-		return
-	}
-	chatRequest.Model = backendModel
-	chatRequest.Headers = headers
-	if decoded.Stream {
-		g.streamAdaptedResponse(writer, request.Context(), route, externalModel, decoded, chatRequest)
-		return
-	}
-	chatResponse, err := route.provider.Chat(request.Context(), chatRequest)
+		backendBody, err = prepareResponseCache(route, backendBody)
+		if err != nil {
+			return requestError{err}
+		}
+		headers := selectedHeaders(request.Header, route.forwardHeaders)
+		headers.Del("X-Q-Require-Native-Responses")
+		if a.meta.Fallback {
+			headers.Del("X-Session-Id")
+			headers.Del("X-Grok-Conv-Id")
+		}
+		if native, ok := route.provider.(llmprovider.ResponsesProvider); ok {
+			if decoded.Stream {
+				stream, err := native.CreateResponseStream(a.ctx, backendBody, headers)
+				if err != nil {
+					return err
+				}
+				var first *llmprovider.ResponseEvent
+				if a.grouped {
+					first, err = stream.Recv()
+					if err != nil {
+						stream.Close()
+						if errors.Is(err, io.EOF) {
+							return io.ErrUnexpectedEOF
+						}
+						return err
+					}
+				}
+				send = func() { g.streamNativeResponse(writer, a, stream, first) }
+				return nil
+			}
+			response, err := native.CreateResponse(a.ctx, backendBody, headers)
+			if err != nil {
+				return err
+			}
+			send = func() {
+				copySelectedHeaders(writer.Header(), response.Headers, route.forwardResponseHeaders)
+				writeRawJSON(writer, http.StatusOK, rewriteTopLevelModel(response.Body, a))
+			}
+			return nil
+		}
+		if request.Header.Get("X-Q-Require-Native-Responses") == "true" {
+			return requestError{fmt.Errorf("model %q does not support native Responses", a.meta.ActualModel)}
+		}
+		req, err := responseToChat(decoded)
+		if err != nil {
+			return requestError{err}
+		}
+		req.Model = a.backend
+		req.Headers = headers
+		if a.effort != "" {
+			req.ReasoningEffort = a.effort
+		}
+		if decoded.Stream {
+			inner, err := route.provider.ChatStream(a.ctx, req)
+			if err != nil {
+				return err
+			}
+			stream, err := routeStream(a, inner, "")
+			if err != nil {
+				return err
+			}
+			send = func() { g.streamAdaptedResponse(writer, a, stream) }
+			return nil
+		}
+		response, err := route.provider.Chat(a.ctx, req)
+		if err != nil {
+			return err
+		}
+		send = func() {
+			copySelectedHeaders(writer.Header(), response.Headers, route.forwardResponseHeaders)
+			body := buildResponseObject(decoded.Model, decoded, response)
+			body["model_metadata"] = a.metadata(response.Model)
+			writeJSON(writer, http.StatusOK, body)
+		}
+		return nil
+	})
 	if err != nil {
 		writeProviderError(writer, err)
 		return
 	}
-	copySelectedHeaders(writer.Header(), chatResponse.Headers, route.forwardResponseHeaders)
-	writeJSON(writer, http.StatusOK, buildResponseObject(externalModel, decoded, chatResponse))
+	defer selected.cancel()
+	send()
 }
 
 // cache_affinity_id is a Gateway-only extension. It never reaches the
@@ -156,12 +189,27 @@ func decodeResponseRequest(reader io.Reader) ([]byte, responseRequest, error) {
 	return data, decoded, nil
 }
 
-func replaceRequestModel(data []byte, model string) ([]byte, error) {
-	var payload map[string]any
+func replaceRequestModel(data []byte, a *modelAttempt) ([]byte, error) {
+	var payload map[string]json.RawMessage
 	if err := json.Unmarshal(data, &payload); err != nil {
-		return nil, fmt.Errorf("decode request: %w", err)
+		return nil, err
 	}
-	payload["model"] = model
+	payload["model"] = mustJSON(a.backend)
+	if a.meta.Fallback {
+		for _, k := range []string{"previous_response_id", "conversation", "conversation_id", "cache_affinity_id", "prompt_cache_key"} {
+			delete(payload, k)
+		}
+	}
+	if a.effort != "" {
+		reasoning := map[string]json.RawMessage{}
+		if v := payload["reasoning"]; len(v) > 0 && string(v) != "null" {
+			if err := json.Unmarshal(v, &reasoning); err != nil {
+				return nil, err
+			}
+		}
+		reasoning["effort"] = mustJSON(a.effort)
+		payload["reasoning"] = mustJSON(reasoning)
+	}
 	return json.Marshal(payload)
 }
 
@@ -388,12 +436,8 @@ func boolValue(value *bool, fallback bool) bool {
 	return *value
 }
 
-func (g *Gateway) streamNativeResponse(writer http.ResponseWriter, ctx context.Context, route *route, provider llmprovider.ResponsesProvider, body []byte, headers http.Header, model string) {
-	stream, err := provider.CreateResponseStream(ctx, body, headers)
-	if err != nil {
-		writeProviderError(writer, err)
-		return
-	}
+func (g *Gateway) streamNativeResponse(writer http.ResponseWriter, a *modelAttempt, stream llmprovider.ResponseStream, first *llmprovider.ResponseEvent) {
+	route := a.route
 	defer stream.Close()
 	flusher, ok := writer.(http.Flusher)
 	if !ok {
@@ -408,7 +452,12 @@ func (g *Gateway) streamNativeResponse(writer http.ResponseWriter, ctx context.C
 	writer.WriteHeader(http.StatusOK)
 	var usage llmprovider.Usage
 	for {
-		event, recvErr := stream.Recv()
+		event := first
+		first = nil
+		var recvErr error
+		if event == nil {
+			event, recvErr = stream.Recv()
+		}
 		if errors.Is(recvErr, io.EOF) {
 			return
 		}
@@ -417,17 +466,13 @@ func (g *Gateway) streamNativeResponse(writer http.ResponseWriter, ctx context.C
 			flusher.Flush()
 			return
 		}
-		writeSSEEvent(writer, event.Event, rewriteResponseEventModel(event.Data, model, event.Event, &usage))
+		writeSSEEvent(writer, event.Event, rewriteResponseEventModel(event.Data, a, event.Event, &usage))
 		flusher.Flush()
 	}
 }
 
-func (g *Gateway) streamAdaptedResponse(writer http.ResponseWriter, ctx context.Context, route *route, model string, request responseRequest, chatRequest llmprovider.ChatRequest) {
-	stream, err := route.provider.ChatStream(ctx, chatRequest)
-	if err != nil {
-		writeProviderError(writer, err)
-		return
-	}
+func (g *Gateway) streamAdaptedResponse(writer http.ResponseWriter, a *modelAttempt, stream llmprovider.Stream) {
+	route, model := a.route, a.meta.RequestedModel
 	defer stream.Close()
 	flusher, ok := writer.(http.Flusher)
 	if !ok {
@@ -451,6 +496,7 @@ func (g *Gateway) streamAdaptedResponse(writer http.ResponseWriter, ctx context.
 		flusher.Flush()
 	}
 	base := map[string]any{"id": responseID, "object": "response", "created_at": time.Now().Unix(), "status": "in_progress", "model": model, "output": []any{}}
+	base["model_metadata"] = a.metadata("")
 	emit("response.created", map[string]any{"response": base})
 	emit("response.in_progress", map[string]any{"response": base})
 	var text strings.Builder
@@ -553,7 +599,7 @@ func (g *Gateway) streamAdaptedResponse(writer http.ResponseWriter, ctx context.
 	}
 	completed := map[string]any{"id": responseID, "object": "response", "created_at": base["created_at"], "status": "completed", "model": model, "output": output,
 		"usage": usage.ResponseFields()}
-	_ = request
+	completed["model_metadata"] = a.metadata("")
 	emit("response.completed", map[string]any{"response": completed})
 }
 

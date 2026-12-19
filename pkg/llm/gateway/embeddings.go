@@ -34,10 +34,11 @@ func (g *Gateway) handleEmbeddings(writer http.ResponseWriter, request *http.Req
 		writeProviderError(writer, err)
 		return
 	}
+	response.ModelMetadata = &llmprovider.ModelRoute{RequestedModel: externalModel, ActualModel: externalModel, ProviderID: route.id, UpstreamModel: response.Model}
 	response.Model = externalModel
 	copySelectedHeaders(writer.Header(), response.Headers, route.forwardResponseHeaders)
 	if len(response.Raw) > 0 {
-		writeRawJSON(writer, http.StatusOK, rewriteChatResponse(response.Raw, externalModel, "", &response.Usage))
+		writeRawJSON(writer, http.StatusOK, rewriteChatResponse(response.Raw, externalModel, "", &response.Usage, response.ModelMetadata))
 		return
 	}
 	writeJSON(writer, http.StatusOK, response)

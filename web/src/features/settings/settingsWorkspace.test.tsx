@@ -5,6 +5,7 @@ import type { ConfigView, HealthStatus, ModelInfo, UsageSummary } from "@/client
 import { AsrTab } from "./components/AsrTab";
 import { EmbeddingsTab } from "./components/EmbeddingsTab";
 import { ModelBehaviorTab } from "./components/ModelBehaviorTab";
+import { ModelGroups } from "./components/ModelGroups";
 import { ModelsAndRolesTab } from "./components/ModelsAndRolesTab";
 import { ProvidersTab } from "./components/ProvidersTab";
 import { RawJsonTab } from "./components/RawJsonTab";
@@ -336,4 +337,33 @@ describe("MCP credentials", () => {
     expect(JSON.parse(requests[0].body).values.token).toBe("test-only");
     expect(requests[1].body).not.toContain("test-only");
   });
+});
+
+it("shows ordered fallback candidates and holds auto-save until a distinct fallback is selected", () => {
+  const draft = (model: string) => ({
+    ...sampleCfg,
+    embeddings: { ...sampleCfg.embeddings, enabled: false },
+    llm: { ...sampleCfg.llm, model_groups: { heavy: { candidates: [
+      { model: "openai/gpt-4.1", timeout: "45s" }, { model },
+    ] } } },
+  });
+  expect(getIncompleteConfigReason(draft(""))).toContain("group:heavy");
+  expect(getIncompleteConfigReason(draft("openai/gpt-4.1"))).toContain("distinct");
+  const cfg = draft("other/model");
+  expect(getIncompleteConfigReason(cfg)).toBeNull();
+  const html = renderToStaticMarkup(<ModelsAndRolesTab cfg={cfg} models={sampleModels} decisionModels={[]} onChange={() => {}} />);
+  expect(html).toContain("group:heavy");
+  expect(html).toContain("45s");
+  expect(html).toContain("Fallback 1");
+});
+
+it("offers the full searchable catalog except groups and models assigned to other rows", () => {
+  const models = Array.from({ length: 610 }, (_, i) => ({ id: "provider/model-" + i }));
+  const candidates = [{ model: models[0].id }, { model: models[609].id }];
+  const cfg = { ...sampleCfg, llm: { ...sampleCfg.llm, model_groups: { heavy: { candidates } } } };
+  const html = renderToStaticMarkup(
+    <ModelGroups cfg={cfg} models={[...models, { id: "group:heavy" }]} onChange={() => {}} />,
+  );
+  expect(html.match(/placeholder="Search provider or model…"/g)).toHaveLength(2);
+  expect(html.match(/>609<\/span>/g)).toHaveLength(2);
 });

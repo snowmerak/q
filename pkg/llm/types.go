@@ -218,6 +218,7 @@ func NamedToolChoice(name string) map[string]any {
 }
 
 type ChatResponse struct {
+	ModelMetadata  *ModelRoute     `json:"model_metadata,omitempty"`
 	ID             string          `json:"id"`
 	Object         string          `json:"object,omitempty"`
 	Created        int64           `json:"created,omitempty"`
@@ -251,6 +252,7 @@ type TokenDetails struct {
 // ChatChunk uses the OpenAI chat.completion.chunk shape and also carries the
 // provider conversation ID when one exists.
 type ChatChunk struct {
+	ModelMetadata  *ModelRoute     `json:"model_metadata,omitempty"`
 	ID             string          `json:"id"`
 	Object         string          `json:"object,omitempty"`
 	Created        int64           `json:"created,omitempty"`
@@ -484,4 +486,14 @@ type Provider interface {
 	Chat(context.Context, ChatRequest) (*ChatResponse, error)
 	ChatStream(context.Context, ChatRequest) (Stream, error)
 	Close() error
+}
+
+// ModelRoute distinguishes the public ID, the concrete gateway route and
+// the model identifier reported by the provider, which may be a snapshot.
+type ModelRoute struct {
+	RequestedModel string `json:"requested_model"`
+	ActualModel    string `json:"actual_model"`
+	ProviderID     string `json:"provider_id"`
+	UpstreamModel  string `json:"upstream_model,omitempty"`
+	Fallback       bool   `json:"fallback"`
 }

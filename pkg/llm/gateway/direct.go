@@ -81,29 +81,12 @@ func (g *Gateway) Chat(ctx context.Context, request llmprovider.ChatRequest) (*l
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	route, backendModel, err := g.resolve(request.Model)
+	result, a, err := g.startChat(ctx, request, false, nil)
 	if err != nil {
 		return nil, err
 	}
-	externalModel := request.Model
-	request, behavior := applyModelBehavior(g.modelBehaviors, externalModel, request)
-	request.Model = backendModel
-	request, cacheConversationID, err := preparePromptCache(route, request)
-	if err != nil {
-		return nil, err
-	}
-	response, err := route.provider.Chat(ctx, request)
-	if err != nil {
-		return nil, err
-	}
-	response.Model = externalModel
-	if behavior.AllowMissingFinishReason && len(response.Choices) > 0 && response.Choices[0].FinishReason == "" {
-		response.Choices[0].FinishReason = "stop"
-	}
-	if response.ConversationID == "" {
-		response.ConversationID = cacheConversationID
-	}
-	return response, nil
+	a.cancel()
+	return result.response, nil
 }
 
 // ChatStream starts a streaming chat completion against the resolved provider route,
@@ -115,21 +98,14 @@ func (g *Gateway) ChatStream(ctx context.Context, request llmprovider.ChatReques
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	route, backendModel, err := g.resolve(request.Model)
+	result, _, err := g.startChat(ctx, request, true, nil)
 	if err != nil {
 		return nil, err
 	}
-	externalModel := request.Model
-	request, _ = applyModelBehavior(g.modelBehaviors, externalModel, request)
-	request.Model = backendModel
-	request, cacheConversationID, err := preparePromptCache(route, request)
-	if err != nil {
-		return nil, err
-	}
-	return route.chatStream(ctx, request, externalModel, cacheConversationID)
+	return result.stream, nil
 }
 
-func (r *route) chatStream(ctx context.Context, request llmprovider.ChatRequest, externalModel, cacheConversationID string) (llmprovider.Stream, error) {
+func (r *route) chatStream(ctx context.Context, request llmprovider.ChatRequest, cacheConversationID string) (llmprovider.Stream, error) {
 	stream, err := r.provider.ChatStream(ctx, request)
 	if err != nil {
 		return nil, err
@@ -143,7 +119,6 @@ func (r *route) chatStream(ctx context.Context, request llmprovider.ChatRequest,
 	return &prefixedStream{
 		omitUsage:      omit,
 		inner:          stream,
-		externalModel:  externalModel,
 		conversationID: cacheConversationID,
 	}, nil
 }
@@ -170,16 +145,17 @@ func (g *Gateway) Embed(ctx context.Context, request llmprovider.EmbeddingReques
 	if err != nil {
 		return nil, err
 	}
+	response.ModelMetadata = &llmprovider.ModelRoute{RequestedModel: externalModel, ActualModel: externalModel, ProviderID: route.id, UpstreamModel: response.Model}
 	response.Model = externalModel
 	return response, nil
 }
 
 type prefixedStream struct {
-	inner                         llmprovider.Stream
-	externalModel, conversationID string
-	omitUsage, done               bool
-	usage                         llmprovider.Usage
-	final                         llmprovider.ChatChunk
+	inner           llmprovider.Stream
+	conversationID  string
+	omitUsage, done bool
+	usage           llmprovider.Usage
+	final           llmprovider.ChatChunk
 }
 
 // Forward deltas immediately. Emit a single cumulative usage chunk only on
@@ -191,7 +167,7 @@ func (s *prefixedStream) Recv() (*llmprovider.ChatChunk, error) {
 			s.done = true
 			if errors.Is(err, io.EOF) && !s.omitUsage && s.usage.Available() {
 				s.final.Object = "chat.completion.chunk"
-				s.final.Model = s.externalModel
+
 				s.final.ConversationID = s.conversationID
 				s.final.Choices = []llmprovider.Choice{}
 				s.final.Usage = &s.usage
@@ -199,7 +175,9 @@ func (s *prefixedStream) Recv() (*llmprovider.ChatChunk, error) {
 			}
 			return nil, err
 		}
-		chunk.Model = s.externalModel
+		if chunk.Model != "" {
+			s.final.Model = chunk.Model
+		}
 		if chunk.ConversationID != "" {
 			s.conversationID = chunk.ConversationID
 		}

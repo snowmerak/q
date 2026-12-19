@@ -140,6 +140,15 @@ export function cleanBehavior(b: ModelBehaviorConfig): ModelBehaviorConfig | und
 }
 
 export function getIncompleteConfigReason(cfg: ConfigView): string | null {
+  for (const [name, group] of Object.entries(cfg.llm.model_groups ?? {})) {
+    const seen = new Set<string>();
+    for (const c of group.candidates) {
+      if (!c.model.trim() || !c.model.includes("/") || c.model.startsWith("group:")) return `Select a provider model in group:${name}.`;
+      if (seen.has(c.model)) return `Choose distinct models for group:${name}.`;
+      seen.add(c.model);
+      if (c.timeout && !/^(?:\d+(?:\.\d+)?(?:ms|s|m|h))+$/.test(c.timeout)) return "Enter a timeout like 30s or 2m.";
+    }
+  }
   const env = (name?: string) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name ?? "");
   for (const server of cfg.tools?.mcp_servers ?? []) {
     if (!server.id.trim()) return "Enter an MCP server ID to auto-save.";

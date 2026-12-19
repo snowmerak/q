@@ -316,6 +316,12 @@ export interface MCPServerConfig {
   url?: string;
 }
 
+export interface ModelCandidateConfig {
+  model: string;
+  timeout?: string;
+  reasoning_effort?: string;
+}
+
 export interface ConfigView {
   version: number;
   server: {
@@ -344,6 +350,7 @@ export interface ConfigView {
     providers: ProviderConfig[];
     roles: LLMRolesConfig;
     model_behaviors?: Record<string, ModelBehaviorConfig>;
+    model_groups?: Record<string, { candidates: ModelCandidateConfig[] }>;
   };
   decisions: {
     providers: DecisionProviderConfig[];

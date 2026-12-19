@@ -44,6 +44,27 @@
 | `POST /api/v1/models/refresh` | 프로바이더 모델 캐시 즉시 갱신 | `{ refreshed_at, count }` |
 | `GET /api/v1/decisions/models` | 등록된 Decisions 모델 목록 조회 | `{ models: [...], default_model_id }` |
 
+#### 응답 모델 정보
+
+게이트웨이의 `GET /v1/models`와 모델 단건 조회는 [폴백 그룹](./config-and-storage.md#폴백-그룹)을 `group:이름`과 `owned_by: "model_group"`으로 노출한다. 그룹은 `POST /v1/chat/completions`와 `POST /v1/responses`에서 사용한다. 다음은 첫 후보 실패 후 두 번째 후보가 응답한 경우의 일부 필드다.
+
+```json
+{
+  "model": "group:heavy",
+  "model_metadata": {
+    "requested_model": "group:heavy",
+    "actual_model": "second/beta",
+    "provider_id": "backup",
+    "upstream_model": "beta-2026-11",
+    "fallback": true
+  }
+}
+```
+
+`model`과 `requested_model`은 원래 요청 ID를 유지한다. `actual_model`은 선택된 경로의 전체 모델 ID이며 `provider_id`는 등록한 공급자 ID다. `upstream_model`은 공급자 어댑터가 보고한 모델명으로, 값이 없으면 생략한다. `fallback`은 첫 후보 이후의 후보를 사용했을 때 참이다. 개별 모델 호출에도 같은 필드를 반환한다.
+
+Chat Completions 스트림에서는 사용량 전용 청크를 포함한 각 청크에, Responses 스트림에서는 이벤트의 `response` 객체에 이 정보가 포함된다. 기존 `metadata`와 `usage`는 그대로 사용한다. 임베딩은 단일 모델 정보만 제공한다. Decisions는 별도 경로를 유지한다.
+
 #### MCP 관리
 
 기본 관리 리스너에서 로컬 루프백 요청만 허용한다. 브라우저는 동일 출처여야 한다. 같은 검사를 `PUT /api/v1/config`의 MCP 설정 변경에도 적용한다. Mobile Web과 LLM Gateway에는 등록하지 않는다.

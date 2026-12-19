@@ -1,3 +1,4 @@
+import { ModelGroups } from "./ModelGroups";
 import { useState } from "react";
 import { Search } from "lucide-react";
 import type { ConfigView, DecisionModelInfo, ModelInfo } from "@/client/types";
@@ -26,10 +27,14 @@ export function ModelsAndRolesTab({
 }) {
   const [modelFilter, setModelFilter] = useState("");
 
-  const llmModelOptions = models.map((m) => ({
+  const llmModelOptions = models.filter(m => !m.id.startsWith("group:")).map((m) => ({
     id: m.id,
     label: m.context_length ? `${m.id} · ctx ${m.context_length}` : m.id,
   }));
+
+  for (const name of Object.keys(cfg.llm.model_groups ?? {})) {
+    llmModelOptions.push({ id: "group:" + name, label: "group:" + name });
+  }
 
   const decisionOptions = [
     ...decisionModels.map((dm) => ({
@@ -258,6 +263,8 @@ export function ModelsAndRolesTab({
           </div>
         </div>
       </section>
+
+      <ModelGroups cfg={cfg} models={models} onChange={onChange} />
 
       <section className={SECTION_CARD_CLASS}>
         <div className="flex flex-wrap items-center justify-between gap-3">

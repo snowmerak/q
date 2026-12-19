@@ -40,12 +40,13 @@ type ModelBehavior struct {
 }
 
 type Config struct {
-	Decisions                 decisions.Config         `json:"decisions,omitzero"`
-	Listen                    string                   `json:"listen"`
-	ModelCacheRefreshInterval string                   `json:"model_cache_refresh_interval,omitempty"`
-	ModelCacheRefreshTimeout  string                   `json:"model_cache_refresh_timeout,omitempty"`
-	Providers                 []ProviderConfig         `json:"providers"`
-	ModelBehaviors            map[string]ModelBehavior `json:"model_behaviors,omitempty"`
+	ModelGroups               map[string]ModelGroupConfig `json:"model_groups,omitempty"`
+	Decisions                 decisions.Config            `json:"decisions,omitzero"`
+	Listen                    string                      `json:"listen"`
+	ModelCacheRefreshInterval string                      `json:"model_cache_refresh_interval,omitempty"`
+	ModelCacheRefreshTimeout  string                      `json:"model_cache_refresh_timeout,omitempty"`
+	Providers                 []ProviderConfig            `json:"providers"`
+	ModelBehaviors            map[string]ModelBehavior    `json:"model_behaviors,omitempty"`
 }
 
 type ProviderConfig struct {

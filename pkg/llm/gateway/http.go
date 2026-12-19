@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -60,50 +59,27 @@ func (g *Gateway) handleChatCompletions(writer http.ResponseWriter, request *htt
 		writeError(writer, http.StatusBadRequest, err)
 		return
 	}
-	route, backendModel, err := g.resolve(chatRequest.Model)
-	if err != nil {
-		writeError(writer, http.StatusBadRequest, err)
-		return
-	}
-	externalModel := chatRequest.Model
-	chatRequest.Model = backendModel
-	chatRequest.Headers = selectedHeaders(request.Header, route.forwardHeaders)
-	chatRequest, cacheConversationID, err := preparePromptCache(route, chatRequest)
-	if err != nil {
-		status := http.StatusInternalServerError
-		if errors.Is(err, errAnthropicCachePolicy) {
-			status = http.StatusBadRequest
-		}
-		writeError(writer, status, err)
-		return
-	}
-	if stream {
-		g.streamChat(writer, request.Context(), route, externalModel, cacheConversationID, chatRequest)
-		return
-	}
-	response, err := route.provider.Chat(request.Context(), chatRequest)
+	result, selected, err := g.startChat(request.Context(), chatRequest, stream, request.Header)
 	if err != nil {
 		writeProviderError(writer, err)
 		return
 	}
-	response.Model = externalModel
-	if response.ConversationID == "" {
-		response.ConversationID = cacheConversationID
+	route := selected.route
+	if stream {
+		g.streamChat(writer, route, result.stream)
+		return
 	}
+	defer selected.cancel()
+	response := result.response
 	copySelectedHeaders(writer.Header(), response.Headers, route.forwardResponseHeaders)
 	if _, compatible := route.provider.(llmprovider.OpenAIWireProvider); compatible && len(response.Raw) > 0 {
-		writeRawJSON(writer, http.StatusOK, rewriteChatResponse(response.Raw, externalModel, response.ConversationID, &response.Usage))
+		writeRawJSON(writer, http.StatusOK, rewriteChatResponse(response.Raw, response.Model, response.ConversationID, &response.Usage, response.ModelMetadata))
 		return
 	}
 	writeJSON(writer, http.StatusOK, response)
 }
 
-func (g *Gateway) streamChat(writer http.ResponseWriter, ctx context.Context, route *route, externalModel, cacheConversationID string, request llmprovider.ChatRequest) {
-	stream, err := route.chatStream(ctx, request, externalModel, cacheConversationID)
-	if err != nil {
-		writeProviderError(writer, err)
-		return
-	}
+func (g *Gateway) streamChat(writer http.ResponseWriter, route *route, stream llmprovider.Stream) {
 	defer stream.Close()
 	flusher, ok := writer.(http.Flusher)
 	if !ok {
@@ -214,6 +190,11 @@ func writeError(writer http.ResponseWriter, status int, err error) {
 }
 
 func writeProviderError(writer http.ResponseWriter, err error) {
+	var invalid requestError
+	if errors.As(err, &invalid) {
+		writeError(writer, http.StatusBadRequest, err)
+		return
+	}
 	status := http.StatusBadGateway
 	var apiError llmprovider.APIError
 	if errors.As(err, &apiError) && apiError.HTTPStatusCode() >= 400 && apiError.HTTPStatusCode() <= 599 {

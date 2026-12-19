@@ -146,11 +146,12 @@ type S3Config struct {
 }
 
 type LLMConfig struct {
-	ModelCacheRefreshInterval string                           `json:"model_cache_refresh_interval,omitempty"`
-	ModelCacheRefreshTimeout  string                           `json:"model_cache_refresh_timeout,omitempty"`
-	Providers                 []gateway.ProviderConfig         `json:"providers"`
-	Roles                     LLMRolesConfig                   `json:"roles"`
-	ModelBehaviors            map[string]gateway.ModelBehavior `json:"model_behaviors,omitempty"`
+	ModelGroups               map[string]gateway.ModelGroupConfig `json:"model_groups,omitempty"`
+	ModelCacheRefreshInterval string                              `json:"model_cache_refresh_interval,omitempty"`
+	ModelCacheRefreshTimeout  string                              `json:"model_cache_refresh_timeout,omitempty"`
+	Providers                 []gateway.ProviderConfig            `json:"providers"`
+	Roles                     LLMRolesConfig                      `json:"roles"`
+	ModelBehaviors            map[string]gateway.ModelBehavior    `json:"model_behaviors,omitempty"`
 }
 
 type LLMRolesConfig struct {
@@ -723,6 +724,9 @@ func (c Config) Validate() error {
 			return fmt.Errorf("config: llm.roles.%s must not have surrounding whitespace", role)
 		}
 	}
+	if err := gateway.ValidateModelGroups(c.LLMGatewayConfig()); err != nil {
+		return fmt.Errorf("config: llm: %w", err)
+	}
 	if err := gateway.ValidateModelBehaviors(c.LLM.ModelBehaviors); err != nil {
 		return fmt.Errorf("config: llm: %w", err)
 	}
@@ -754,6 +758,7 @@ func (c Config) LLMGatewayConfig() gateway.Config {
 		ModelCacheRefreshTimeout:  c.LLM.ModelCacheRefreshTimeout,
 		Providers:                 append([]gateway.ProviderConfig(nil), c.LLM.Providers...),
 		ModelBehaviors:            behaviors,
+		ModelGroups:               c.LLM.ModelGroups,
 	}
 }
 
