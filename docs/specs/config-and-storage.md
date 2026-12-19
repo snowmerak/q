@@ -50,7 +50,7 @@ Q Desktop과 `q serve`는 작업 세션별로 `server.gateway.enabled`가 켜진
 - `no_auth`의 기본값은 `false`다. 이때 활성화하려면 키가 하나 이상 필요하며 요청에 `Authorization: Bearer <key>`를 넣어야 한다. **Generate key**로 만든 키를 복사한 뒤 **Add key**로 등록한다. 설정에는 `api_key_hashes`에 각 키의 SHA-256 해시만 소문자 16진수로 저장한다. **Revoke**로 인증 모드의 마지막 키를 폐기하면 게이트웨이도 꺼진다.
 - `no_auth: true`를 지정하면 키가 없어도 요청을 허용한다. 이 포트에 접근할 수 있는 누구나 활성 provider를 사용하고 비용을 발생시킬 수 있다. 외부 접근이 필요하다면 신뢰할 수 있는 네트워크에서만 사용한다.
 - 클라이언트의 기본 URL은 `http://127.0.0.1:17072/v1`이다. `GET /v1/models`에서 조회한 `prefix/model`을 사용한다. 모델 상세 조회와 `POST /v1/chat/completions`, `POST /v1/responses`, `POST /v1/embeddings`를 제공한다. Q 관리 API와 ChatGPT 계정 관리 경로는 공개하지 않는다.
-- `GET /v1/decisions/models`에서 판단 모델 목록과 기본 모델을 조회한다. `POST /v1/decisions`는 같은 인증 설정을 사용하며, 세션의 `decisions`에 지정한 모델과 필터를 통과한 모델을 지원한다. 모델을 생략하면 `default_model_id`를 사용한다. 스트리밍은 지원하지 않는다. [요청 예시](../../README.md#decisions)
+- `GET /v1/models`와 모델 상세 조회에서 `capabilities.decisions`가 `true`인 모델은 판단 요청을 지원한다. 같은 ID를 사용하는 채팅 모델과 판단 모델은 한 번만 표시한다. `GET /v1/decisions/models`에서 판단 모델 목록과 기본 모델을 조회한다. `POST /v1/decisions`는 같은 인증 설정을 사용하며, 세션의 `decisions`에 지정한 모델과 필터를 통과한 모델을 지원한다. 모델을 생략하면 `default_model_id`를 사용한다. 스트리밍은 지원하지 않는다. [요청 예시](../../README.md#decisions)
 - 설정 저장 또는 파일 변경 감지 후 키와 provider 변경은 새 요청부터 반영한다. 포트를 바꾸거나 공유를 끄면 기존 연결도 닫는다. 새 주소에 바인딩하지 못하면 공유가 중단되며 기본 서버의 `GET /api/v1/health` 응답 중 `gateway.error`에 원인이 표시된다.
 - `q gateway start`는 내장 서버의 자동 시작 설정인 `enabled`와 무관하게 같은 세션의 설정 파일을 읽고 변경을 감시한다. `--host`, `--port`, `--no-auth`(별칭 `--no_auth`)로 값을 덮어쓸 수 있다. `--api-key-env NAME`은 저장된 인증 설정과 관계없이 해당 환경변수의 키만 허용하며 `--no-auth`와 동시에 사용할 수 없다. 세션은 `--data-dir`과 `--work-session`으로 선택한다.
 

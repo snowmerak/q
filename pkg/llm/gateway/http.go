@@ -37,36 +37,21 @@ func (g *Gateway) InferenceHandlerWithDecisions(reg *decisions.Registry) http.Ha
 func (g *Gateway) inferenceMux(reg *decisions.Registry) *http.ServeMux {
 	mux := http.NewServeMux()
 	registerDecisionRoutes(mux, reg)
+	if g != nil || reg != nil {
+		catalog := modelCatalog{gateway: g, decisions: reg}
+		mux.HandleFunc("GET /v1/models", catalog.handleModels)
+		mux.HandleFunc("GET /v1/models/{id...}", catalog.handleModel)
+	}
 	if g == nil {
 		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusServiceUnavailable, errors.New("no LLM provider available"))
 		})
 		return mux
 	}
-	mux.HandleFunc("GET /v1/models", g.handleModels)
-	mux.HandleFunc("GET /v1/models/{id...}", g.handleModel)
 	mux.HandleFunc("POST /v1/chat/completions", g.handleChatCompletions)
 	mux.HandleFunc("POST /v1/responses", g.handleResponses)
 	mux.HandleFunc("POST /v1/embeddings", g.handleEmbeddings)
 	return mux
-}
-
-func (g *Gateway) handleModels(writer http.ResponseWriter, request *http.Request) {
-	models, err := g.Models(request.Context())
-	if err != nil {
-		writeError(writer, http.StatusBadGateway, err)
-		return
-	}
-	writeJSON(writer, http.StatusOK, map[string]any{"object": "list", "data": models})
-}
-
-func (g *Gateway) handleModel(writer http.ResponseWriter, request *http.Request) {
-	model, err := g.Model(request.Context(), request.PathValue("id"))
-	if err != nil {
-		writeError(writer, http.StatusNotFound, err)
-		return
-	}
-	writeJSON(writer, http.StatusOK, model)
 }
 
 func (g *Gateway) handleChatCompletions(writer http.ResponseWriter, request *http.Request) {

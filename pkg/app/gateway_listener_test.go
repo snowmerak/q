@@ -124,6 +124,12 @@ func TestGatewayListener(t *testing.T) {
 	decisionURL := base + "/v1/decisions"
 	request("GET", decisionURL+"/models", "", "", 401)
 	list := request("GET", decisionURL+"/models", "key-one", "", 200)
+	for _, path := range []string{models, models + "/judge/demo"} {
+		body := request("GET", path, "key-one", "", 200)
+		if !strings.Contains(body, `"id":"judge/demo"`) || !strings.Contains(body, `"decisions":true`) {
+			t.Fatalf("missing Decisions model on %s: %s", path, body)
+		}
+	}
 	if !strings.Contains(list, "judge/demo") || strings.Contains(list, "TEST_JUDGE_KEY") || strings.Contains(list, upstream.URL) {
 		t.Fatalf("unexpected Decisions catalog %s", list)
 	}
@@ -149,6 +155,10 @@ func TestGatewayListener(t *testing.T) {
 	cfg.Decisions = decisions.Config{}
 	put(200)
 	request("POST", decisionURL, "", evaluation, 503)
+	request("GET", models+"/judge/demo", "", "", 404)
+	if strings.Contains(request("GET", models, "", "", 200), "judge/demo") {
+		t.Fatal("stale Decisions model after reload")
+	}
 	if a.CurrentConfig().LLM.Providers[0].APIKey != "upstream-secret" {
 		t.Fatal("settings round trip cleared the provider key")
 	}

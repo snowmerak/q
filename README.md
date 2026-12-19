@@ -66,7 +66,7 @@ The command reads the session's saved gateway settings and providers. Pass `--da
 
 ### Decisions
 
-Use `GET /v1/decisions/models` to find the work session's decision models and `default_model_id`. This catalog is separate from `/v1/models` because a decision model and a chat model can share an ID. Use the same gateway credentials for both. Standalone `llm-provider` configuration accepts the same top-level `decisions` block as Q.
+Find decision models in `GET /v1/models` and `GET /v1/models/{id}` by checking for `capabilities.decisions: true`. A shared ID appears once and keeps its chat capabilities. Use `GET /v1/decisions/models` for the decision-only list, provider protocols and `default_model_id`. Use the same gateway credentials for both. Standalone `llm-provider` configuration accepts the same top-level `decisions` block as Q.
 
 Send one non-streaming `POST /v1/decisions` with named questions. Omit `model` to use the configured default. This example uses a Jev provider registered as `jev`.
 

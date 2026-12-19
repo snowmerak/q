@@ -14,7 +14,7 @@ import (
 	"github.com/snowmerak/q/v2/pkg/llm/decisions"
 )
 
-// Keep the Decisions catalog independent from chat models. IDs can overlap.
+// The dedicated catalog includes protocol metadata and the configured default.
 func registerDecisionRoutes(mux *http.ServeMux, reg *decisions.Registry) {
 	mux.HandleFunc("GET /v1/decisions/models", func(w http.ResponseWriter, r *http.Request) {
 		models := reg.ListModels()

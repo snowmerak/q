@@ -54,6 +54,10 @@ func TestDecisionsProtocolBridge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	listed, err := client.ListModels(t.Context())
+	if err != nil || len(listed) != 1 || listed[0].ID != "judge/jev-1" || !strings.Contains(string(listed[0].Raw), `"decisions":true`) {
+		t.Fatalf("SDK catalog = %+v, err = %v", listed, err)
+	}
 	resp, err := client.Evaluate(t.Context(), sdk.Request{
 		Input: sdk.Input{State: "red apple", Assets: map[string]sdk.ImageAsset{"photo": {Format: "png", DataBase64: "YQ=="}}},
 		Questions: sdk.Questions{

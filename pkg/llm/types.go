@@ -286,6 +286,7 @@ type ModelCapabilities struct {
 	ToolCalling *bool                  `json:"tool_calling,omitempty"`
 	Reasoning   *ReasoningCapabilities `json:"reasoning,omitempty"`
 	ACP         *ACPCapabilities       `json:"acp,omitempty"`
+	Decisions   bool                   `json:"decisions,omitempty"`
 }
 
 // ACPCapabilities describes the agent and its available session modes.
@@ -308,6 +309,8 @@ func (c *ModelCapabilities) UnmarshalJSON(data []byte) error {
 		*c = ModelCapabilities{}
 		for _, name := range advertised {
 			switch strings.ToLower(strings.TrimSpace(name)) {
+			case "decisions":
+				c.Decisions = true
 			case "reasoning":
 				c.Reasoning = &ReasoningCapabilities{
 					Supported: true,
@@ -400,7 +403,7 @@ func (m *Model) UnmarshalJSON(data []byte) error {
 			capabilities.Reasoning = reasoning
 		}
 	}
-	if capabilities.ToolCalling != nil || capabilities.Reasoning != nil || capabilities.ACP != nil {
+	if capabilities.ToolCalling != nil || capabilities.Reasoning != nil || capabilities.ACP != nil || capabilities.Decisions {
 		m.Capabilities = capabilities
 	}
 	return nil

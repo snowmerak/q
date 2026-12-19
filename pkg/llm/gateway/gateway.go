@@ -721,7 +721,7 @@ func cloneModelCapabilities(source *llmprovider.ModelCapabilities) *llmprovider.
 	if source == nil {
 		return nil
 	}
-	result := &llmprovider.ModelCapabilities{}
+	result := &llmprovider.ModelCapabilities{Decisions: source.Decisions}
 	if source.ToolCalling != nil {
 		value := *source.ToolCalling
 		result.ToolCalling = &value
