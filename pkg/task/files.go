@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -170,6 +171,9 @@ func (g *pathGuard) isProtectedInternal(target string) bool {
 	}
 	norm := filepath.ToSlash(rel)
 	top, _, _ := strings.Cut(norm, "/")
+	if runtime.GOOS == "windows" {
+		top = strings.ToLower(top)
+	}
 	switch {
 	case top == "index" || top == "blobs" || top == "chatgpt" || top == "browser" || top == "work-sessions" || top == "instance.lock" || top == "config.json":
 		return true
@@ -204,6 +208,7 @@ func evalSymlinksWithMissingTail(abs string) (string, error) {
 }
 
 func registerFileTools(r *Registry) {
+	registerFileSearch(r)
 	guardFor := func(call CallContext) (*pathGuard, error) {
 		return newPathGuard(call.AllowedRoots, call.DataDir, call.WorkDir)
 	}

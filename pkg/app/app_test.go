@@ -130,10 +130,12 @@ func TestCharacterToolAccessAPI(t *testing.T) {
 	if err := json.Unmarshal(request("GET", "/api/v1/tools", "", 200), &catalog); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.ContainsFunc(catalog.Items, func(tool listedTool) bool {
-		return tool.Name == "run_command" && tool.Source == domain.ToolSourceBuiltin
-	}) {
-		t.Fatal("tool catalog omitted run_command")
+	for _, name := range []string{"run_command", "search_files", "search_archive", "search_skills"} {
+		if !slices.ContainsFunc(catalog.Items, func(tool listedTool) bool {
+			return tool.Name == name && tool.Source == domain.ToolSourceBuiltin
+		}) {
+			t.Fatalf("tool catalog omitted %s", name)
+		}
 	}
 
 	var ch domain.Character

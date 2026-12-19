@@ -73,13 +73,27 @@
 
 | 영역 | 도구 이름 | 핵심 계약 및 안전 경계 |
 | --- | --- | --- |
-| **1. 파일·디렉터리** | `read_file`, `edit_file`, `write_file`, `list_directory`, `create_directory`, `move_path`, `copy_path`, `remove_path` | - `tools.allowed_roots`에 등록된 경로 내부만 접근 허용(미설정 시 읽기 전용 또는 명시적 승인 필수 정책 적용 권장; 어휘적 `..` 및 심링크 탈출 거절).<br>- 전역 `<data-dir>` 내부 DB/인덱스(`q.sqlite`, `index/`, `blobs/`, `instance.lock`) 직접 수정 차단.<br>- `read_file`은 `LINE#HASH:` 앵커를 반환하고 `edit_file`은 최신 앵커 일치 시에만 원자적 적용. |
+| **1. 파일·디렉터리** | `search_files`, `read_file`, `edit_file`, `write_file`, `list_directory`, `create_directory`, `move_path`, `copy_path`, `remove_path` | - `work_dir`은 상대 경로의 기준이다. `tools.allowed_roots`가 설정된 경우에만 해당 경로 내부로 제한하고 경로와 심볼릭 링크의 실제 대상을 검사한다.<br>- Q 내부 DB, 인덱스, 설정 등 보호 경로에 대한 직접 접근은 항상 차단한다.<br>- `search_files`와 `read_file`은 `LINE#HASH:` 앵커를 반환하고 `edit_file`은 최신 앵커 일치 시에만 원자적으로 적용한다. |
 | **2. 셸·커맨드** | `run_command`, `cmd_status`, `wait` | - `run_command`는 비동기 `command_id` 반환. `cmd_status`/`wait`(최대 60초)로 증분 출력 조회.<br>- 출력 버퍼 상한 4 MiB, 청크 최대 256 KiB. `command_timeout_ms` 초과 또는 사용자 Stop 시 프로세스 트리 종료. |
 | **3. 아카이브·지식** | `search_archive`, `get_archive_record` | - 현재 룸의 기억/메시지(`ObserverID` 강제) 및 허용 스코프의 `knowledge_chunks`를 `SearchIndex.Search`로 조회. |
 | **4. Loom 아티팩트** | `loom_inspect`, `loom_read`, `loom_eval` | - 임계값(예: 16 KiB)을 넘는 도구/MCP/브라우저 출력은 `blobs/loom/`에 `loom://<32hex>` 불변 아티팩트로 저장하고 모델에는 요약+참조만 반환.<br>- `loom_read` 기본 64 KiB / 최대 1 MiB. `loom_eval`은 Goja JS 샌드박스로 타임아웃/메모리 제한 하에 필터·변환 실행. |
 | **5. Agent Skills** | `search_skills`, `get_skill` | - `<data-dir>/skills/` 또는 설정된 스킬 디렉터리에서 스킬 메타 검색 및 본문/참고 리소스 읽기. |
 | **6. 외부 MCP & 브라우저** | 동적 `mcp_<server>_<tool>` 및 `browser_*` | - `mcp_servers` 설정의 stdio/HTTP MCP 서버 연결 및 도구 목록 동적 등록.<br>- `browser_control` config(`enabled`, `preferred`: `"cdp-q-driver"` \| `"ego-browser"`, `drivers.<name>.command/args`)에 따라 드라이버 실행. `cdp-q-driver`는 내장 `pkg/cdp`(`q cdp`) 또는 독립 CLI 사용. |
 | **7. 오케스트레이션** | `ask_to_user`, `task_start`, `task_complete`, `delegate_task` | - `ask_to_user` 호출 시 `user_questions`에 저장 후 `awaiting_user` 상태로 대기(DB 락 미점유).<br>- `delegate_task`는 최대 깊이 `tools.max_delegation_depth`(기본 2) 내에서 하위 서브에이전트 루프를 실행하며 부모의 승인 게이트 정책을 상속. |
+
+### 파일 내용 검색
+
+`search_files`는 [ggrep v0.4.0](https://github.com/ironpark/ggrep/tree/v0.4.0)을 Q에 내장해 한 줄씩 검색한다. 외부 실행 파일은 필요 없다. 대화와 지식은 `search_archive`, 스킬은 `search_skills`로 계속 조회한다. 캐릭터의 도구 접근 정책이 `selected`이면 `search_files`도 허용 목록에 포함해야 한다.
+
+```json
+{"pattern":"func .*Search","regex":true,"path":"./pkg","glob":"*.go","context":1,"limit":20}
+```
+
+- `pattern`은 필수이며 기본값은 대소문자를 구분하는 리터럴 검색이다. `regex`, `ignore_case`를 개별 지정할 수 있다. `path`는 파일이나 디렉터리다. 생략하면 방 작업 디렉터리 또는 첫 허용 루트를 사용한다. 둘 다 없으면 경로를 명시한다.
+- 디렉터리에서는 숨김 파일, 심볼릭 링크, 검색 루트 이하의 무시 규칙에 해당하는 파일을 건너뛴다. `glob`은 파일명 또는 슬래시로 구분한 상대 경로에 적용한다. 파일은 최대 2 MiB의 UTF-8 텍스트로 제한하고 디렉터리 탐색은 최대 10만 개 경로까지 처리한다.
+- 결과는 검색 경로 기준 상대 경로와 줄 번호 순으로 정렬한다. `>`는 일치 줄이며 앞뒤로 `context`줄씩 표시한다(0~5). `limit`은 기본 50줄, 최대 200줄이다. 전체 결과는 약 15 KiB로 제한하고 생략 여부를 표시한다. 긴 줄은 일부만 보여도 앵커는 전체 줄에서 계산한다. 편집 전에 `read_file`로 원문을 확인한다.
+- Git 루트에서 첫 검색은 직접 수행하고, 재검색부터 `<data-dir>/index/file-search-v1/`에 저장한 트라이그램 인덱스를 사용한다. 매번 변경 여부를 확인하고 후보 파일의 원문에서 다시 검색한다. 최근 사용한 저장소 최대 8개, 합계 256 MiB를 기준으로 오래된 인덱스를 정리한다.
+- `allowed_roots`가 설정되어 있거나 Q 데이터 경로와 검색 루트가 서로 포함 관계인 경우에는 인덱싱하지 않는다. 하위 디렉터리 검색, 인덱스 사용 실패, 후보가 전체 파일의 절반을 초과하는 경우에도 직접 검색한다.
 
 ---
 
