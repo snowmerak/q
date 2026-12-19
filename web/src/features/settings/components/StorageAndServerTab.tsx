@@ -13,6 +13,7 @@ import { Switch } from "@/components/liquid-glass/controls/Switch";
 import { cn } from "@/lib/utils";
 import { formatBytes, parseFloatOpt, parseIntOpt } from "../settingsHelpers";
 import { GatewaySettings } from "./GatewaySettings";
+import { ProviderCredentialsSettings } from "./ProviderCredentialsSettings";
 import {
   INPUT_CLASS,
   LABEL_CLASS,
@@ -159,6 +160,11 @@ export function StorageAndServerTab({
         onChange={(gateway) => onChange({ ...cfg, server: { ...server, gateway } })}
         onCopy={handleCopyUrl}
         copiedUrl={copiedUrl}
+      />
+      <ProviderCredentialsSettings
+        value={cfg.provider_environment}
+        client={client}
+        onChange={(provider_environment) => onChange({ ...cfg, provider_environment })}
       />
       <section className={SECTION_CARD_CLASS}>
         <div className="flex flex-wrap items-start justify-between gap-3">

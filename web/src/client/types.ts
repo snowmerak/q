@@ -33,6 +33,17 @@ export interface GatewayServerConfig {
   api_key_hashes?: string[];
 }
 
+export interface ProviderEnvironmentConfig {
+  shell?: string;
+  command?: string;
+}
+
+export interface ProviderEnvironmentReloadResponse {
+  source: "command" | "environment_block";
+  loaded: string[];
+  missing: string[];
+}
+
 export interface MobileWebStatus {
   enabled: boolean;
   running: boolean;
@@ -363,6 +374,7 @@ export interface ConfigView {
     };
     mcp_servers?: MCPServerConfig[];
   };
+  provider_environment?: ProviderEnvironmentConfig;
 }
 
 export interface PersonaCharacterProfile {
