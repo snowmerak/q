@@ -45,6 +45,9 @@ const SEAM_OVERLAP = 1
 const PAD = 28
 const PAD_BOTTOM = 56
 const TUNE = GOOEY
+// Long lists must scroll immediately. Staggering every offscreen option
+// kept overflow hidden for tens of seconds in the model picker.
+export const popupItemGap = (count: number) => count > 7 ? 0 : TUNE.itemsGap
 const ITEMS = ':is([role=option],[role=menuitem],[data-glass-item])'
 /** What lights the surface where it is pressed: the items, and anything marked `data-glass-pick` (a popover's Close). */
 const PICKS = ':is([role=option],[role=menuitem],[data-glass-item],[data-glass-pick])'
@@ -323,26 +326,29 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
     }
     const items = content.querySelectorAll<HTMLElement>(ITEMS)
     const count = items.length
+    const gap = popupItemGap(count)
     // The last place in the queue (--glass-i), read once per opening: past it the list is all
     // in, and the value stops changing. Every change of it restyles the whole list.
     if (reveal === 0) lastPlace = -1
+    else if (!gap) lastPlace = 0
     else if (lastPlace < 0 || count !== placed) {
       lastPlace = 0
       placed = count
       for (const el of items) lastPlace = Math.max(lastPlace, parseFloat(el.style.getPropertyValue('--glass-i') || getComputedStyle(el).getPropertyValue('--glass-i')) || 0)
     }
     const fade = Math.max(TUNE.itemsFade, 0.01)
-    put('--glass-items', (lastPlace < 0 ? reveal : Math.min(reveal, Math.max(lastPlace, count) * TUNE.itemsGap + fade)).toFixed(3))
+    put('--glass-items', (lastPlace < 0 ? reveal : Math.min(reveal, Math.max(lastPlace, count) * gap + fade)).toFixed(3))
     put('--glass-out', out.toFixed(3))
-    put('--glass-gap', String(TUNE.itemsGap))
+    put('--glass-gap', String(gap))
     put('--glass-fade', String(fade))
-    const arriving = !morphs && !grows && (!!goal || fixed !== undefined) && reveal < count * TUNE.itemsGap + TUNE.itemsFade
+    const fading = reveal < count * gap + fade
+    const arriving = gap > 0 && !morphs && !grows && (!!goal || fixed !== undefined) && fading
     // Options rise into place: until they have, their offset must not count as scrollable overflow.
     if (arriving !== 'glassArriving' in content.dataset) {
       if (arriving) content.dataset.glassArriving = ''
       else delete content.dataset.glassArriving
     }
-    return morphs || grows ? false : goal ? arriving : out > 0
+    return morphs || grows ? false : goal ? fading : out > 0
   }
   // A style is written only when it changes: a write between two measurements makes the
   // browser lay the page out again, on every frame of an opening.
@@ -1042,7 +1048,8 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
       const soft = morphs && MORPH.closeSoft > 0.5
       if (!goal && rewind === null && rec.length > 1 && open.x > 0.004 && !soft) {
         // Skip the settled tail, where nothing visible is left to undo.
-        const shown = (content?.querySelectorAll(ITEMS).length ?? 0) * TUNE.itemsGap + TUNE.itemsFade
+        const count = content?.querySelectorAll(ITEMS).length ?? 0
+        const shown = count * popupItemGap(count) + TUNE.itemsFade
         let i = rec.length - 1
         // (A morph landed past the surface and came back: that swell is undone too, only its rest is skipped.)
         const rested = (f: (typeof rec)[number]) =>
