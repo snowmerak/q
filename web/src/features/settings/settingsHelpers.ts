@@ -140,6 +140,41 @@ export function cleanBehavior(b: ModelBehaviorConfig): ModelBehaviorConfig | und
 }
 
 export function getIncompleteConfigReason(cfg: ConfigView): string | null {
+  const env = (name?: string) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name ?? "");
+  for (const server of cfg.tools?.mcp_servers ?? []) {
+    if (!server.id.trim()) return "Enter an MCP server ID to auto-save.";
+    if (server.transport === "stdio") {
+      if (server.enabled && !server.command?.trim()) return "Enter an MCP command to auto-save.";
+      if (Object.entries(server.env ?? {}).some(([k,v]) => !env(k) || v === "$")) return "Enter a valid process variable name.";
+      continue;
+    }
+    if (server.enabled && !server.url?.trim()) return "Enter an MCP endpoint to auto-save.";
+    const a = server.auth;
+    if (!a || a.type === "none") continue;
+    const secure = (value?: string) => {
+      try {
+        const url = new URL(value ?? "");
+        return url.protocol === "https:" && !url.search && !url.hash && !url.username && !url.password;
+      } catch { return false; }
+    };
+    if (!secure(server.url)) return "Use an HTTPS endpoint without credentials, query or fragment for MCP authentication.";
+    if (a.type === "oauth") {
+      if (a.issuer && (!secure(a.issuer) || /[?#\\\s]/.test(a.issuer))) return "Enter a valid HTTPS issuer or leave it empty for discovery.";
+      if (a.client_id && (a.client_id !== a.client_id.trim() || a.client_id.length > 1024)) return "Enter a valid public client ID or leave it empty for registration.";
+    }
+    if (a.source !== "keyring" && ((a.type === "bearer" && !env(a.token_env)) ||
+      (a.type === "basic" && (!env(a.username_env) || !env(a.password_env))))) return "Enter valid MCP environment variable names.";
+    if (a.type === "headers") {
+      const names = a.source === "keyring" ? a.header_names ?? [] : Object.keys(a.headers_env ?? {});
+      const canonical = names.map(name => name.toLowerCase().replaceAll("_", "-"));
+      if (names.length > 32 || new Set(canonical).size !== names.length ||
+        canonical.some(name => /^(mcp-|proxy-|content-|sec-|x-forwarded-)|^(authorization|cookie|host|connection|accept|origin|last-event-id|transfer-encoding|upgrade|trailer|te|expect|forwarded|referer|accept-encoding|user-agent)$/.test(name))) {
+        return "Use up to 32 distinct, non-reserved MCP header names.";
+      }
+      if (!names.length || names.some(name => !/^[a-z0-9][a-z0-9_-]*$/i.test(name)) ||
+        Object.values(a.headers_env ?? {}).some(v => !env(v))) return "Complete the MCP header names and credential references.";
+    }
+  }
   if (cfg.asr?.enabled) {
     const hasEndpoint = Boolean(cfg.asr.provider_id?.trim() || cfg.asr.base_url?.trim());
     if (!hasEndpoint) {

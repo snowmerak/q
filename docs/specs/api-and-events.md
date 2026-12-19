@@ -44,6 +44,15 @@
 | `POST /api/v1/models/refresh` | 프로바이더 모델 캐시 즉시 갱신 | `{ refreshed_at, count }` |
 | `GET /api/v1/decisions/models` | 등록된 Decisions 모델 목록 조회 | `{ models: [...], default_model_id }` |
 
+#### MCP 관리
+
+기본 관리 리스너에서 로컬 루프백 요청만 허용한다. 브라우저는 동일 출처여야 한다. 같은 검사를 `PUT /api/v1/config`의 MCP 설정 변경에도 적용한다. Mobile Web과 LLM Gateway에는 등록하지 않는다.
+
+- `GET /api/v1/mcp/servers`는 `{servers: [{id, transport, auth, state, tools, error?, memory_only?, scopes?, issuers?}]}`를 반환한다. 비밀값과 원격 오류 본문은 포함하지 않는다.
+- `POST /api/v1/mcp/servers/{id}/{action}`은 `X-Q-MCP: 1` 헤더와 JSON 본문을 받는다. `server`에는 저장된 `id`, `transport`, `url`, `auth`를 보낸다. 저장된 설정과 다르면 409를 반환한다. 실제 연결에는 서버에 저장된 주소만 사용한다.
+- `credentials`에만 `values`를 함께 보낸다. Bearer는 `token`, Basic은 `username`과 `password`, 사용자 지정 헤더는 헤더 이름을 키로 사용한다. OS 저장소 오류는 503을 반환한다.
+- `login`은 202를 반환한다. 발급자 선택이 필요하면 `oauth_issuer_required`와 `issuers` 목록을 반환한다. 자동 등록을 지원하지 않으면 `oauth_client_id_required`, 등록에 실패하면 `oauth_registration_failed`를 표시한다. 목록 API로 진행 상태를 확인하고 `cancel`로 취소한다. `logout`은 해당 서버의 저장 자격 증명을 삭제한다. `reconnect`는 해당 서버만 다시 연결한다. 작업 성공 응답에도 목록과 같은 형태로 연결 상태를 반환한다.
+
 ### 2.2 페르소나 · 캐릭터
 | 메서드 & 경로 | 용도 | 주요 요청 / 응답 |
 | --- | --- | --- |

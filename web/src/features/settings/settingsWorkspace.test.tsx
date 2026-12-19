@@ -299,3 +299,41 @@ describe("Phase 5 Settings Liquid Glass components", () => {
     expect(rawHtml).toContain("Apply Raw JSON");
   });
 });
+
+describe("MCP credentials", () => {
+  const server = {
+    id: "tools", transport: "http", enabled: true, url: "https://example.com/mcp",
+    auth: { type: "bearer", source: "keyring" },
+  } as const;
+  const cfg = { ...sampleCfg, embeddings: { ...sampleCfg.embeddings, enabled: false }, tools: { ...sampleCfg.tools, mcp_servers: [server] } };
+  it("renders a separate credential editor and pauses autosave for incomplete authentication", () => {
+    const html = renderToStaticMarkup(<ToolsAndMcpTab cfg={cfg} onChange={() => {}} />);
+    expect(html).toContain('type="password"');
+    expect(html).toContain("Save credentials");
+    expect(getIncompleteConfigReason(cfg)).toBeNull();
+    expect(getIncompleteConfigReason({ ...cfg, tools: { ...cfg.tools, mcp_servers: [{ ...server, url: "http://example.com" }] } })).toContain("HTTPS");
+    expect(getIncompleteConfigReason({ ...cfg, tools: { ...cfg.tools, mcp_servers: [{ ...server, auth: { type: "headers", source: "keyring", header_names: ["Authorization"] } }] } })).toContain("non-reserved");
+  });
+  it("allows OAuth with only the MCP URL and validates manual overrides", () => {
+    const oauth = { ...server, auth: { type: "oauth" as const } };
+    const draft = { ...cfg, tools: { ...cfg.tools, mcp_servers: [oauth] } };
+    expect(getIncompleteConfigReason(draft)).toBeNull();
+    const html = renderToStaticMarkup(<ToolsAndMcpTab cfg={draft} onChange={() => {}} />);
+    expect(html).toContain("Sign in");
+    expect(html).toContain("OAuth settings (optional)");
+    expect(getIncompleteConfigReason({ ...cfg, tools: { ...cfg.tools, mcp_servers: [{ ...oauth, auth: { type: "oauth", issuer: "http://invalid.example" } }] } })).toContain("HTTPS issuer");
+  });
+  it("sends values only to the credential action", async () => {
+    const requests: {path: string; headers: Headers; body: string}[] = [];
+    const client = new QClient({ fetchFn: async (path,init) => {
+      requests.push({ path: String(path), headers: new Headers(init?.headers), body: String(init?.body) });
+      return Response.json({ servers: [] });
+    }});
+    await client.mcpAction(server, "credentials", {token:"test-only"});
+    await client.putConfig(cfg);
+    expect(requests[0].path).toBe("/api/v1/mcp/servers/tools/credentials");
+    expect(requests[0].headers.get("X-Q-MCP")).toBe("1");
+    expect(JSON.parse(requests[0].body).values.token).toBe("test-only");
+    expect(requests[1].body).not.toContain("test-only");
+  });
+});

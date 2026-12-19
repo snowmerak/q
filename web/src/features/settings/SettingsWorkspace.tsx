@@ -210,7 +210,7 @@ export function SettingsWorkspace({
               <AsrTab cfg={cfg} models={models} client={client} onChange={updateCfg} />
             )}
 
-            {routeTab === "tools" && <ToolsAndMcpTab cfg={cfg} onChange={updateCfg} />}
+            {routeTab === "tools" && <ToolsAndMcpTab client={client} saved={saveState === "idle" || saveState === "saved"} cfg={cfg} onChange={updateCfg} />}
 
             {routeTab === "storage" && (
               <StorageAndServerTab

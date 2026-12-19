@@ -281,7 +281,32 @@ export interface LoomGCResult {
   dry_run: boolean;
 }
 
+export type MCPAuth = {
+  type: "none" | "bearer" | "basic" | "headers" | "oauth";
+  source?: "env" | "keyring";
+  token_env?: string;
+  username_env?: string;
+  password_env?: string;
+  headers_env?: Record<string, string>;
+  header_names?: string[];
+  issuer?: string;
+  client_id?: string;
+};
+
+export interface MCPStatus {
+  id: string;
+  transport: string;
+  auth: string;
+  state: string;
+  tools: number;
+  memory_only?: boolean;
+  scopes?: string[];
+  issuers?: string[];
+  error?: string;
+}
+
 export interface MCPServerConfig {
+  auth?: MCPAuth;
   id: string;
   transport: "stdio" | "http";
   enabled: boolean;

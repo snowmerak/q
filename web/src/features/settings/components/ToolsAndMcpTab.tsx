@@ -1,4 +1,6 @@
 import { useState } from "react";
+import type { QClient } from "@/client/api";
+import { MCPServerAuth, useMCPStatus } from "./MCPServerAuth";
 import { Plus, Trash2 } from "lucide-react";
 import type { ApprovalMode, ConfigView, MCPServerConfig } from "@/client/types";
 import { GlassButton } from "@/components/liquid-glass";
@@ -14,9 +16,13 @@ import {
 } from "./settingsStyles";
 
 export function ToolsAndMcpTab({
+  client,
+  saved = false,
   cfg,
   onChange,
 }: {
+  client?: QClient;
+  saved?: boolean;
   cfg: ConfigView;
   onChange: (next: ConfigView) => void;
 }) {
@@ -24,6 +30,7 @@ export function ToolsAndMcpTab({
   const [newToolMode, setNewToolMode] = useState<ApprovalMode>("request");
 
   const tools = cfg.tools;
+  const mcp = useMCPStatus(client, saved && Boolean(tools.mcp_servers?.length));
   const overrides = tools.tool_overrides ?? {};
   const drivers = tools.browser_control.drivers ?? {};
 
@@ -325,7 +332,7 @@ export function ToolsAndMcpTab({
                         className={SELECT_CLASS}
                         value={srv.transport}
                         onChange={(e) =>
-                          updateSrv({ transport: e.target.value as "stdio" | "http" })
+                          updateSrv({ transport: e.target.value as "stdio" | "http", auth: undefined })
                         }
                       >
                         <option value="stdio">stdio</option>
@@ -394,6 +401,8 @@ export function ToolsAndMcpTab({
                       </div>
                     </div>
                   )}
+                  <MCPServerAuth server={srv} update={updateSrv} client={client} saved={saved}
+                    status={mcp.servers.find(item => item.id === srv.id)} refresh={mcp.refresh} />
                 </div>
               );
             })}

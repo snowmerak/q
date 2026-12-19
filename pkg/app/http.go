@@ -42,6 +42,8 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/decisions/models", a.handleGetDecisionModels)
 	mux.HandleFunc("GET /api/v1/fs/directories", a.handleListDirectories)
 	mux.HandleFunc("GET /api/v1/tools", a.handleListTools)
+	mux.HandleFunc("GET /api/v1/mcp/servers", a.handleMCP)
+	mux.HandleFunc("POST /api/v1/mcp/servers/{id}/{action}", a.handleMCP)
 
 	// Personas & Characters
 	mux.HandleFunc("GET /api/v1/personas", a.handleListPersonas)
@@ -233,6 +235,16 @@ func (a *App) buildHealthPayload(ctx *http.Request) map[string]any {
 	a.providerMu.RLock()
 	degradedReason := a.degradedReason
 	a.providerMu.RUnlock()
+	if a.mcp != nil {
+		for _, st := range a.mcp.Status() {
+			if st.Error != "" {
+				if degradedReason != "" {
+					degradedReason += "; "
+				}
+				degradedReason += "mcp(" + st.ID + "): " + st.Error
+			}
+		}
+	}
 
 	overall := "ready"
 	if rdbStatus != "ready" || searchStatus != "ready" || blobStatus != "ready" || degradedReason != "" {
@@ -293,6 +305,16 @@ func (a *App) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	a.applyMu.Lock()
 	prev := a.currentConfig()
+	if err := next.RestoreMCPEnv(prev); err != nil {
+		a.applyMu.Unlock()
+		writeError(w, 400, "invalid_input", err.Error(), false, nil)
+		return
+	}
+	if !sameMCPServers(prev.Tools.MCPServers, next.Tools.MCPServers) && !localMCPAdmin(r) {
+		a.applyMu.Unlock()
+		writeError(w, 403, "forbidden", "MCP configuration requires a local same-origin request", false, nil)
+		return
+	}
 	// The settings UI sends the redacted GET snapshot back on listener edits.
 	// Preserve inline credentials only if the provider list is unchanged.
 	if sameJSONConfig(next.LLM.Providers, prev.Redact().LLM.Providers) {

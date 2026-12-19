@@ -187,6 +187,28 @@ Q Desktop과 `q serve`는 작업 세션별로 `server.gateway.enabled`가 켜진
 
 ---
 
+### MCP 서버 인증
+
+`tools.mcp_servers[]`의 HTTP 서버는 `auth`를 생략하거나 `{"type":"none"}`으로 두면 기존처럼 연결한다. 인증을 설정할 때는 사용자 정보, 쿼리, 프래그먼트가 없는 HTTPS 주소를 사용한다.
+
+| `auth.type` | 환경변수 방식 (기본값 또는 `source: "env"`) | OS 자격 증명 저장소 방식 (`source: "keyring"`) |
+|---|---|---|
+| `bearer` | `token_env`에 환경변수 이름 지정 | **Save credentials**에서 토큰 입력 |
+| `basic` | `username_env`, `password_env` | 사용자 이름과 비밀번호 입력 |
+| `headers` | `headers_env`에 `{"X-API-Key":"Q_API_KEY"}`처럼 헤더와 환경변수 이름 지정 | `header_names`에 헤더 이름 목록을 지정하고 각 값 입력 |
+
+예를 들어 `"auth":{"type":"bearer","source":"keyring"}`을 저장한 뒤 **Settings → Tools & MCP**에서 토큰을 저장한다. 환경변수 방식은 Q 프로세스에서 읽으므로 운영체제에서 값을 바꾼 후 Q 재시작이 필요할 수 있다.
+
+OAuth는 `"auth":{"type":"oauth"}`로 설정한다. **Settings → Tools & MCP**에서 HTTPS 서버 주소를 입력하고 **OAuth · PKCE → Sign in**을 누른다. 로그인 대기 시간은 최대 5분이다.
+
+- Q는 서버의 보호 리소스 메타데이터에서 발급자를 찾는다. 후보가 여러 개면 사용할 발급자를 선택한다. **OAuth settings**에서 `issuer`를 지정하면 서버가 광고한 목록과 일치해야 한다.
+- `client_id`를 비워 두면 로그인 시 [동적 클라이언트 등록](https://www.rfc-editor.org/rfc/rfc7591)을 시도한다. 등록된 공개 클라이언트 ID가 있으면 직접 입력할 수 있다. 발급자는 PKCE S256과 `http://127.0.0.1:{port}/mcp/callback`을 지원해야 한다. 로그인 성공 후 발급자, 클라이언트 ID, 등록 포트가 토큰과 함께 저장된다. 재로그인 시 이전 포트를 사용할 수 있으면 등록을 재사용한다.
+- 보호 리소스 메타데이터는 MCP 서버와, 등록·토큰 주소는 발급자와 출처가 같아야 한다. 브라우저 로그인 주소는 발급자와 같은 출처 또는 포트가 같은 HTTPS 등록 도메인까지 허용한다. 예를 들어 `api.example.org`는 `example.org`에서 로그인할 수 있다. 탐색·등록·토큰 교환에는 공용 HTTPS 주소만 허용한다.
+
+정적 비밀값과 OAuth 토큰은 OS 저장소의 `snowmerak.q.mcp` 서비스에서 데이터 디렉터리, 서버 ID, URL, 인증 설정 조합별로 분리한다. 이 조합을 변경하거나 서버를 제거하면 기존 항목 삭제를 시도한다. 비활성화만 하면 보존한다. OAuth 토큰이 너무 크면 갱신 토큰만 보관하며 저장 자체가 실패하면 현재 세션에서만 유지한다. 정적 비밀값 저장이 실패하면 오류를 표시한다. **Sign out**은 Q에 저장한 인증 정보를 삭제한다. 외부 서비스의 앱 권한 철회는 별도다.
+
+stdio는 기존 `env`를 지원한다. `{"API_KEY":"$Q_API_KEY"}`와 같은 참조를 권장한다. 기존 리터럴 값은 디스크에 남으며 설정 조회에서 가린다. 마스킹된 값을 다시 저장할 때는 서버 ID, 전송 방식, 명령, 인자, 환경변수 이름이 모두 같아야 한다. 키 삭제는 값 삭제로 처리한다.
+
 ## 3. RDB 핵심 테이블 논리 스키마 (SQLite / PostgreSQL / MySQL 공통)
 
 ### 3.1 공통 타입·규칙

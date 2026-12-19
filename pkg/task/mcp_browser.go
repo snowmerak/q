@@ -6,11 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"os/exec"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 
@@ -19,92 +17,12 @@ import (
 	"github.com/snowmerak/q/v2/pkg/domain"
 )
 
-type MCPStatus struct {
-	ID    string `json:"id"`
-	Tools int    `json:"tools"`
-	Error string `json:"error,omitempty"`
-}
-
-// MCPManager connects configured external stdio/HTTP MCP servers and surfaces
-// their tools as dynamic `mcp_<server>_<tool>` ToolSpecs.
-type MCPManager struct {
-	mu       sync.RWMutex
-	sessions map[string]*mcp.ClientSession
-	tools    []ToolSpec
-}
-
-func NewMCPManager() *MCPManager {
-	return &MCPManager{
-		sessions: make(map[string]*mcp.ClientSession),
-	}
-}
-
-func (m *MCPManager) Configure(ctx context.Context, servers []config.MCPServerConfig) []MCPStatus {
-	if m == nil {
-		return nil
-	}
-	nextSessions := make(map[string]*mcp.ClientSession)
-	var nextTools []ToolSpec
-	var statuses []MCPStatus
-
-	for _, srv := range servers {
-		if !srv.Enabled {
-			continue
-		}
-		st := MCPStatus{ID: srv.ID}
-		sess, tools, err := connectMCPServer(ctx, srv)
-		if err != nil {
-			st.Error = err.Error()
-			statuses = append(statuses, st)
-			continue
-		}
-		nextSessions[srv.ID] = sess
-		nextTools = append(nextTools, tools...)
-		st.Tools = len(tools)
-		statuses = append(statuses, st)
-	}
-
-	m.mu.Lock()
-	prev := m.sessions
-	m.sessions = nextSessions
-	m.tools = nextTools
-	m.mu.Unlock()
-
-	for _, s := range prev {
-		_ = s.Close()
-	}
-	return statuses
-}
-
-func (m *MCPManager) Tools() []ToolSpec {
-	if m == nil {
-		return nil
-	}
-	m.mu.RLock()
-	out := append([]ToolSpec(nil), m.tools...)
-	m.mu.RUnlock()
-	return out
-}
-
-func (m *MCPManager) Close() {
-	if m == nil {
-		return
-	}
-	m.mu.Lock()
-	prev := m.sessions
-	m.sessions = nil
-	m.tools = nil
-	m.mu.Unlock()
-	for _, s := range prev {
-		_ = s.Close()
-	}
-}
-
-func connectMCPServer(ctx context.Context, srv config.MCPServerConfig) (*mcp.ClientSession, []ToolSpec, error) {
+func (e *mcpEntry) connect(ctx context.Context) (*mcp.ClientSession, []ToolSpec, error) {
+	srv := e.config
 	connCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
-	client := mcp.NewClient(&mcp.Implementation{Name: "q-v2", Version: "2.0.0"}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "q-v2", Version: "2.5.0"}, nil)
 	var transport mcp.Transport
 	switch srv.Transport {
 	case "stdio":
@@ -119,10 +37,11 @@ func connectMCPServer(ctx context.Context, srv config.MCPServerConfig) (*mcp.Cli
 		}
 		transport = &mcp.CommandTransport{Command: cmd}
 	case "http":
-		transport = &mcp.StreamableClientTransport{
-			Endpoint:   srv.URL,
-			HTTPClient: &http.Client{Timeout: 60 * time.Second},
+		hc, err := e.httpClient()
+		if err != nil {
+			return nil, nil, err
 		}
+		transport = &mcp.StreamableClientTransport{Endpoint: srv.URL, HTTPClient: hc}
 	default:
 		return nil, nil, fmt.Errorf("unsupported MCP transport %q", srv.Transport)
 	}
@@ -152,6 +71,9 @@ func connectMCPServer(ctx context.Context, srv config.MCPServerConfig) (*mcp.Cli
 			Risk:        RiskExternal,
 			Parameters:  paramsMap,
 			Handler: func(ctx context.Context, _ CallContext, argsJSON string) (ToolOutput, error) {
+				if !e.active() {
+					return ToolOutput{Content: "MCP server unavailable. Check Tools & MCP settings.", IsError: true}, nil
+				}
 				var parsed map[string]any
 				if strings.TrimSpace(argsJSON) != "" {
 					if err := json.Unmarshal([]byte(argsJSON), &parsed); err != nil {
@@ -160,12 +82,14 @@ func connectMCPServer(ctx context.Context, srv config.MCPServerConfig) (*mcp.Cli
 				}
 				callCtx, cancelCall := context.WithTimeout(ctx, 60*time.Second)
 				defer cancelCall()
+				stop := context.AfterFunc(e.ctx, cancelCall)
+				defer stop()
 				res, err := sess.CallTool(callCtx, &mcp.CallToolParams{
 					Name:      toolName,
 					Arguments: parsed,
 				})
 				if err != nil {
-					return ToolOutput{Content: "MCP tool call failed: " + err.Error(), IsError: true}, nil
+					return ToolOutput{Content: "MCP tool call failed. Check Tools & MCP settings.", IsError: true}, nil
 				}
 				return ToolOutput{
 					Content: extractMCPResultText(res),

@@ -210,6 +210,7 @@ type BrowserDriverConfig struct {
 }
 
 type MCPServerConfig struct {
+	Auth      *MCPAuth          `json:"auth,omitempty"`
 	ID        string            `json:"id"`
 	Transport string            `json:"transport"` // "stdio" | "http"
 	Enabled   bool              `json:"enabled"`
@@ -698,6 +699,9 @@ func (c Config) Validate() error {
 			return fmt.Errorf("config: duplicate mcp_servers id %q", id)
 		}
 		seenMCP[id] = struct{}{}
+		if err := srv.ValidateAuth(); err != nil {
+			return fmt.Errorf("config: mcp_servers %q: %w", id, err)
+		}
 		switch srv.Transport {
 		case "stdio":
 			if srv.Enabled && strings.TrimSpace(srv.Command) == "" {
@@ -771,6 +775,7 @@ func DiffRestartRequired(prev, next Config) []string {
 // Redact returns a copy of c stripped of any inline secret values.
 func (c Config) Redact() Config {
 	out := c
+	out.Tools.MCPServers = redactMCP(c.Tools.MCPServers)
 	if len(c.LLM.Providers) > 0 {
 		out.LLM.Providers = make([]gateway.ProviderConfig, len(c.LLM.Providers))
 		for i, p := range c.LLM.Providers {

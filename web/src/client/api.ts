@@ -37,6 +37,8 @@ import type {
   TurnStatus,
   UsageSummary,
   UserQuestion,
+  MCPServerConfig,
+  MCPStatus,
 } from "./types";
 
 export class QAPIError extends Error {
@@ -126,6 +128,17 @@ export class QClient {
     return this.request<{ applied: boolean; restart_required_fields: string[] }>("/api/v1/config", {
       method: "PUT",
       body: JSON.stringify(cfg),
+    });
+  }
+  listMCPServers() {
+    return this.request<{ servers: MCPStatus[] }>("/api/v1/mcp/servers");
+  }
+  mcpAction(srv: MCPServerConfig, action: "credentials" | "login" | "cancel" | "reconnect" | "logout", values?: Record<string,string>) {
+    const { id, url, auth, transport } = srv;
+    return this.request<{ servers: MCPStatus[] }>(`/api/v1/mcp/servers/${encodeURIComponent(id)}/${action}`, {
+      method: "POST",
+      headers: { "X-Q-MCP": "1" },
+      body: JSON.stringify({ server: { id, url, auth, transport }, values }),
     });
   }
   listModels() {

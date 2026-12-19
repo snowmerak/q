@@ -130,7 +130,6 @@ type App struct {
 	decDegraded          string
 	embDegraded          string
 	asrDegraded          string
-	mcpDegraded          string
 
 	providerMu     sync.RWMutex
 	gateway        *managedGateway
@@ -251,7 +250,7 @@ func Open(ctx context.Context, opts Options) (*App, error) {
 	a.loom = task.NewLoomStoreWithOptions(a.rdb, a.blob, loomOptionsFromConfig(cfg))
 	a.commands = task.NewCommandManager(time.Duration(cfg.Tools.CommandTimeoutMS) * time.Millisecond)
 	a.skills = task.NewIndexedSkillStore(a.search, a.currentSkillEmbedder, task.DefaultGlobalSkillDirs(a.dataDir)...)
-	a.mcp = task.NewMCPManager()
+	a.mcp = task.NewMCPManagerForDataDir(a.dataDir)
 	a.browser = task.NewBrowserController(a.currentBrowserControl, nil)
 	a.tools = task.NewRegistry(task.RegistryDeps{
 		RDB:           a.rdb,
@@ -447,7 +446,11 @@ func (a *App) reloadProviders(ctx context.Context, cfg config.Config) {
 
 	llmNeedsRebuild := !prevInit || !sameJSONConfig(prevCfg.LLMGatewayConfig(), cfg.LLMGatewayConfig()) || (curMG == nil && a.llmDegraded != "")
 	decNeedsRebuild := !prevInit || !sameJSONConfig(prevCfg.Decisions, cfg.Decisions) || (curDec == nil && a.decDegraded != "")
-	mcpNeedsReconfig := !prevInit || !sameJSONConfig(prevCfg.Tools.MCPServers, cfg.Tools.MCPServers) || a.mcpDegraded != ""
+	mcpNeedsReconfig := !prevInit || !sameMCPServers(prevCfg.Tools.MCPServers, cfg.Tools.MCPServers)
+
+	if mcpNeedsReconfig && a.mcp != nil {
+		a.mcp.Configure(ctx, cfg.Tools.MCPServers)
+	}
 
 	nextMG := curMG
 	llmDegraded := a.llmDegraded
@@ -565,19 +568,8 @@ func (a *App) reloadProviders(ctx context.Context, cfg config.Config) {
 		}
 	}
 
-	mcpDegraded := a.mcpDegraded
-	if mcpNeedsReconfig && a.mcp != nil {
-		var mcpMsgs []string
-		for _, st := range a.mcp.Configure(ctx, cfg.Tools.MCPServers) {
-			if st.Error != "" {
-				mcpMsgs = append(mcpMsgs, fmt.Sprintf("mcp(%s): %s", st.ID, st.Error))
-			}
-		}
-		mcpDegraded = strings.Join(mcpMsgs, "; ")
-	}
-
 	var degradedParts []string
-	for _, part := range []string{llmDegraded, decDegraded, embDegraded, asrDegraded, mcpDegraded} {
+	for _, part := range []string{llmDegraded, decDegraded, embDegraded, asrDegraded} {
 		if part != "" {
 			degradedParts = append(degradedParts, part)
 		}
@@ -598,7 +590,6 @@ func (a *App) reloadProviders(ctx context.Context, cfg config.Config) {
 	a.decDegraded = decDegraded
 	a.embDegraded = embDegraded
 	a.asrDegraded = asrDegraded
-	a.mcpDegraded = mcpDegraded
 
 	if a.outbox != nil && embNeedsRebuild {
 		if nextEmb != nil {
