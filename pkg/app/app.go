@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/snowmerak/q/v2/internal/fsutil"
+	"github.com/snowmerak/q/v2/internal/providerenv"
 	"github.com/snowmerak/q/v2/pkg/app/config"
 	"github.com/snowmerak/q/v2/pkg/domain"
 	"github.com/snowmerak/q/v2/pkg/knowledge"
@@ -432,6 +433,10 @@ func sessionGatewayConfig(result gateway.Config, dataDir, workSession string) ga
 }
 
 func (a *App) reloadProviders(ctx context.Context, cfg config.Config) {
+	_ = a.reloadProvidersWithOptions(ctx, cfg, false, false)
+}
+
+func (a *App) reloadProvidersWithOptions(ctx context.Context, cfg config.Config, force, rollbackOnError bool) error {
 	a.reloadMu.Lock()
 	defer a.reloadMu.Unlock()
 
@@ -445,8 +450,8 @@ func (a *App) reloadProviders(ctx context.Context, cfg config.Config) {
 	prevInit := a.providersInitialized
 	prevCfg := a.lastCfg
 
-	llmNeedsRebuild := !prevInit || !sameJSONConfig(prevCfg.LLMGatewayConfig(), cfg.LLMGatewayConfig()) || (curMG == nil && a.llmDegraded != "")
-	decNeedsRebuild := !prevInit || !sameJSONConfig(prevCfg.Decisions, cfg.Decisions) || (curDec == nil && a.decDegraded != "")
+	llmNeedsRebuild := force || !prevInit || !sameJSONConfig(prevCfg.LLMGatewayConfig(), cfg.LLMGatewayConfig()) || (curMG == nil && a.llmDegraded != "")
+	decNeedsRebuild := force || !prevInit || !sameJSONConfig(prevCfg.Decisions, cfg.Decisions) || (curDec == nil && a.decDegraded != "")
 	mcpNeedsReconfig := !prevInit || !sameJSONConfig(prevCfg.Tools.MCPServers, cfg.Tools.MCPServers) || a.mcpDegraded != ""
 
 	nextMG := curMG
@@ -466,6 +471,9 @@ func (a *App) reloadProviders(ctx context.Context, cfg config.Config) {
 			providers := sessionGatewayConfig(cfg.LLMGatewayConfig(), a.dataDir, a.workSession)
 			built, err := gateway.NewPartialContext(ctx, providers)
 			if err != nil {
+				if rollbackOnError && curMG != nil {
+					return fmt.Errorf("rebuild LLM gateway: %w", err)
+				}
 				llmDegraded = fmt.Sprintf("llm: %v", err)
 				nextMG = nil
 			} else {
@@ -486,8 +494,14 @@ func (a *App) reloadProviders(ctx context.Context, cfg config.Config) {
 		decDegraded = ""
 		nextDec = nil
 		if len(cfg.Decisions.Models) > 0 || len(cfg.Decisions.Providers) > 0 {
-			reg, err := decisions.NewPartialRegistry(cfg.Decisions, os.Getenv)
+			reg, err := decisions.NewPartialRegistry(cfg.Decisions, providerenv.Getenv)
 			if err != nil {
+				if rollbackOnError && curDec != nil {
+					if nextMG != nil && nextMG != curMG {
+						nextMG.Release()
+					}
+					return fmt.Errorf("rebuild Decisions registry: %w", err)
+				}
 				decDegraded = fmt.Sprintf("decisions: %v", err)
 			} else {
 				nextDec = reg
@@ -501,7 +515,7 @@ func (a *App) reloadProviders(ctx context.Context, cfg config.Config) {
 		}
 	}
 
-	embNeedsRebuild := !prevInit || gatewayChanged || !sameJSONConfig(prevCfg.Embeddings, cfg.Embeddings) || a.embDegraded != ""
+	embNeedsRebuild := force || !prevInit || gatewayChanged || !sameJSONConfig(prevCfg.Embeddings, cfg.Embeddings) || a.embDegraded != ""
 	nextEmb := curEmb
 	embDegraded := a.embDegraded
 	if embNeedsRebuild {
@@ -538,7 +552,7 @@ func (a *App) reloadProviders(ctx context.Context, cfg config.Config) {
 					QueryPrefix:    cfg.Embeddings.QueryPrefix,
 					DocumentPrefix: cfg.Embeddings.DocumentPrefix,
 					Timeout:        time.Duration(cfg.Embeddings.TimeoutMS) * time.Millisecond,
-					LookupEnv:      os.Getenv,
+					LookupEnv:      providerenv.Getenv,
 				})
 				if err != nil {
 					embDegraded = fmt.Sprintf("embeddings: %v", err)
@@ -549,14 +563,14 @@ func (a *App) reloadProviders(ctx context.Context, cfg config.Config) {
 		}
 	}
 
-	asrNeedsRebuild := !prevInit || gatewayChanged || !sameJSONConfig(prevCfg.ASR, cfg.ASR) || a.asrDegraded != ""
+	asrNeedsRebuild := force || !prevInit || gatewayChanged || !sameJSONConfig(prevCfg.ASR, cfg.ASR) || a.asrDegraded != ""
 	nextASR := curASR
 	asrDegraded := a.asrDegraded
 	if asrNeedsRebuild {
 		asrDegraded = ""
 		nextASR = nil
 		if cfg.ASR.Enabled {
-			builtASR, err := newHTTPTranscriber(cfg.ASR, cfg.LLM.Providers, os.Getenv)
+			builtASR, err := newHTTPTranscriber(cfg.ASR, cfg.LLM.Providers, providerenv.Getenv)
 			if err != nil {
 				asrDegraded = fmt.Sprintf("asr: %v", err)
 			} else {
@@ -617,6 +631,7 @@ func (a *App) reloadProviders(ctx context.Context, cfg config.Config) {
 	if oldMG != nil && oldMG != nextMG {
 		oldMG.Release()
 	}
+	return nil
 }
 
 func loomOptionsFromConfig(cfg config.Config) task.LoomOptions {

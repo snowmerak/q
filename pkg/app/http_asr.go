@@ -5,10 +5,10 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/snowmerak/q/v2/internal/providerenv"
 	"github.com/snowmerak/q/v2/pkg/task"
 )
 
@@ -107,7 +107,7 @@ func (a *App) handleListASRModels(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	models, err := fetchASRModels(r.Context(), reqCfg, cfg.LLM.Providers, os.Getenv)
+	models, err := fetchASRModels(r.Context(), reqCfg, cfg.LLM.Providers, providerenv.Getenv)
 	if err != nil {
 		if errors.Is(err, errASRInvalidInput) {
 			writeError(w, http.StatusBadRequest, "invalid_input", err.Error(), false, nil)
