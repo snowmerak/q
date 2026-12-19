@@ -22,7 +22,7 @@ func (e *mcpEntry) connect(ctx context.Context) (*mcp.ClientSession, []ToolSpec,
 	connCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
-	client := mcp.NewClient(&mcp.Implementation{Name: "q-v2", Version: "2.5.0"}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "q-v2", Version: "2.6.0"}, nil)
 	var transport mcp.Transport
 	switch srv.Transport {
 	case "stdio":
