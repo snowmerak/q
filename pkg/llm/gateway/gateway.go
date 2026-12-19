@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/snowmerak/q/v2/internal/providerenv"
 	llmprovider "github.com/snowmerak/q/v2/pkg/llm"
 	"github.com/snowmerak/q/v2/pkg/llm/decisions"
 	"github.com/snowmerak/q/v2/pkg/llm/providers/acp"
@@ -126,7 +126,7 @@ func newContext(ctx context.Context, config Config, allowPartial bool) (*Gateway
 		if allowPartial {
 			build = decisions.NewPartialRegistry
 		}
-		reg, err := build(config.Decisions, os.Getenv)
+		reg, err := build(config.Decisions, providerenv.Getenv)
 		if err != nil {
 			if !allowPartial {
 				return nil, err
@@ -272,7 +272,7 @@ func buildProvider(config ProviderConfig) (llmprovider.Provider, error) {
 	case "anthropic", "claude", "gemini":
 		apiKey := config.APIKey
 		if config.APIKeyEnv != "" {
-			apiKey = os.Getenv(config.APIKeyEnv)
+			apiKey = providerenv.Getenv(config.APIKeyEnv)
 			if apiKey == "" {
 				return nil, fmt.Errorf("gateway: provider %q environment variable %s is empty", config.ID, config.APIKeyEnv)
 			}
@@ -393,7 +393,7 @@ func buildProvider(config ProviderConfig) (llmprovider.Provider, error) {
 		}
 		apiKey := config.APIKey
 		if config.APIKeyEnv != "" {
-			apiKey = os.Getenv(config.APIKeyEnv)
+			apiKey = providerenv.Getenv(config.APIKeyEnv)
 			if apiKey == "" {
 				return nil, fmt.Errorf("gateway: provider %q environment variable %s is empty", config.ID, config.APIKeyEnv)
 			}

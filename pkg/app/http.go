@@ -37,6 +37,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/health", a.handleHealth)
 	mux.HandleFunc("GET /api/v1/config", a.handleGetConfig)
 	mux.HandleFunc("PUT /api/v1/config", a.handlePutConfig)
+	mux.HandleFunc("POST /api/v1/settings/provider-environment/reload", a.handleReloadProviderEnvironment)
 	mux.HandleFunc("GET /api/v1/models", a.handleGetModels)
 	mux.HandleFunc("POST /api/v1/models/refresh", a.handleRefreshModels)
 	mux.HandleFunc("GET /api/v1/decisions/models", a.handleGetDecisionModels)

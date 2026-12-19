@@ -24,6 +24,7 @@ import type {
   Persona,
   PersonaInput,
   PersonaPatch,
+  ProviderEnvironmentReloadResponse,
   ProviderSummary,
   RoomDetail,
   RoomFileChangesResponse,
@@ -400,5 +401,11 @@ export class QClient {
     if (params?.show_hidden) qs.set("show_hidden", "1");
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return this.request<FSDirectoryListResponse>(`/api/v1/fs/directories${suffix}`);
+  }
+  reloadProviderEnvironment() {
+    return this.request<ProviderEnvironmentReloadResponse>(
+      "/api/v1/settings/provider-environment/reload",
+      { method: "POST" },
+    );
   }
 }
