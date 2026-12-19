@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/snowmerak/q/v2/internal/fsutil"
 	llmprovider "github.com/snowmerak/q/v2/pkg/llm"
 	"github.com/snowmerak/q/v2/pkg/llm/decisions"
 )
@@ -122,7 +123,7 @@ type CodexRedisConfig struct {
 }
 
 func LoadConfig(path string) (Config, error) {
-	file, err := os.Open(path)
+	file, err := fsutil.Open(path)
 	if err != nil {
 		return Config{}, fmt.Errorf("gateway: open config: %w", err)
 	}

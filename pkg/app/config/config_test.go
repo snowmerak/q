@@ -149,6 +149,74 @@ func TestWatcherRetainsPreviousConfigOnInvalidWrite(t *testing.T) {
 	}
 }
 
+func TestWatcherDetectsSameMetadataReplacementOnce(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, FileName)
+	initial := Default()
+	initial.LLM.Roles.ChatModel = "alpha/m1"
+	if err := Save(path, initial); err != nil {
+		t.Fatalf("Save initial: %v", err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated := initial
+	updated.LLM.Roles.ChatModel = "bravo/m1"
+	if err := Save(filepath.Join(dir, ".candidate"), updated); err != nil {
+		t.Fatal(err)
+	}
+	candPath := filepath.Join(dir, ".candidate")
+	if err := os.Chtimes(candPath, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	candInfo, err := os.Stat(candPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if candInfo.Size() != info.Size() {
+		t.Fatalf("fixture sizes differ: %d vs %d", info.Size(), candInfo.Size())
+	}
+
+	var changed atomic.Int32
+	w, err := StartWatcher(context.Background(), path, initial, func(_, _ Config) {
+		changed.Add(1)
+	}, nil)
+	if err != nil {
+		t.Fatalf("StartWatcher: %v", err)
+	}
+	defer func() { _ = w.Close() }()
+
+	if err := os.Rename(candPath, path); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) && changed.Load() == 0 {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got := changed.Load(); got != 1 {
+		t.Fatalf("changed = %d, want 1", got)
+	}
+	if got := w.Current().LLM.Roles.ChatModel; got != "bravo/m1" {
+		t.Fatalf("ChatModel = %q, want bravo/m1", got)
+	}
+	// Replacing with identical content must not fire again.
+	dupPath := filepath.Join(dir, ".dup")
+	if err := Save(dupPath, updated); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(dupPath, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dupPath, path); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(350 * time.Millisecond)
+	if got := changed.Load(); got != 1 {
+		t.Fatalf("changed after identical rewrite = %d, want 1", got)
+	}
+}
+
 func TestValidateEmbeddingsProviderID(t *testing.T) {
 	base := Default()
 	base.LLM.Providers = []gateway.ProviderConfig{

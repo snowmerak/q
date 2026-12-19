@@ -28,14 +28,22 @@ const (
 )
 
 type Config struct {
-	Version    int              `json:"version"`
-	Server     ServerConfig     `json:"server"`
-	Storage    StorageConfig    `json:"storage"`
-	LLM        LLMConfig        `json:"llm"`
-	Decisions  decisions.Config `json:"decisions"`
-	Embeddings EmbeddingsConfig `json:"embeddings"`
-	ASR        ASRConfig        `json:"asr"`
-	Tools      ToolsConfig      `json:"tools"`
+	Version             int                       `json:"version"`
+	Server              ServerConfig              `json:"server"`
+	Storage             StorageConfig             `json:"storage"`
+	LLM                 LLMConfig                 `json:"llm"`
+	Decisions           decisions.Config          `json:"decisions"`
+	Embeddings          EmbeddingsConfig          `json:"embeddings"`
+	ASR                 ASRConfig                 `json:"asr"`
+	Tools               ToolsConfig               `json:"tools"`
+	ProviderEnvironment ProviderEnvironmentConfig `json:"provider_environment,omitzero"`
+}
+
+// ProviderEnvironmentConfig configures how Q refreshes provider credentials
+// referenced by api_key_env without restarting the server.
+type ProviderEnvironmentConfig struct {
+	Shell   string `json:"shell,omitempty"`
+	Command string `json:"command,omitempty"`
 }
 
 type ServerConfig struct {
@@ -324,7 +332,7 @@ func ResolveDataDir(flagValue string) (string, error) {
 // Load reads and strictly validates path. When path does not exist, Default()
 // is returned without creating the file.
 func Load(path string) (Config, error) {
-	data, err := os.ReadFile(path)
+	data, err := fsutil.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return Default(), nil
