@@ -3,6 +3,32 @@ import { describe, expect, it } from "vitest";
 import { GlassButton, GlassStyles, glassTempo, setGlassTempo } from "@/components/liquid-glass";
 
 import { popupItemGap } from "@/components/liquid-glass/glass-popup";
+import { GlassSelect } from "@/components/liquid-glass/glass-select";
+
+describe("GlassSelect", () => {
+  const options = Array.from({ length: 620 }, (_, i) => ({ value: String(i), label: `Persona ${i}` }));
+
+  it("uses a searchable input and keeps a selection near the end of a long list", () => {
+    const html = renderToStaticMarkup(
+      <GlassSelect label="User Persona" id="persona" options={options} value="619" />,
+    );
+    expect(html).toContain('id="persona"');
+    expect(html).toContain('placeholder="Search…"');
+    expect(html).toContain('value="Persona 619"');
+    expect(html).toContain(">620</span>");
+  });
+
+  it("keeps the original popup for small lists and per-option disabled states", () => {
+    for (const items of [options.slice(0, 7), [...options, { value: "x", label: "Unavailable", disabled: true }]]) {
+      const html = renderToStaticMarkup(
+        <GlassSelect id="policy" label="Policy" options={items} value="0" />,
+      );
+      expect(html).toContain('id="policy"');
+      expect(html).toContain('data-slot="select-trigger"');
+      expect(html).not.toContain('placeholder="Search…"');
+    }
+  });
+});
 
 it("keeps the stagger for short menus without delaying scroll for long model lists", () => {
   expect(popupItemGap(7)).toBeGreaterThan(0);

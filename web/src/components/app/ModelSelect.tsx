@@ -1,8 +1,8 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { Search } from "lucide-react";
+import { SEARCH_THRESHOLD, SearchableSelect } from "@/components/liquid-glass/searchable-select";
 import { GlassButton } from "@/components/liquid-glass";
 import { GlassInput } from "@/components/liquid-glass/glass-input";
-import { GlassSelect, type GlassSelectOption } from "@/components/liquid-glass/glass-select";
+import { GlassSelect } from "@/components/liquid-glass/glass-select";
 
 export interface ModelSelectOption {
   id: string;
@@ -38,46 +38,29 @@ export function ModelSelect({
   const [customMode, setCustomMode] = useState(false);
   const [filterText, setFilterText] = useState("");
 
-  const { uniqueOptions, hasCurrent } = useMemo(() => {
-    const list: ModelSelectOption[] = [];
-    const seen = new Set<string>();
-    for (const opt of options) {
-      if (!opt.id || seen.has(opt.id)) continue;
-      seen.add(opt.id);
-      list.push(opt);
+  const { choices, selectedLabel } = useMemo(() => {
+    const labels = new Map<string, string>();
+    for (const { id, label } of options) {
+      if (!id || labels.has(id)) continue;
+      // Some catalogs already include the ID alongside context or protocol details.
+      labels.set(id, !label || label === id ? id : label.includes(id) ? label : `${label} (${id})`);
     }
-    return {
-      uniqueOptions: list,
-      hasCurrent: value !== "" && !seen.has(value),
-    };
-  }, [options, value]);
+    const choices = Array.from(labels, ([value, label]) => ({ value, label }));
+    const selectedLabel = value
+      ? labels.get(value) ?? `${value} (configured)`
+      : allowEmpty ? emptyLabel : "";
+    if (value && !labels.has(value)) choices.unshift({ value, label: selectedLabel });
+    return { choices, selectedLabel };
+  }, [options, value, allowEmpty, emptyLabel]);
 
-  const selectOptions = useMemo<GlassSelectOption[]>(() => {
-    const query = filterText.trim().toLowerCase();
-    const filtered = query
-      ? uniqueOptions.filter(
-          (opt) =>
-            opt.id.toLowerCase().includes(query) ||
-            (opt.label?.toLowerCase().includes(query) ?? false),
-        )
-      : uniqueOptions;
-
-    const items: GlassSelectOption[] = [];
-    if (allowEmpty) {
-      items.push({ value: EMPTY_SENTINEL, label: emptyLabel });
-    }
-    if (hasCurrent) {
-      items.push({ value, label: `${value} (configured)` });
-    }
-    for (const opt of filtered) {
-      items.push({
-        value: opt.id,
-        label: opt.label && opt.label !== opt.id ? `${opt.label} (${opt.id})` : opt.id,
-      });
-    }
+  const searchable = choices.length + (allowEmpty ? 2 : 1) > SEARCH_THRESHOLD;
+  const query = searchable ? filterText.trim().toLowerCase() : "";
+  const matches = query ? choices.filter(item => item.label.toLowerCase().includes(query)) : choices;
+  const items = [...matches];
+  if (!query) {
+    if (allowEmpty) items.unshift({ value: EMPTY_SENTINEL, label: emptyLabel });
     items.push({ value: CUSTOM_SENTINEL, label: "Custom model ID…" });
-    return items;
-  }, [allowEmpty, emptyLabel, filterText, hasCurrent, uniqueOptions, value]);
+  }
 
   if (customMode) {
     return (
@@ -106,41 +89,48 @@ export function ModelSelect({
     );
   }
 
-  const mappedValue = value === "" ? (allowEmpty ? EMPTY_SENTINEL : null) : value;
+  const mappedValue = value || (allowEmpty ? EMPTY_SENTINEL : null);
+  const select = (next: string | null) => {
+    if (next === CUSTOM_SENTINEL) {
+      setCustomMode(true);
+    } else {
+      const selected = next === EMPTY_SENTINEL || next === null ? "" : next;
+      if (selected !== value) onChange(selected);
+    }
+  };
 
-  return (
-    <div className="flex min-w-0 flex-col gap-1.5">
-      <GlassSelect
-        label={label ?? <span className="sr-only">Model</span>}
-        options={selectOptions}
+  // The glass menu fits seven rows. Longer catalogs need a searchable list.
+  if (searchable) {
+    const custom = filterText.trim();
+    const suggestCustom = custom !== "" && matches.length === 0;
+    return (
+      <SearchableSelect
+        searchPlaceholder="Search provider or model…"
+        id={id}
+        label={label}
         value={mappedValue}
+        selectedLabel={selectedLabel}
         disabled={disabled}
-        placeholder={allowEmpty ? emptyLabel : "Select a model…"}
-        onValueChange={(next) => {
-          if (next === CUSTOM_SENTINEL) {
-            setCustomMode(true);
-            return;
-          }
-          if (next === EMPTY_SENTINEL || next === null) {
-            onChange("");
-            return;
-          }
-          onChange(next);
-        }}
-        className="w-full"
+        options={suggestCustom ? [{ value: custom, label: custom }] : items}
+        count={matches.length}
+        total={choices.length}
+        search={filterText}
+        onSearch={setFilterText}
+        onSelect={select}
+        notice={suggestCustom ? "Use custom model ID" : undefined}
       />
-      {uniqueOptions.length > 10 && (
-        <GlassInput
-          size="sm"
-          start={<Search className="h-3.5 w-3.5" aria-hidden="true" />}
-          value={filterText}
-          disabled={disabled}
-          onValueChange={setFilterText}
-          placeholder="Filter models…"
-          aria-label={typeof label === "string" ? `Filter ${label}` : "Filter models"}
-          className="w-full"
-        />
-      )}
-    </div>
+    );
+  }
+  return (
+    <GlassSelect
+      id={id}
+      label={label ?? <span className="sr-only">Model</span>}
+      options={items}
+      value={mappedValue}
+      disabled={disabled}
+      placeholder={allowEmpty ? emptyLabel : "Select a model…"}
+      onValueChange={select}
+      className="w-full"
+    />
   );
 }

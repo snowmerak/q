@@ -912,8 +912,9 @@ export function ProvidersTab({
                     </select>
                   </div>
                   <div className="space-y-1">
-                    <label className={LABEL_CLASS}>Upstream Model Name</label>
+                    <label htmlFor={`decision-upstream-${idx}`} className={LABEL_CLASS}>Upstream Model Name</label>
                     <ModelSelect
+                      id={`decision-upstream-${idx}`}
                       value={dm.model}
                       options={discoveredForProvider}
                       emptyLabel="— Select model —"

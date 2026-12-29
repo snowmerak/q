@@ -308,7 +308,7 @@ export function AsrTab({
 
       <div className="space-y-1.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className={LABEL_CLASS}>ASR Model</span>
+          <label htmlFor="asr-model" className={LABEL_CLASS}>ASR Model</label>
           <GlassButton
             type="button"
             size="sm"

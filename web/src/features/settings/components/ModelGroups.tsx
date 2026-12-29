@@ -1,10 +1,7 @@
 import { useState } from "react";
-import { ArrowDown, ArrowUp, ChevronDown, Plus, Search, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import type { ConfigView, ModelCandidateConfig, ModelInfo } from "@/client/types";
-import {
-  Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput,
-  ComboboxLabel, ComboboxList, ComboboxTrigger,
-} from "@ui-sdk/react/combobox";
+import { SearchableSelect } from "@/components/liquid-glass/searchable-select";
 import { ReasoningSelect } from "@/components/app/ReasoningSelect";
 import { GlassButton } from "@/components/liquid-glass";
 import { INNER_PANEL_CLASS, INPUT_CLASS, LABEL_CLASS, SECTION_CARD_CLASS } from "./settingsStyles";
@@ -24,36 +21,20 @@ function CandidateModel({ label, value, options, reserved, onChange }: {
     && !custom.startsWith("group:") && !reserved.has(custom);
   const items = allowCustom ? [custom] : matches;
 
-  return <Combobox<string> value={value || null} items={items} filter={false} autoHighlight
-    onQueryChange={(text, details) => setSearch(details.reason === "input-change" ? text : "")}
-    onOpenChange={open => { if (!open) setSearch(""); }}
-    onValueChange={next => { if (next !== value) onChange(next ?? ""); }}>
-    <div className="flex min-w-0 flex-col gap-2">
-      <ComboboxLabel className="flex items-center gap-2 text-sm font-medium text-foreground">
-        {label}
-        <span aria-hidden="true" className="text-xs tabular-nums text-muted-foreground">
-          {query ? matches.length + " / " : ""}{options.length}
-        </span>
-      </ComboboxLabel>
-      <div className="relative min-w-0">
-        <Search aria-hidden="true" className="pointer-events-none absolute left-4 top-4 size-4 text-muted-foreground" />
-        <ComboboxInput placeholder="Search provider or model…" title={value || undefined}
-          onFocus={e => e.currentTarget.select()}
-          className="h-12 w-full min-w-0 truncate rounded-full border border-border bg-background pl-10 pr-11 text-[15px] font-medium outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring" />
-        <ComboboxTrigger aria-label={"Show " + label} className="absolute inset-y-0 right-0 grid w-11 place-items-center rounded-full text-muted-foreground">
-          <ChevronDown aria-hidden="true" className="size-4" />
-        </ComboboxTrigger>
-      </div>
-    </div>
-    <ComboboxContent sideOffset={6} collisionPadding={10}
-      className="z-50 w-[var(--anchor-width)] max-w-[calc(100vw-20px)] rounded-2xl border border-border bg-popover p-1.5 text-popover-foreground shadow-xl">
-      {allowCustom && <div className="px-3 py-2 text-xs text-muted-foreground">Use custom model ID</div>}
-      <ComboboxEmpty className="px-3 py-2 text-sm text-muted-foreground empty:hidden">
-        {reserved.has(custom) ? "Already in this group." : "No matches. Enter a custom provider/model ID."}
-      </ComboboxEmpty>
-      <ComboboxList className="max-h-[min(20rem,40dvh)] overflow-y-auto overscroll-contain rounded-xl outline-none [&_[role=option]]:cursor-pointer [&_[role=option]]:rounded-xl [&_[role=option]]:px-3 [&_[role=option]]:py-2 [&_[role=option]]:text-sm [&_[role=option]]:[overflow-wrap:anywhere] [&_[data-highlighted]]:bg-accent [&_[data-selected]]:font-semibold" />
-    </ComboboxContent>
-  </Combobox>;
+  return <SearchableSelect
+    searchPlaceholder="Search provider or model…"
+    label={label}
+    value={value || null}
+    selectedLabel={value}
+    options={items.map(id => ({ value: id, label: id }))}
+    count={matches.length}
+    total={options.length}
+    search={search}
+    onSearch={setSearch}
+    onSelect={next => { if (next !== value) onChange(next); }}
+    notice={allowCustom ? "Use custom model ID" : undefined}
+    noMatches={reserved.has(custom) ? "Already in this group." : "No matches. Enter a custom provider/model ID."}
+  />;
 }
 
 export function ModelGroups({ cfg, models, onChange }: {

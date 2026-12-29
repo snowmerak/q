@@ -29,6 +29,7 @@ interface ReasoningSelectProps {
 const DEFAULT_EFFORT_SENTINEL = "__q_default_effort__";
 
 export function ReasoningSelect({
+  id,
   label,
   modelId,
   models,
@@ -54,6 +55,7 @@ export function ReasoningSelect({
   return (
     <div className="min-w-0">
       <GlassSelect
+        id={id}
         label={label ?? <span className="sr-only">Reasoning effort</span>}
         options={selectOptions}
         value={value === "" ? DEFAULT_EFFORT_SENTINEL : value}

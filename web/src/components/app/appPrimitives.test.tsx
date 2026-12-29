@@ -96,24 +96,27 @@ describe("Phase 1 app primitives", () => {
       />,
     );
     expect(reasoningHtml).toContain("Default effort: medium");
+  });
 
-    const manyModels = Array.from({ length: 12 }, (_, idx) => ({
+  it("keeps search inside the picker for long model lists and counts unique choices", () => {
+    const manyModels = Array.from({ length: 620 }, (_, idx) => ({
       id: `openai/model-${idx}`,
-      label: `model-${idx}`,
+      label: `openai/model-${idx} · ctx 256000`,
     }));
-    const filterOrderHtml = renderToStaticMarkup(
+    const html = renderToStaticMarkup(
       <ModelSelect
         label="Chat Model Override"
         value="openai/model-0"
         onChange={() => {}}
-        options={manyModels}
+        options={[...manyModels, manyModels[0], { id: "" }]}
       />,
     );
-    const labelIndex = filterOrderHtml.indexOf("Chat Model Override");
-    const triggerIndex = filterOrderHtml.indexOf('role="combobox"');
-    const filterIndex = filterOrderHtml.indexOf("Filter models…");
-    expect(labelIndex).toBeGreaterThan(-1);
-    expect(triggerIndex).toBeGreaterThan(labelIndex);
-    expect(filterIndex).toBeGreaterThan(triggerIndex);
+    expect(html).toContain("Chat Model Override");
+    expect(html).toContain('role="combobox"');
+    expect(html).toContain('placeholder="Search provider or model…"');
+    expect(html).not.toContain("Filter models…");
+    expect(html).toContain(">620</span>");
+    expect(html).toContain('value="openai/model-0 · ctx 256000"');
+    expect(html).not.toContain("256000 (openai/model-0)");
   });
 });
