@@ -21,6 +21,7 @@ export type Step = {
 };
 type ContextWindow = { Used: number; Limit: number; Model: string };
 export type Status = {
+  Lines?: Message[];
   Window?: ContextWindow;
   Phase: string;
   Preview: string;
@@ -35,7 +36,7 @@ export type Status = {
   Busy: boolean;
   Prompt: Prompt | null;
 };
-export type Message = { Role: string; Text: string; Steps?: Step[] };
+export type Message = { Role: string; Text: string; Steps?: Step[]; Submitted?: boolean };
 export type Thread = {
   ID: string;
   Title: string;

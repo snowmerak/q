@@ -19,6 +19,8 @@ import (
 // Only host-owned fields are projected here. The original JSON is passed
 // unchanged to approval and execution, including nested MCP inputs.
 type toolArguments struct {
+	Content                                 string
+	NewContent                              string `json:"new_content"`
 	WorkID                                  string `json:"work_id"`
 	FactID                                  string `json:"fact_id"`
 	NextAction                              string `json:"next_action"`
@@ -70,12 +72,12 @@ func validateToolArguments(fn llm.FunctionDefinition, raw string) (toolArguments
 		return arg, fmt.Errorf("invalid %s arguments. Check field types", fn.Name)
 	}
 	switch fn.Name {
-	case "edit_file":
+	case "edit_file", "response_edit":
 		_, _, _, _, err := task.ParseEditAnchors(arg.StartAnchor, arg.EndAnchor)
 		return arg, err
-	case "read_file":
+	case "read_file", "response_read":
 		if arg.StartLine < 0 || arg.EndLine < 0 || arg.EndLine > 0 && arg.EndLine < arg.StartLine {
-			return arg, errors.New("read_file expects a 1-based range with end_line at or after start_line. Omit end_line to read to the end")
+			return arg, fmt.Errorf("%s expects a 1-based range with end_line at or after start_line. Omit end_line to read to the end", fn.Name)
 		}
 	case "search_files":
 		return arg, task.ValidateFileSearch(raw)

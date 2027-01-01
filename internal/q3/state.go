@@ -53,6 +53,8 @@ func (s *State) SetModels(a *Agent, m AgentModels) error {
 }
 
 type Session struct {
+	Draft          *responseDraft    `json:",omitempty"`
+	Submitted      bool              `json:",omitempty"`
 	Work           WorkMemory        `json:",omitzero"`
 	Calibration    promptCalibration `json:",omitzero"`
 	RetainedSkills []int             `json:",omitempty"`

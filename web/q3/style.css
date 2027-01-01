@@ -525,6 +525,11 @@ h1 {
   overflow-wrap: anywhere;
   word-break: keep-all;
 }
+.response-divider {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 0 0 18px;
+}
 .work-steps,
 .evidence,
 .trait-scope {

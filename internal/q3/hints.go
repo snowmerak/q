@@ -179,6 +179,16 @@ func (l *Loop) messagesFrom(from int) []llm.Message {
 func (l *Loop) historyWithHints(from int) []llm.Message {
 	s := l.Session
 	msgs := append([]llm.Message{{}}, s.History[from:]...)
+	// Closing an open task should not require reprocessing a book-length
+	// answer. Restore the full text for subsequent turns.
+	if s.Submitted {
+		for i := len(msgs) - 1; i > 0; i-- {
+			if s.IsSubmittedAnswer(from + i - 1) {
+				msgs[i].Content = "[Answer delivered. Close the task with task_complete alone.]"
+				break
+			}
+		}
+	}
 	// Older list_directory results were blank for both empty and fully
 	// filtered directories. Explain them only in the prompt, without re-reading.
 	var calls []llm.ToolCall

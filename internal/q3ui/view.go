@@ -25,6 +25,7 @@ type thread struct {
 }
 type line struct {
 	Role, Text string
+	Submitted  bool   `json:",omitempty"`
 	Steps      []step `json:",omitempty"`
 }
 type view struct {
@@ -124,7 +125,7 @@ func (s *Server) view(r request) view {
 				clear(indices)
 			}
 		}
-		for _, m := range session.History {
+		for at, m := range session.History {
 			if !titled && m.Role == llm.RoleUser && m.Content != "" {
 				t.Title, _ = memory.TruncateRunes(strings.TrimSpace(strings.SplitN(m.Content, "\n", 2)[0]), 80)
 				titled = true
@@ -146,7 +147,7 @@ func (s *Server) view(r request) view {
 				flush()
 			}
 			if (m.Role == llm.RoleAssistant || m.Role == llm.RoleUser) && m.Content != "" {
-				v.Messages = append(v.Messages, line{string(m.Role), m.Content, steps})
+				v.Messages = append(v.Messages, line{Role: string(m.Role), Text: m.Content, Steps: steps, Submitted: session.IsSubmittedAnswer(at)})
 				steps = nil
 				clear(indices)
 			}

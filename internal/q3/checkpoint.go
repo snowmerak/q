@@ -98,6 +98,9 @@ func (l *Loop) replay(end int, short bool) []llm.Message {
 	s := l.Session
 	d := s.Digest
 	msgs := l.historyWithHints(d.Through)[:1+end-d.Through]
+	if !l.ACP {
+		s.renderDraftReads(msgs, d.Through)
+	}
 	if short {
 		msgs[0] = l.system()
 	} else {
@@ -253,7 +256,7 @@ func (l *Loop) checkpointNotes(end, anchor int) string {
 			continue
 		}
 		name := names[m.ToolCallID]
-		if strings.HasPrefix(name, "memory_") {
+		if strings.HasPrefix(name, "memory_") || isResponseTool(name) {
 			continue
 		}
 		switch name {

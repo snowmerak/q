@@ -32,7 +32,8 @@ func lineHash(content string, lineNum int) string {
 	return string([]byte{lineAnchorAlphabet[sum%16], lineAnchorAlphabet[(sum/16)%16]})
 }
 
-func formatLineAnchors(lines []string, startLine int) string {
+// FormatLineAnchors uses the same line numbering for files and response drafts.
+func FormatLineAnchors(lines []string, startLine int) string {
 	var b strings.Builder
 	for i, line := range lines {
 		if i > 0 {
@@ -249,7 +250,7 @@ func registerFileTools(r *Registry) {
 			if end < start {
 				return ToolOutput{Content: "end_line < start_line", IsError: true}, nil
 			}
-			return ToolOutput{Content: formatLineAnchors(lines[start-1:end], start)}, nil
+			return ToolOutput{Content: FormatLineAnchors(lines[start-1:end], start)}, nil
 		},
 	})
 
@@ -298,14 +299,8 @@ func registerFileTools(r *Registry) {
 				return ToolOutput{Content: err.Error(), IsError: true}, nil
 			}
 			lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
-			if endLine > len(lines) {
-				return ToolOutput{Content: fmt.Sprintf("anchor line %d out of range (%d lines)", endLine, len(lines)), IsError: true}, nil
-			}
-			if got := lineHash(lines[startLine-1], startLine); got != startHash {
-				return ToolOutput{Content: fmt.Sprintf("stale start_anchor %d#%s (current %d#%s); re-read file", startLine, startHash, startLine, got), IsError: true}, nil
-			}
-			if got := lineHash(lines[endLine-1], endLine); got != endHash {
-				return ToolOutput{Content: fmt.Sprintf("stale end_anchor %d#%s (current %d#%s); re-read file", endLine, endHash, endLine, got), IsError: true}, nil
+			if err := checkAnchors(lines, startLine, startHash, endLine, endHash, "file"); err != nil {
+				return ToolOutput{Content: err.Error(), IsError: true}, nil
 			}
 
 			replacementLines := strings.Split(strings.ReplaceAll(*args.NewContent, "\r\n", "\n"), "\n")
@@ -594,6 +589,28 @@ func registerFileTools(r *Registry) {
 			return ToolOutput{Content: "Removed " + args.Path}, nil
 		},
 	})
+}
+
+func checkAnchors(lines []string, start int, startHash string, end int, endHash, source string) error {
+	if end > len(lines) {
+		return fmt.Errorf("anchor line %d out of range (%d lines)", end, len(lines))
+	}
+	if got := lineHash(lines[start-1], start); got != startHash {
+		return fmt.Errorf("stale start_anchor %d#%s (current %d#%s); re-read %s", start, startHash, start, got, source)
+	}
+	if got := lineHash(lines[end-1], end); got != endHash {
+		return fmt.Errorf("stale end_anchor %d#%s (current %d#%s); re-read %s", end, endHash, end, got, source)
+	}
+	return nil
+}
+
+// DraftRange verifies both endpoints against the current draft.
+func DraftRange(lines []string, first, last string) (int, int, error) {
+	start, a, end, b, err := ParseEditAnchors(first, last)
+	if err != nil {
+		return 0, 0, err
+	}
+	return start, end, checkAnchors(lines, start, a, end, b, "draft with response_read")
 }
 
 // ParseEditAnchors checks syntax only. Verify hashes against the file at execution.

@@ -51,7 +51,7 @@ const summarizePrompt = "Update a compact conversation checkpoint in the user's 
 func (l *Loop) prefixSummary(end, cover int, instruction string) (llm.ChatRequest, int, bool) {
 	s := l.Session
 	p := s.Prompt
-	if l.ACP || p == nil || s.Window.Model != l.Model || s.Window.Used == 0 || s.Executing != "" {
+	if l.ACP || s.Draft != nil || p == nil || s.Window.Model != l.Model || s.Window.Used == 0 || s.Executing != "" {
 		return llm.ChatRequest{}, 0, false
 	}
 	tools := l.definitions()
@@ -184,7 +184,7 @@ func (l *Loop) summarize(ctx context.Context, end, anchor, cover int, stat *Comp
 		switch m.Role {
 		case llm.RoleTool:
 			name := byIndex[i]
-			if name == "" || name == "task_start" || name == "task_complete" || strings.HasPrefix(name, "memory_") {
+			if name == "" || name == "task_start" || name == "task_complete" || isResponseTool(name) || strings.HasPrefix(name, "memory_") {
 				continue
 			}
 			line = toolOutcome(name, m.Content)
@@ -258,7 +258,7 @@ func addFittingMemo(msgs []llm.Message, memo string, budget int) {
 
 const completionNudge = `Q3 task reminder: task_start is still open. Your last message was already shown to the user.
 If the work is done and you already answered, call task_complete alone now with outcome, a brief internal summary and reply="". Do not repeat the answer or repeat completed work.
-If more work is needed, continue it using tools. When finished, include any outstanding answer in task_complete.reply.`
+If more work is needed, continue it using tools. When finished, submit any outstanding answer with response_submit before task_complete.`
 
 func standaloneText(m llm.Message) bool {
 	return m.Role == llm.RoleAssistant && m.Phase != "commentary" && len(m.ToolCalls) == 0 && strings.TrimSpace(m.Content) != ""

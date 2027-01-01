@@ -55,11 +55,17 @@ func (l *Loop) fields() promptFields {
 	for _, m := range l.guidance {
 		guidance = append(guidance, clip(m.Content, l.chatWindow()/4/len(l.guidance)))
 	}
+	var draft *draftReceipt
+	if d := l.Session.Draft; d != nil && !l.ACP {
+		draft = &draftReceipt{Revision: d.Revision, Lines: strings.Count(d.Text, "\n") + 1}
+	}
 	return promptFields{
-		"profile":          promptJSON(l.Agent.Profile(Scope(l.Session.Project))),
-		"traits":           promptJSON(l.traits()),
-		"project_guidance": promptJSON(guidance),
-		"active_task":      promptJSON(l.Session.Objective),
+		"response_draft":     promptJSON(draft),
+		"response_submitted": promptJSON(l.Session.Submitted),
+		"profile":            promptJSON(l.Agent.Profile(Scope(l.Session.Project))),
+		"traits":             promptJSON(l.traits()),
+		"project_guidance":   promptJSON(guidance),
+		"active_task":        promptJSON(l.Session.Objective),
 	}
 }
 
@@ -68,7 +74,7 @@ func (l *Loop) systemWith(fields promptFields) llm.Message {
 	if l.ACP {
 		text = "You are chatting through ACP. Q3 host tools are unavailable. Never claim to have called them. Follow the user’s language and current profile."
 	} else {
-		text += "\nContinue the active_task until finished, then call task_complete alone with your final reply. An empty active_task means no task is open."
+		text += "\nAn empty active_task means no task is open. When response_submitted is true, only call task_complete to close the open task."
 	}
 	if l.Session.Project != "" {
 		text += "\nWorking directory: " + l.Session.Project

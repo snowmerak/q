@@ -105,6 +105,7 @@ func (l *Loop) closeSegment(s *Session, reason string) {
 // skill hints, rejected completions and cancelled requests are not evidence.
 func (l *Loop) finishTurn(user string) {
 	s := l.Session
+	s.Draft, s.Submitted = nil, false
 	s.Pending = false
 	user = s.userEvidence(user)
 	s.Clarifications = nil

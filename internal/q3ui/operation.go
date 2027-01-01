@@ -21,6 +21,7 @@ type prompt struct {
 }
 
 type status struct {
+	Lines                                            []line    `json:",omitempty"`
 	Window                                           q3.Window `json:",omitzero"`
 	Phase, Preview                                   string
 	Steps                                            []step
@@ -169,6 +170,7 @@ func (s *Server) start(r request) (any, error) {
 			err = loadErr
 		}
 		s.status.Busy = false
+		s.status.Lines = nil
 		s.status.Window = q3.Window{}
 		s.status.Phase, s.status.Preview, s.status.Steps = "", "", nil
 		s.status.Prompt = nil
@@ -192,6 +194,9 @@ func (s *Server) progress(phase, value string) {
 	defer s.mu.Unlock()
 	st := &s.status
 	switch phase {
+	case "plain", "submitted":
+		st.Lines = append(st.Lines, line{Role: "assistant", Text: value, Steps: st.Steps, Submitted: phase == "submitted"})
+		st.Preview, st.Steps = "", nil
 	case "index":
 		st.Phase = phase
 	case "preview":

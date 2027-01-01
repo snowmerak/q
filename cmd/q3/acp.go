@@ -250,7 +250,18 @@ func acpPrompt(ctx context.Context, wire *acpOutput, replies <-chan rpcInput, l 
 	defer closeTools()
 	l.Output = io.Discard
 	previous := ""
+	hasPlain := false
 	l.Progress = func(phase, value string) {
+		if phase == "plain" {
+			hasPlain = true
+		}
+		if phase == "submitted" {
+			if hasPlain {
+				value = "\n\n---\n\n" + value
+			}
+			wire.update(s.ID, "agent_message_chunk", value)
+			return
+		}
 		if phase == "generate" {
 			previous = ""
 		}

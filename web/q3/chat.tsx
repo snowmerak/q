@@ -111,6 +111,11 @@ const Answer = memo(function Answer({ text }: { text: string }) {
 });
 
 const toolLabels: Record<string, string> = {
+  response_write: "응답 초안 작성",
+  response_append: "응답 이어 쓰기",
+  response_read: "응답 초안 확인",
+  response_edit: "응답 초안 수정",
+  response_submit: "응답 제출",
   remember: "기억 저장",
   memory_set_active_work: "작업 기록",
   memory_complete_work: "작업 결과 기록",
@@ -227,7 +232,14 @@ export function Chat({ view, scope, status, alias, locked, act }: ChatProps) {
   const lines = [...(view.Messages ?? [])];
   if (working) {
     if (status.Text) lines.push({ Role: "user", Text: status.Text });
-    const previous = lines.at(-1)?.Role === "tool" ? lines.pop() : undefined;
+    let previous = lines.at(-1)?.Role === "tool" ? lines.pop() : undefined;
+    for (const line of status.Lines ?? []) {
+      lines.push(previous ? {
+        ...line,
+        Steps: [...(previous.Steps ?? []), ...(line.Steps ?? [])],
+      } : line);
+      previous = undefined;
+    }
     if (previous || status.Steps?.length || status.Preview) {
       lines.push({
         Role: "assistant",
@@ -239,7 +251,7 @@ export function Chat({ view, scope, status, alias, locked, act }: ChatProps) {
   useEffect(() => {
     const el = scroll.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [view, working, status?.Preview, status?.Steps?.length, status?.Phase]);
+  }, [view, working, status?.Preview, status?.Steps?.length, status?.Phase, status?.Lines?.length]);
   return (
     <div
       className="scroll"
@@ -258,6 +270,9 @@ export function Chat({ view, scope, status, alias, locked, act }: ChatProps) {
           ) : (
             <article key={i}>
               <Steps steps={m.Steps} scope={scope} />
+              {m.Submitted && lines[i - 1]?.Role === "assistant" && (
+                <hr className="response-divider" aria-label="제출한 답변" />
+              )}
               {m.Text && (
                 <>
                   <strong className="by">
