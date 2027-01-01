@@ -28,12 +28,14 @@ func TestCLI(t *testing.T) {
 	replies := []llm.Message{
 		call("remember", `{"key":"name","value":"루나","quote":"넌 루나","basis":"explicit"}`),
 		{Content: "안녕"},
+		call("response_submit", `{}`),
 		call("task_start", `{"objective":"read"}`),
 		{Content: "확인할게"},
 		call("read_file", `{"path":"hello.txt"}`),
 		call("write_file", `{"path":"hello.txt","content":"changed"}`),
 		call("task_complete", `{"outcome":"succeeded","summary":"read","reply":"읽었어"}`),
 		{Content: "새 대화"},
+		call("response_submit", `{}`),
 		{Content: "[]"}, {Content: "[]"},
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -88,7 +90,7 @@ func TestCLI(t *testing.T) {
 	if result := exec("values", "-agent", "hidden-label"); strings.TrimSpace(result) != "[]" {
 		t.Fatal(result)
 	}
-	for _, req := range requests[8:] {
+	for _, req := range requests[10:] {
 		if len(req.Tools) > 0 || len(req.Messages) != 2 || strings.Contains(req.Messages[1].Content, "original-text") {
 			t.Fatal("review exposed tools or raw results")
 		}
@@ -97,13 +99,13 @@ func TestCLI(t *testing.T) {
 	if bytes.Contains(b, []byte("hidden-label")) || bytes.Contains(b, []byte("second-label")) {
 		t.Fatal("alias leaked")
 	}
-	if len(requests) != len(replies) || !strings.Contains(requests[2].Messages[0].Content, "루나") || strings.Contains(requests[7].Messages[0].Content, "루나") {
+	if len(requests) != len(replies) || !strings.Contains(requests[3].Messages[0].Content, "루나") || strings.Contains(requests[8].Messages[0].Content, "루나") {
 		t.Fatal("profile scope")
 	}
-	if !strings.Contains(requests[5].Messages[len(requests[5].Messages)-1].Content, "original-text") {
+	if !strings.Contains(requests[6].Messages[len(requests[6].Messages)-1].Content, "original-text") {
 		t.Fatal("file read was not returned")
 	}
-	if !strings.Contains(requests[6].Messages[len(requests[6].Messages)-1].Content, "denied") {
+	if !strings.Contains(requests[7].Messages[len(requests[7].Messages)-1].Content, "denied") {
 		t.Fatal("write not denied")
 	}
 	data, err := os.ReadFile(filepath.Join(project, "hello.txt"))

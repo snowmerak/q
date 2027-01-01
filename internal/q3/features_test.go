@@ -30,7 +30,8 @@ func TestUsageCompactRecover(t *testing.T) {
 	if err := l.Turn(t.Context(), "a"); err != nil {
 		t.Fatal(err)
 	}
-	if len(s.Usage) != 1 || s.Usage[0].Failed != 1 || s.Usage[0].Calls != 2 || s.Usage[0].Reported != 1 || s.Window.Used <= 0 {
+	// Initial empty reply, successful retry, then the plain-answer reminder.
+	if len(s.Usage) != 1 || s.Usage[0].Failed != 1 || s.Usage[0].Calls != 3 || s.Usage[0].Reported != 2 || s.Window.Used <= 0 {
 		t.Fatal(s.Usage)
 	}
 	if err := l.Turn(t.Context(), "b"); err != nil {
@@ -39,7 +40,7 @@ func TestUsageCompactRecover(t *testing.T) {
 	if err := l.Compact(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if s.Digest.Through != 2 || len(s.History) != 4 || s.Usage[1].Kind != "compact" || a.Usage[0].Total != 22 {
+	if s.Digest.Through != 2 || len(s.History) != 4 || s.Usage[1].Kind != "compact" || a.Usage[0].Total != 44 {
 		t.Fatal(s.Digest, s.Usage)
 	}
 	s.Pending = true

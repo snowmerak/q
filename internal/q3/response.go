@@ -1,6 +1,7 @@
 package q3
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,13 +31,42 @@ func responseTools() []llm.Tool {
 	appendText := tool("response_append", "Append exact text to the draft. Include any needed leading newline.", "content")
 	read := tool("response_read", "Read current draft lines with LINE#HASH anchors. Optional inclusive 1-based range.")
 	edit := tool("response_edit", "Replace draft lines using current response_read anchors. end_anchor defaults to start_anchor.", "start_anchor", "new_content")
-	submit := tool("response_submit", "Call alone. Submit the draft with {}, or supply content for a direct final answer instead. If a task is open, close it with task_complete next.")
+	submit := tool("response_submit", "Call alone. Use content for a direct answer. {} publishes the draft or, without a draft, confirms your immediately preceding plain answer. Close any open task with task_complete next.")
 	for _, key := range []string{"start_line", "end_line"} {
 		read.Function.Parameters["properties"].(object)[key] = object{"type": "integer", "minimum": 1}
 	}
 	edit.Function.Parameters["properties"].(object)["end_anchor"] = object{"type": "string"}
 	submit.Function.Parameters["properties"].(object)["content"] = object{"type": "string"}
 	return []llm.Tool{write, appendText, read, edit, submit}
+}
+
+const plainNudge = `Q3 response reminder (not user input): Your plain answer is already visible. Call response_submit alone now. With no draft, use {} to confirm that answer. If a private draft exists, {} publishes it instead. Only supply content for a necessary correction. Do not repeat the answer in plain text or perform other work.`
+
+// Give a plain-only model one chance to submit. Keep the prefix and tool
+// definitions stable for cache reuse, but never dispatch unrelated calls.
+func (l *Loop) confirmPlain(ctx context.Context, req llm.ChatRequest, plain llm.Message) (llm.ToolCall, bool) {
+	if l.ACP || !standaloneText(plain) {
+		return llm.ToolCall{}, false
+	}
+	l.report("confirm", "")
+	req.Messages = append(slices.Clip(req.Messages), plain, llm.Message{Role: llm.RoleUser, Content: plainNudge})
+	// Only a valid submission may publish more text, including during streaming.
+	quiet := *l
+	if l.Progress != nil {
+		quiet.Progress = func(string, string) {}
+	}
+	reply, err := quiet.complete(ctx, req)
+	if err != nil || ctx.Err() != nil || len(reply.ToolCalls) != 1 || reply.ToolCalls[0].Function.Name != "response_submit" {
+		return llm.ToolCall{}, false
+	}
+	call := reply.ToolCalls[0]
+	for _, def := range req.Tools {
+		if def.Function.Name == call.Function.Name {
+			args, err := validateToolArguments(def.Function, call.Function.Arguments)
+			return call, err == nil && (args.Content == "" || strings.TrimSpace(args.Content) != "")
+		}
+	}
+	return llm.ToolCall{}, false
 }
 
 func isResponseTool(name string) bool {
@@ -73,6 +103,9 @@ func (s *Session) respond(name string, a toolArguments, alone bool) (string, err
 		text := a.Content
 		if text == "" && d != nil {
 			text = d.Text
+		}
+		if n := len(s.History); text == "" && d == nil && n >= 2 && standaloneText(s.History[n-2]) {
+			text = s.History[n-2].Content
 		}
 		if strings.TrimSpace(text) == "" {
 			return "", errors.New("response_submit requires nonempty content or a draft from response_write")

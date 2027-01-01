@@ -68,7 +68,7 @@ func TestRememberCorrectsInvalidKeysBeforeApproval(t *testing.T) {
 			if err := l.Turn(t.Context(), user); err != nil {
 				t.Fatal(err)
 			}
-			if len(c.requests) != 5 || approvals != 1 || len(l.Agent.Facts) != 1 || l.Agent.Profile("general")["preference"] != "한 줄씩 교정" {
+			if len(c.requests) != 6 || approvals != 1 || len(l.Agent.Facts) != 1 || l.Agent.Profile("general")["preference"] != "한 줄씩 교정" {
 				t.Fatal(approvals, l.Agent.Facts)
 			}
 			for i := 1; i <= 3; i++ {

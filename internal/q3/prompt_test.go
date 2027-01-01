@@ -55,7 +55,7 @@ func TestStablePromptAcrossTasksAndReload(t *testing.T) {
 	if err := l.Turn(t.Context(), "hello"); err != nil {
 		t.Fatal(err)
 	}
-	if len(client.requests) != 5 {
+	if len(client.requests) != 6 {
 		t.Fatal(len(client.requests))
 	}
 	for i, r := range client.requests[1:] {
@@ -135,7 +135,11 @@ func TestPromptRecallAndNativeReplayIsolation(t *testing.T) {
 func TestPrefixSummaryAndDetachedRetry(t *testing.T) {
 	l := testLoop(t)
 	l.Model = "mock/model"
-	c := &promptClient{script: script{{Content: "first reply"}, {Content: "second reply"}, calls("read_file", "{}"), {Content: "memo"}}}
+	c := &promptClient{script: script{
+		{Content: "first reply"}, {Content: "first reply"},
+		{Content: "second reply"}, {Content: "second reply"},
+		calls("read_file", "{}"), {Content: "memo"},
+	}}
 	l.Client = c
 	for _, input := range []string{"first", "keep latest"} {
 		if err := l.Turn(t.Context(), input); err != nil {
@@ -145,11 +149,12 @@ func TestPrefixSummaryAndDetachedRetry(t *testing.T) {
 	if err := l.Compact(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if len(c.requests) != 4 || l.Session.Digest.Text != "memo" {
+	if len(c.requests) != 6 || l.Session.Digest.Text != "memo" {
 		t.Fatalf("bad fallback %d %+v", len(c.requests), l.Session.Digest)
 	}
-	checkPrefix(t, c.requests[0], c.requests[2])
-	if strings.Contains(string(promptJSON(c.requests[2].Messages)), "keep latest") || c.requests[3].ConversationID == c.requests[2].ConversationID || len(c.requests[3].Tools) != 0 {
+	summary, retry := c.requests[4], c.requests[5]
+	checkPrefix(t, c.requests[0], summary)
+	if strings.Contains(string(promptJSON(summary.Messages)), "keep latest") || retry.ConversationID == summary.ConversationID || len(retry.Tools) != 0 {
 		t.Fatal("wrong summary input or fallback affinity")
 	}
 }

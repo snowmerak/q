@@ -24,7 +24,7 @@ func TestStatisticsSharesOnlyCounters(t *testing.T) {
 	until(t, s, func(st status) bool { return !st.Busy })
 	result := run(t, s, request{Action: "statistics"}).(data)
 	agents := result["Agents"].([]agentUsage)
-	if len(agents) != 2 || agents[0].ID != a || agents[0].Usage[0].Calls != 1 || len(agents[0].Traffic.Daily) != 1 || len(agents[1].Usage) != 0 {
+	if len(agents) != 2 || agents[0].ID != a || agents[0].Usage[0].Calls != 2 || len(agents[0].Traffic.Daily) != 1 || len(agents[1].Usage) != 0 {
 		t.Fatal(agents)
 	}
 	raw, err := json.Marshal(result)
@@ -118,7 +118,11 @@ func TestAgentModels(t *testing.T) {
 		recorder.models = nil
 		run(t, s, request{Action: action, Agent: id, Text: "hello", Model: override})
 		until(t, s, func(st status) bool { return !st.Busy })
-		if len(recorder.models) != 1 || recorder.models[0] != want {
+		calls := 1
+		if action == "send" {
+			calls++ // Plain reply followed by a submission reminder.
+		}
+		if len(recorder.models) != calls || recorder.models[0] != want || recorder.models[calls-1] != want {
 			t.Fatalf("%s %s: got %v, want %s", id, action, recorder.models, want)
 		}
 	}
@@ -137,7 +141,11 @@ func TestAgentModels(t *testing.T) {
 	check(a, "send", "", "new/global")
 }
 
-func (r *replies) Chat(ctx context.Context, _ llm.ChatRequest) (*llm.ChatResponse, error) {
+func (r *replies) Chat(ctx context.Context, req llm.ChatRequest) (*llm.ChatResponse, error) {
+	if n := len(req.Messages); n > 0 && strings.HasPrefix(req.Messages[n-1].Content, "Q3 response reminder") {
+		// Legacy fixtures script one final answer per turn.
+		return &llm.ChatResponse{Choices: []llm.Choice{{Message: llm.Message{Content: "ignored"}}}}, nil
+	}
 	if len(*r) == 0 {
 		<-ctx.Done()
 		return nil, ctx.Err()

@@ -359,18 +359,20 @@ export function Chat({ view, scope, status, alias, locked, act }: ChatProps) {
               <Sparkle />
             </span>
             {status.Prompt
-              ? "답변을 기다리고 있어요"
-              : status.Phase === "compact"
-                ? "이전 대화를 요약하고 있어요"
-                : status.Phase === "recall"
-                  ? "관련 기억과 스킬을 찾고 있어요"
-                  : status.Phase === "tool"
-                    ? "작업 중이에요"
-                    : status.Phase === "index"
-                      ? "대화를 색인하고 있어요"
-                      : status.Preview
-                        ? "답변을 작성하고 있어요"
-                        : "답변을 준비하고 있어요"}
+              ? "승인을 기다리고 있어요"
+              : status.Phase === "confirm"
+                ? "답변 제출을 확인하고 있어요"
+                : status.Phase === "compact"
+                  ? "이전 대화를 요약하고 있어요"
+                  : status.Phase === "recall"
+                    ? "관련 기억과 스킬을 찾고 있어요"
+                    : status.Phase === "tool"
+                      ? "작업 중이에요"
+                      : status.Phase === "index"
+                        ? "대화를 색인하고 있어요"
+                        : status.Preview
+                          ? "답변을 작성하고 있어요"
+                          : "답변을 준비하고 있어요"}
             <span className="dots" />
           </div>
         )}

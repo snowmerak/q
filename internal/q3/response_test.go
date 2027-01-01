@@ -93,6 +93,95 @@ func TestDirectSubmitAndLegacyPlain(t *testing.T) {
 	}
 }
 
+func TestPlainResponseReminder(t *testing.T) {
+	const plain = "먼저 답했어요."
+	for _, tt := range []struct {
+		name       string
+		follow     llm.Message
+		submitted  bool
+		correction string
+	}{
+		{"confirm", calls("response_submit", "{}"), true, ""},
+		{"same", calls("response_submit", `{"content":"먼저 답했어요."}`), true, ""},
+		{"correct", calls("response_submit", `{"content":"정정합니다."}`), true, "정정합니다.\n"},
+		{"plain again", llm.Message{Content: "ignore this"}, false, ""},
+		{"wrong tool", calls("task_start", `{"objective":"ignore this"}`), false, ""},
+		{"blank", calls("response_submit", `{"content":"  "}`), false, ""},
+		{"empty", llm.Message{}, false, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			l := testLoop(t)
+			l.Model = "mock/chat"
+			var out bytes.Buffer
+			l.Output = &out
+			c := &promptClient{script: script{{Content: plain}, tt.follow}}
+			l.Client = c
+			l.Progress = func(phase, value string) {
+				if phase == "confirm" && out.String() != plain+"\n" {
+					t.Fatal("plain answer was delayed")
+				}
+				if value == "ignore this" {
+					t.Fatal("reminder output leaked into preview")
+				}
+			}
+			if err := l.Turn(t.Context(), "hi"); err != nil {
+				t.Fatal(err)
+			}
+			if len(c.requests) != 2 || out.String() != plain+"\n"+tt.correction || l.Session.Pending || l.Session.Objective != "" {
+				t.Fatal(len(c.requests), out.String())
+			}
+			checkPrefix(t, c.requests[0], c.requests[1])
+			m := c.requests[1].Messages
+			if m[len(m)-1].Content != plainNudge || m[len(m)-2].Content != plain {
+				t.Fatal("missing reminder")
+			}
+			h := l.Session.History
+			if (len(h) >= 4 && h[3].Content == submittedReceipt) != tt.submitted {
+				t.Fatalf("unexpected submission: %+v", h)
+			}
+			if strings.Contains(string(promptJSON(l.Agent)), plainNudge) {
+				t.Fatal("host instructions became evidence")
+			}
+		})
+	}
+}
+
+func TestPlainResponseReminderExcludesACPAndDirectSubmission(t *testing.T) {
+	for _, acp := range []bool{true, false} {
+		l := testLoop(t)
+		l.ACP = acp
+		m := calls("response_submit", `{"content":"ok"}`)
+		if acp {
+			m = llm.Message{Content: "ok"}
+		}
+		c := &promptClient{script: script{m}}
+		l.Client = c
+		if err := l.Turn(t.Context(), "hi"); err != nil || len(c.requests) != 1 {
+			t.Fatal(err, len(c.requests))
+		}
+	}
+}
+
+func TestPlainResponseDuringTask(t *testing.T) {
+	l := testLoop(t)
+	c := &promptClient{script: script{
+		calls("task_start", `{"objective":"check"}`),
+		{Content: "checked"},
+		calls("response_submit", "{}"),
+		calls("task_complete", `{"outcome":"succeeded","summary":"verified"}`),
+	}}
+	l.Client = c
+	var out bytes.Buffer
+	l.Output = &out
+	if err := l.Turn(t.Context(), "check"); err != nil || len(c.requests) != 4 || out.String() != "checked\n" || l.Session.Pending {
+		t.Fatal(err, out.String())
+	}
+	m := c.requests[2].Messages
+	if m[len(m)-1].Content != completionNudge || !strings.Contains(completionNudge, "response_submit") {
+		t.Fatal("missing task reminder")
+	}
+}
+
 func TestDraftCancellationAndCompaction(t *testing.T) {
 	l := testLoop(t)
 	l.Model = "test/chat"

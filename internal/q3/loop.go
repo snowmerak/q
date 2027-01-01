@@ -430,8 +430,16 @@ func (l *Loop) Turn(ctx context.Context, input string) (retErr error) {
 			}
 		}
 		if len(msg.ToolCalls) == 0 && s.Objective == "" {
-			l.finishTurn(user)
-			return l.State.Save()
+			call, ok := l.confirmPlain(ctx, req, msg)
+			if !ok {
+				l.finishTurn(user)
+				return l.State.Save()
+			}
+			if call.ID == "" {
+				call.ID = uuid.NewString()
+			}
+			msg = llm.Message{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{call}}
+			l.record(responseTranscript(msg))
 		}
 		if l.newRules(msg.ToolCalls) {
 			for _, c := range msg.ToolCalls {

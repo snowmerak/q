@@ -257,8 +257,8 @@ func addFittingMemo(msgs []llm.Message, memo string, budget int) {
 }
 
 const completionNudge = `Q3 task reminder: task_start is still open. Your last message was already shown to the user.
-If the work is done and you already answered, call task_complete alone now with outcome, a brief internal summary and reply="". Do not repeat the answer or repeat completed work.
-If more work is needed, continue it using tools. When finished, submit any outstanding answer with response_submit before task_complete.`
+If work remains, continue it using tools. Otherwise call response_submit alone before task_complete. With no private draft, {} confirms the plain answer without displaying it twice. With a draft, {} publishes the draft. Use content for a corrected answer.
+If already submitted, call task_complete alone with outcome and a brief internal summary. Do not repeat the answer or completed work.`
 
 func standaloneText(m llm.Message) bool {
 	return m.Role == llm.RoleAssistant && m.Phase != "commentary" && len(m.ToolCalls) == 0 && strings.TrimSpace(m.Content) != ""
