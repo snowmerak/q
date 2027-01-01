@@ -2,6 +2,7 @@ package q3
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,57 @@ import (
 	llm "github.com/snowmerak/q/v3/pkg/llm"
 	"github.com/snowmerak/q/v3/pkg/task"
 )
+
+func TestLongTurnRunsUntilClosedOrCancelled(t *testing.T) {
+	for _, stop := range []bool{false, true} {
+		t.Run(fmt.Sprintf("cancel=%t", stop), func(t *testing.T) {
+			l := testLoop(t)
+			l.Session.Project = t.TempDir()
+			l.ChatWindow = 131072
+			release, err := l.AttachTools(t.Context(), config.Default(), nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer release()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			reads := 0
+			l.Approve = func(name, _ string) (bool, error) {
+				if name != "list_directory" {
+					t.Fatalf("unexpected tool %q", name)
+				}
+				reads++
+				return true, nil
+			}
+			l.Progress = func(phase, _ string) {
+				if stop && phase == "done" && reads == 50 {
+					cancel()
+				}
+			}
+			replies := script{calls("task_start", `{"objective":"inspect"}`)}
+			for i := range 121 {
+				call := calls("list_directory", `{"path":"."}`)
+				call.ToolCalls[0].ID = fmt.Sprintf("read-%d", i)
+				replies = append(replies, call)
+			}
+			replies = append(replies, calls("task_complete", `{"outcome":"succeeded","summary":"checked","reply":"done"}`))
+			l.Client = &replies
+			err = l.Turn(ctx, "inspect the project")
+			if stop {
+				if !errors.Is(err, context.Canceled) || reads != 50 || !l.Session.Pending || l.Session.Objective != "inspect" {
+					t.Fatalf("lost cancellation or open task after %d reads: %v", reads, err)
+				}
+				err = l.Turn(t.Context(), "")
+			}
+			if err != nil || reads != 121 || len(replies) != 0 || l.Session.Pending || l.Session.Objective != "" || l.Session.LastOutcome != "succeeded" {
+				t.Fatalf("turn stopped after %d reads: %v", reads, err)
+			}
+			if len(l.Session.TurnIDs) != 1 || l.Session.Usage[0].Calls != 123 {
+				t.Fatal("unexpected extra turn or model replay")
+			}
+		})
+	}
+}
 
 type testMCPArgs struct {
 	ID int `json:"id"`

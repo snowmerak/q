@@ -323,8 +323,8 @@ func (l *Loop) Turn(ctx context.Context, input string) (retErr error) {
 	if s.Executing != "" {
 		return fmt.Errorf("interrupted during %s; verify effects and cancel pending turn before continuing", s.Executing)
 	}
-	// A limit pauses rather than acknowledging unfinished work.
-	for range 48 {
+	// Keep the turn open until the task closes, the caller stops it, or an error interrupts it.
+	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -439,7 +439,6 @@ func (l *Loop) Turn(ctx context.Context, input string) (retErr error) {
 			return nil
 		}
 	}
-	return errors.New("turn paused after 48 model calls; resume or cancel")
 }
 
 // A text-only model response can precede the required closing call.
