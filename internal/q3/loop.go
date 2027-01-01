@@ -62,7 +62,7 @@ func tool(name, description string, keys ...string) llm.Tool {
 func (l *Loop) definitions() []llm.Tool {
 	out := []llm.Tool{
 		tool("task_start", "Open the work boundary once for the entire objective.", "objective"),
-		tool("task_complete", "Close the active task alone. outcome: succeeded or blocked. summary: internal verification or blocker. reply: complete answer to the user in their preferred tone, including any requested deliverable.", "outcome", "summary", "reply"),
+		tool("task_complete", "Close the active task alone. outcome: succeeded or blocked. summary: internal verification or blocker. reply: complete answer in the user's preferred tone including any deliverable, or an empty string only if your immediately preceding message already delivered it.", "outcome", "summary", "reply"),
 		tool("remember", "key: name (your name), address (user), style, relationship, preference. quote verbatim from current user. basis: explicit or inferred. Names require explicit evidence.", "key", "value", "quote", "basis"),
 		tool("ask_to_user", "Ask the user a question and wait.", "question"),
 	}
@@ -170,7 +170,12 @@ func (l *Loop) invoke(ctx context.Context, c llm.ToolCall, user string, alone bo
 			return "", errors.New("complete only an open task, alone, with outcome and summary")
 		}
 		if strings.TrimSpace(arg.Reply) == "" {
-			return "", errors.New("task_complete requires a user-facing reply in the preferred tone")
+			// The current tool call is already the last history entry.
+			n := len(s.History)
+			if n < 2 || !standaloneText(s.History[n-2]) {
+				return "", errors.New("task_complete requires a user-facing reply in the preferred tone")
+			}
+			arg.Reply = s.History[n-2].Content
 		}
 		s.Objective = ""
 		s.LastOutcome = arg.Outcome

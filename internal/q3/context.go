@@ -107,6 +107,14 @@ func addMemo(msgs []llm.Message, memo string) {
 	}
 }
 
+const completionNudge = `Q3 task reminder: task_start is still open. Your last message was already shown to the user.
+If the work is done and you already answered, call task_complete alone now with outcome, a brief internal summary and reply="". Do not repeat the answer or repeat completed work.
+If more work is needed, continue it using tools. When finished, include any outstanding answer in task_complete.reply.`
+
+func standaloneText(m llm.Message) bool {
+	return m.Role == llm.RoleAssistant && m.Phase != "commentary" && len(m.ToolCalls) == 0 && strings.TrimSpace(m.Content) != ""
+}
+
 func (l *Loop) request(ctx context.Context) (llm.ChatRequest, error) {
 	s := l.Session
 	tools := l.definitions()
@@ -118,6 +126,13 @@ func (l *Loop) request(ctx context.Context) (llm.ChatRequest, error) {
 	}
 	window := l.chatWindow()
 	budget := window*85/100 - estimate(tools) - 64
+	// Derive the nudge on resume too. Keep it out of history and append it
+	// after compaction so it can never replace the actual user turn.
+	var tail []llm.Message
+	if s.Objective != "" && len(s.History) > 0 && standaloneText(s.History[len(s.History)-1]) {
+		tail = []llm.Message{{Role: llm.RoleUser, Content: completionNudge}}
+		budget -= estimate(tail)
+	}
 	req := llm.ChatRequest{Model: l.Model, ReasoningEffort: l.Effort, Tools: tools}
 	if l.ACP {
 		req.ConversationID = "q3:" + l.Agent.ID + "/" + s.ID
@@ -130,7 +145,7 @@ func (l *Loop) request(ctx context.Context) (llm.ChatRequest, error) {
 	memo := clip(s.Digest.Text, min(window/10, 2048))
 	addMemo(msgs, memo)
 	if estimate(msgs) <= budget {
-		req.Messages = msgs
+		req.Messages = append(msgs, tail...)
 		return req, nil
 	}
 	// Drop only whole prior turns. Keep the latest user message even in an
@@ -174,7 +189,7 @@ func (l *Loop) request(ctx context.Context) (llm.ChatRequest, error) {
 	if len(msgs) == 0 || estimate(msgs) > budget {
 		return req, errors.New("대화 모델의 문맥 한도를 초과했습니다. 더 긴 문맥을 지원하는 모델로 이어서 진행하세요")
 	}
-	req.Messages = msgs
+	req.Messages = append(msgs, tail...)
 	return req, nil
 }
 

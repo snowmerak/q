@@ -130,6 +130,88 @@ func TestRecoverBoundary(t *testing.T) {
 	}
 }
 
+func TestCompletionNudgeAfterResume(t *testing.T) {
+	l := testLoop(t)
+	var output bytes.Buffer
+	l.Output = &output
+	l.Client = &script{
+		calls("task_start", `{"objective":"check"}`),
+		{Content: "폴더를 읽을 수 있어요."},
+	}
+	if err := l.Turn(t.Context(), "읽을 수 있어?"); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatal(err)
+	}
+	st, err := Load(l.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.State, l.Agent = st, st.Lookup(l.Agent.Alias)
+	l.Session, err = l.Agent.Session(l.Session.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := l.Session
+	for range 2 {
+		req, err := l.request(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		last := req.Messages[len(req.Messages)-1]
+		if len(req.Messages) != len(s.History)+2 || last.Role != llm.RoleUser || !strings.Contains(last.Content, "task_complete") {
+			t.Fatalf("missing or repeated completion nudge: %+v", req.Messages)
+		}
+	}
+	l.Client = &script{calls("task_complete", `{"outcome":"succeeded","summary":"checked","reply":""}`)}
+	if err := l.Turn(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if s.Pending || s.Objective != "" || s.LastOutcome != "succeeded" || output.String() != "폴더를 읽을 수 있어요.\n" {
+		t.Fatal("did not close exactly once", output.String())
+	}
+	if len(s.History) != 6 || len(l.Agent.Docs) != 2 || l.Agent.Learning.Queue[0].Events[0].User != "읽을 수 있어?" {
+		t.Fatal("nudge leaked into conversation, archive or review")
+	}
+}
+
+func TestCompletionNudgeOnlyAfterStandaloneText(t *testing.T) {
+	l := testLoop(t)
+	s := l.Session
+	s.History = []llm.Message{{Role: llm.RoleUser, Content: "start"}, {Role: llm.RoleAssistant, Content: "hello"}}
+	check := func() {
+		t.Helper()
+		req, err := l.request(t.Context())
+		if err != nil || len(req.Messages) != len(s.History)+1 {
+			t.Fatalf("unexpected nudge: %+v, %v", req.Messages, err)
+		}
+	}
+	check()
+	s.Objective = "check"
+	s.History[1].ToolCalls = calls("list_directory", `{"path":"."}`).ToolCalls
+	check()
+	s.History = append(s.History, llm.Message{Role: llm.RoleTool, ToolCallID: "c", Content: "done"})
+	check()
+}
+
+func TestCompletionNudgePreservesUserTurnDuringCompaction(t *testing.T) {
+	l := testLoop(t)
+	l.ChatWindow = 10000
+	l.Session.Objective = "verify"
+	l.Session.History = []llm.Message{
+		{Role: llm.RoleUser, Content: "previous"},
+		{Role: llm.RoleAssistant, Content: strings.Repeat("가", 10000)},
+		{Role: llm.RoleUser, Content: "check the project"},
+		{Role: llm.RoleAssistant, Content: "checking"},
+	}
+	req, err := l.request(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := req.Messages
+	if l.Session.Digest.Through != 2 || len(m) != 4 || m[1].Content != "check the project" || m[2].Content != "checking" || m[3].Content != completionNudge {
+		t.Fatal("compaction lost the active turn or its reminder")
+	}
+}
+
 func TestCompletionSeparatesReplyAndEvidence(t *testing.T) {
 	l := testLoop(t)
 	var output bytes.Buffer
