@@ -156,6 +156,9 @@ func TestMCPLoom(t *testing.T) {
 				t.Fatal("called denied tool")
 			}
 			approved = true
+			if _, err := invoke(tool, `{"id":"invalid"}`); err == nil || count.Load() != 0 {
+				t.Fatal("invalid MCP input reached the server")
+			}
 			msg, err := invoke(tool, `{"id":42}`)
 			refs := task.ExtractLoomRefs(msg)
 			if err != nil || len(refs) != 1 || len(msg) > 2000 || transport == "http" && count.Load() != 1 {

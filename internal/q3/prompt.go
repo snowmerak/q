@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+	"strings"
 
 	llm "github.com/snowmerak/q/v3/pkg/llm"
 )
@@ -85,9 +86,19 @@ func (l *Loop) excerpts(ids []string) string {
 
 // A short replay or an external ACP session needs the current state in full.
 func (l *Loop) system() llm.Message {
-	m := l.systemWith(l.fields())
+	m := l.systemWith(l.baseFields())
 	m.Content += l.excerpts(l.Session.RecallIDs)
 	return m
+}
+
+// Between rebuilds the tool exchanges themselves carry the deltas. Keep the
+// base immutable so updating a single work item doesn't invalidate the prefix.
+func (l *Loop) baseFields() promptFields {
+	f := l.fields()
+	if w := l.Session.Work; w.Revision > 0 && !l.ACP {
+		f["session_work"] = promptJSON(w.view(l.chatWindow() / 6))
+	}
+	return f
 }
 
 func (l *Loop) checkpointPrompt() {
@@ -97,7 +108,7 @@ func (l *Loop) checkpointPrompt() {
 	}
 	fields := l.fields()
 	if s.Prompt == nil {
-		s.Prompt = &promptReplay{Base: fields}
+		s.Prompt = &promptReplay{Base: l.baseFields()}
 	}
 	p := s.Prompt
 	last := len(s.History) - 1
@@ -126,7 +137,11 @@ func (l *Loop) checkpointPrompt() {
 			p.Recalls = append(p.Recalls, turnRecall{At: at, IDs: slices.Clone(s.RecallIDs)})
 		}
 	}
-	if s.Objective != "" && standaloneText(s.History[last]) && (len(p.Nudges) == 0 || p.Nudges[len(p.Nudges)-1] != last) {
+	if len(p.Nudges) > 0 && p.Nudges[len(p.Nudges)-1] == last {
+		return
+	}
+	if s.Objective != "" && standaloneText(s.History[last]) ||
+		s.History[last].Role == llm.RoleTool && repeatDue(s.History, p.Nudges) {
 		p.Nudges = append(p.Nudges, last)
 	}
 }
@@ -157,6 +172,19 @@ func (l *Loop) renderPrompt(msgs []llm.Message, from int) {
 	}
 }
 
+func nudgeFor(m llm.Message) string {
+	if m.Role == llm.RoleTool {
+		if strings.HasPrefix(m.Content, "Error: unknown memory key") {
+			return `Q3 host reminder (not user input): repeated remember calls failed. Stop guessing keys and do not search skills. For a lasting editing method use key="preference" with the method in value and the user's exact words in quote. If the evidence is missing, skip the write and explain what remains unsaved.`
+		}
+		return repetitionNudge
+	}
+	if standaloneText(m) {
+		return completionNudge
+	}
+	return ""
+}
+
 func (l *Loop) withNudges(msgs []llm.Message, from int) []llm.Message {
 	p := l.Session.Prompt
 	if l.ACP || p == nil || len(p.Nudges) == 0 {
@@ -165,9 +193,13 @@ func (l *Loop) withNudges(msgs []llm.Message, from int) []llm.Message {
 	out := make([]llm.Message, 0, len(msgs)+len(p.Nudges))
 	start := 0
 	for _, at := range p.Nudges {
-		if i := at - from + 1; i >= start && i > 0 && i < len(msgs) && standaloneText(msgs[i]) {
+		if i := at - from + 1; i >= start && i > 0 && i < len(msgs) {
+			text := nudgeFor(msgs[i])
+			if text == "" {
+				continue
+			}
 			out = append(out, msgs[start:i+1]...)
-			out = append(out, llm.Message{Role: llm.RoleUser, Content: completionNudge})
+			out = append(out, llm.Message{Role: llm.RoleUser, Content: text})
 			start = i + 1
 		}
 	}

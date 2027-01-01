@@ -45,7 +45,11 @@ func (a *Agent) DeleteSession(id string) error {
 		// Prompt snapshots may also contain supporting quotes from the
 		// deleted session. Rebuild with the surviving evidence on next use.
 		s.Prompt = nil
+		s.Calibration = promptCalibration{}
 		s.forgetArchive(removed)
+		if s.Digest.Through == 0 {
+			s.RetainedSkills = nil
+		}
 	}
 	return nil
 }
@@ -129,6 +133,10 @@ func (s *Session) forgetArchive(removed map[string]bool) {
 		return
 	}
 	s.RecallIDs = slices.DeleteFunc(s.RecallIDs, func(id string) bool { return removed[id] })
+	if slices.ContainsFunc(s.MemoRecallIDs, func(id string) bool { return removed[id] }) {
+		s.Digest = Digest{}
+		s.MemoRecallIDs = nil
+	}
 	calls := map[string]string{}
 	for i, m := range s.History {
 		for _, c := range m.ToolCalls {
@@ -167,8 +175,9 @@ func (s *Session) forgetArchive(removed map[string]bool) {
 		default:
 			continue
 		}
-		if i < s.Digest.Through {
+		if i < max(s.Digest.Through, s.Digest.Covered) {
 			s.Digest = Digest{}
+			s.MemoRecallIDs = nil
 		}
 	}
 }

@@ -79,12 +79,27 @@ func (l *Loop) hintSkills(ctx context.Context, trigger, query string) {
 		}
 	}
 	for _, h := range s.Hints {
+		if h.At < s.Digest.Through && h.At != s.Digest.Anchor-1 {
+			continue
+		}
 		for _, id := range h.IDs {
 			mark(id)
 		}
 	}
-	for _, id := range s.ReadSkills {
-		mark(id)
+	if s.Digest.Through == 0 {
+		for _, id := range s.ReadSkills {
+			mark(id)
+		}
+	}
+	for _, i := range s.RetainedSkills {
+		if page, _, ok := l.skillAt(i); ok && i < s.Digest.Through {
+			mark(page.ID)
+		}
+	}
+	for i := s.Digest.Through; i < len(s.History); i++ {
+		if page, _, ok := l.skillAt(i); ok {
+			mark(page.ID)
+		}
 	}
 	fallback, limit, rankedLimit := 8, 4, 6
 	if trigger == "task_start" {
@@ -182,9 +197,15 @@ func (l *Loop) historyWithHints(from int) []llm.Message {
 			}
 		}
 	}
+	l.injectHints(msgs[1:], from)
+	return msgs
+}
+
+func (l *Loop) injectHints(msgs []llm.Message, from int) {
+	s := l.Session
 	scope := Scope(s.Project)
 	for _, batch := range s.Hints {
-		if batch.At < from || batch.At >= len(s.History) {
+		if batch.At < from || batch.At >= from+len(msgs) {
 			continue
 		}
 		var hints []Hint
@@ -199,8 +220,7 @@ func (l *Loop) historyWithHints(from int) []llm.Message {
 		}
 		if len(hints) > 0 {
 			b, _ := json.Marshal(object{"trigger": batch.Trigger, "candidates": hints})
-			msgs[batch.At-from+1].Content += "\n<q_skill_hints>" + string(b) + "</q_skill_hints>"
+			msgs[batch.At-from].Content += "\n<q_skill_hints>" + string(b) + "</q_skill_hints>"
 		}
 	}
-	return msgs
 }

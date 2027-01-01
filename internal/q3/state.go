@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -52,9 +53,13 @@ func (s *State) SetModels(a *Agent, m AgentModels) error {
 }
 
 type Session struct {
+	Work           WorkMemory        `json:",omitzero"`
+	Calibration    promptCalibration `json:",omitzero"`
+	RetainedSkills []int             `json:",omitempty"`
 	Usage          []Metric
 	Window         Window
 	Digest         Digest        `json:",omitzero"`
+	Compactions    []Compaction  `json:",omitempty"`
 	Prompt         *promptReplay `json:",omitempty"`
 	ID, Project    string
 	History        []llm.Message
@@ -68,6 +73,7 @@ type Session struct {
 	Hints          []HintBatch
 	ReadSkills     []string
 	RecallIDs      []string
+	MemoRecallIDs  []string `json:",omitempty"`
 	Clarifications []string
 }
 type Fact struct {
@@ -95,7 +101,7 @@ func Load(dir string) (*State, error) {
 		}
 		ids[a.ID] = true
 		for _, session := range a.Sessions {
-			if session == nil || uuid.Validate(session.ID) != nil || ids[session.ID] || session.Digest.Through < 0 || session.Digest.Through > 0 && (session.Digest.Through >= len(session.History) || session.History[session.Digest.Through].Role != llm.RoleUser) {
+			if session == nil || uuid.Validate(session.ID) != nil || ids[session.ID] || !session.Digest.valid(session.History) {
 				return nil, errors.New("invalid session state")
 			}
 			ids[session.ID] = true
@@ -231,31 +237,51 @@ func (a *Agent) Remember(s *Session, user, key, value, quote string, explicit bo
 	return a.remember(Scope(s.Project), s.TurnID, s.userEvidence(user), key, value, quote, explicit)
 }
 
-func (a *Agent) remember(scope, turn, user, key, value, quote string, explicit bool) (string, error) {
+var memoryKeys = []string{"name", "address", "style", "relationship", "preference"}
+
+const memoryKeyHelp = `Use exactly one of name (your name), address (what to call the user), style (reply tone), relationship, preference (work or editing preferences). For editing use key="preference" and put the specific method in value. Do not invent keys or search skills for keys`
+
+var errMemoryKey = errors.New("unknown memory key. " + memoryKeyHelp)
+
+// Prepare the same fact for chat, settings and review without touching state.
+func prepareFact(scope, turn, user, key, value, quote string, explicit bool) (Fact, error) {
+	if !slices.Contains(memoryKeys, key) {
+		return Fact{}, errMemoryKey
+	}
 	value = strings.TrimSpace(value)
 	quote = strings.TrimSpace(quote)
-	if value == "" || quote == "" || !strings.Contains(user, quote) || len(value) > 512 {
-		return "", errors.New("supply a short value and exact quote from the current user")
+	if value == "" || len(value) > 512 {
+		return Fact{}, errors.New("remember.value must be nonempty and at most 512 UTF-8 bytes. Summarize only the lasting preference or identity")
 	}
-
-	switch key {
-	case "name", "address":
+	if quote == "" || !strings.Contains(user, quote) {
+		return Fact{}, errors.New("remember.quote must be copied verbatim from the current user message or their clarification. If there is no supporting quote, skip remember")
+	}
+	if key == "name" || key == "address" {
 		if !explicit || !strings.Contains(quote, value) {
-			return "", errors.New("name and address must be explicitly supplied in the quote")
+			return Fact{}, errors.New("name and address require basis=explicit and the exact value inside the user quote. Never guess a name")
 		}
 		scope = "general"
-	case "style", "preference", "relationship":
-	default:
-		return "", errors.New("unknown memory key")
 	}
-	if !explicit {
+	return Fact{Key: key, Value: value, Scope: scope, TurnID: turn, Source: quote, Active: explicit, Explicit: explicit}, nil
+}
+
+func (a *Agent) remember(scope, turn, user, key, value, quote string, explicit bool) (string, error) {
+	f, err := prepareFact(scope, turn, user, key, value, quote, explicit)
+	if err != nil {
+		return "", err
+	}
+	return a.recordFact(f)
+}
+
+func (a *Agent) recordFact(f Fact) (string, error) {
+	scope, key, turn, value := f.Scope, f.Key, f.TurnID, f.Value
+	if !f.Explicit {
 		for _, old := range a.Facts {
 			if old.Scope == scope && old.Key == key && old.Active && old.Explicit {
 				return "existing explicit preference preserved", nil
 			}
 		}
 	}
-	f := Fact{Key: key, Value: value, Scope: scope, TurnID: turn, Source: quote, Active: explicit, Explicit: explicit}
 	for i := len(a.Facts) - 1; i >= 0; i-- {
 		prev := a.Facts[i]
 		if prev.Scope != scope || prev.Key != key {

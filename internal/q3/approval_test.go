@@ -114,6 +114,10 @@ func TestToolAutoGuard(t *testing.T) {
 	check := func(ctx context.Context, user string) error {
 		return l.authorize(ctx, task.ToolSpec{Name: "read_file", Risk: task.RiskRead}, `{"path":"note.txt"}`, user)
 	}
+	invalid := calls("remember", `{"key":"editing_style","basis":"explicit","value":"short","quote":"short"}`).ToolCalls[0]
+	if _, err := l.invoke(t.Context(), invalid, "short", true); err == nil || requests.Load() != 0 || prompts != 0 {
+		t.Fatal("invalid memory reached auto guard or approval")
+	}
 	for i, want := range []bool{true, false, true} {
 		if err := check(t.Context(), "read my note"); (err == nil) != want || prompts != i {
 			t.Fatalf("step %d: prompts %d, error %v", i, prompts, err)
