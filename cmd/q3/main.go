@@ -26,9 +26,11 @@ import (
 
 const usage = `Q3 preview
   q3 serve
+  q3 acp -agent ALIAS [-model PROVIDER/MODEL]
   q3 new ALIAS
   q3 rename -agent ALIAS NEW_ALIAS
   q3 agents | check
+  q3 usage -agent ALIAS
   q3 sessions -agent ALIAS
   q3 learn -agent ALIAS
   q3 values -agent ALIAS [-project DIR]
@@ -36,7 +38,7 @@ const usage = `Q3 preview
   q3 index -agent ALIAS [-project DIR] [-kind knowledge|skill] FILE
   q3 search -agent ALIAS [-project DIR] [-kind archive|knowledge|skill] QUERY
   q3 sync -agent ALIAS [-all]
-Use Q3_DATA_DIR to override ~/.q3. Chat commands: /resume /cancel /learn /values /exit.`
+Use Q3_DATA_DIR to override ~/.q3. Chat commands: /resume /cancel /learn /values /usage /compact /recover /exit.`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -106,7 +108,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, diag io.Writer) 
 			_, _ = fmt.Fprintln(out, a.ID, a.Alias)
 		}
 		return nil
-	case "check", "rename", "sessions", "chat", "learn", "values", "index", "search", "sync":
+	case "check", "acp", "usage", "rename", "sessions", "chat", "learn", "values", "index", "search", "sync":
 	default:
 		return fmt.Errorf("unknown command %q, see q3 help", cmd)
 	}
@@ -137,6 +139,9 @@ func run(ctx context.Context, args []string, in io.Reader, out, diag io.Writer) 
 	if cmd == "rename" {
 		return state.Rename(a, strings.Join(flags.Args(), " "))
 	}
+	if cmd == "usage" {
+		return json.NewEncoder(out).Encode(a.Usage)
+	}
 	if cmd == "sessions" {
 		for _, s := range a.Sessions {
 			_, _ = fmt.Fprintf(out, "%s  %s  pending=%t  messages=%d\n", s.ID, s.Project, s.Pending, len(s.History))
@@ -158,6 +163,9 @@ func run(ctx context.Context, args []string, in io.Reader, out, diag io.Writer) 
 	}
 	loop := &q3.Loop{State: state, Agent: a, Dir: dir, Output: out}
 	loop.ConfigureModels(cfg, *model)
+	if cmd == "acp" {
+		return runACP(ctx, in, out, diag, loop, cfg)
+	}
 	if cmd == "chat" || cmd == "learn" {
 		if cmd == "learn" {
 			if path != "" {
@@ -195,6 +203,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, diag io.Writer) 
 		_, _ = fmt.Fprintln(diag, "search offline:", err)
 	}
 	defer lib.Close()
+	ctx = loop.Meter(ctx)
 	input := strings.Join(flags.Args(), " ")
 	switch cmd {
 	case "index":
@@ -243,6 +252,9 @@ func run(ctx context.Context, args []string, in io.Reader, out, diag io.Writer) 
 		for i := range docs {
 			docs[i].Indexed = ""
 		}
+		if err = state.Save(); err != nil {
+			return err
+		}
 		return json.NewEncoder(out).Encode(docs)
 	}
 	if loop.Model == "" {
@@ -268,6 +280,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, diag io.Writer) 
 		}
 	}
 	loop.Session = session
+	ctx = loop.Meter(ctx)
 	closeTools, err := loop.AttachTools(ctx, cfg, commands, mcp)
 	if err != nil {
 		return err
@@ -285,6 +298,13 @@ func run(ctx context.Context, args []string, in io.Reader, out, diag io.Writer) 
 		return reader.Text(), nil
 	}
 	loop.Library, loop.Ask = lib, ask
+	loop.ACPApprove = func(wait context.Context, details string) bool {
+		if wait.Err() != nil {
+			return false
+		}
+		answer, e := ask(fmt.Sprintf("Allow ACP action once %q? [y/N]", details))
+		return e == nil && strings.EqualFold(strings.TrimSpace(answer), "y")
+	}
 	_, _ = fmt.Fprintln(diag, "session", session.ID)
 	once := strings.TrimSpace(input) != ""
 	for {
@@ -312,12 +332,32 @@ func run(ctx context.Context, args []string, in io.Reader, out, diag io.Writer) 
 				_, _ = fmt.Fprintln(diag, err)
 			}
 			continue
+		case "/usage":
+			err = json.NewEncoder(out).Encode([]any{session.Window, session.Usage})
+			if once || err != nil {
+				return err
+			}
+			continue
 		case "/values":
 			err = json.NewEncoder(out).Encode(a.CurrentValues(q3.Scope(session.Project)))
 			if once || err != nil {
 				return err
 			}
 			continue
+		case "/compact":
+			err = loop.Compact(ctx)
+			if err == nil {
+				_, _ = fmt.Fprintln(out, "compacted through", session.Digest.Through)
+			}
+		case "/recover":
+			var report string
+			report, err = ask("Describe verified effects of the interrupted tool:")
+			if err == nil {
+				err = loop.Recover(report)
+			}
+			if err == nil {
+				err = loop.Turn(ctx, "")
+			}
 		case "/cancel":
 			err = loop.Cancel()
 		case "/resume":
@@ -331,7 +371,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, diag io.Writer) 
 			return err
 		}
 		if lib != nil {
-			if err = lib.Sync(ctx, a, false); err != nil {
+			if err = lib.SyncTurn(loop.Meter(ctx), a); err != nil {
 				_, _ = fmt.Fprintln(diag, "index pending:", err)
 			} else if err = state.Save(); err != nil {
 				return err

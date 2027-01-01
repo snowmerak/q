@@ -145,3 +145,21 @@ func (r *Store) Touch(ctx context.Context, id string, accessedAt int64) error {
 	}
 	return nil
 }
+
+// Recent returns one bounded page. Stable tie-breaking matters for batch spills.
+func (s *Store) Recent(ctx context.Context, offset int) ([]domain.Artifact, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT id, byte_size, created_at, source_meta_json FROM artifacts WHERE kind=? ORDER BY created_at DESC, id DESC LIMIT 51 OFFSET ?", domain.ArtifactKindLoom, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var result []domain.Artifact
+	for rows.Next() {
+		var a domain.Artifact
+		if err := rows.Scan(&a.ID, &a.ByteSize, &a.CreatedAt, &a.SourceMetaJSON); err != nil {
+			return nil, err
+		}
+		result = append(result, a)
+	}
+	return result, rows.Err()
+}

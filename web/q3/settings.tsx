@@ -12,6 +12,12 @@ import {
 } from "./models";
 
 type Provider = {
+  ACPCommand?: string;
+  ACPCwd?: string;
+  ACPMode?: string;
+  ACPModel?: string;
+  ACPPolicy?: string;
+  ACPArgs?: string[] | null;
   Original?: string;
   ID: string;
   Type: string;
@@ -103,6 +109,7 @@ type Config = {
     garu_dir?: string;
     token_env?: string;
     idle_seconds: number;
+    auto_skills?: boolean;
   };
   Gateway: {
     enabled: boolean;
@@ -441,6 +448,13 @@ export function SettingsPanel({ locked, models, saved }: Props) {
               (x) => search({ idle_seconds: x }),
             )}
             <h3>프로젝트 도구</h3>
+            {toggle("스킬 폴더 자동 탐색", !!s.auto_skills, (x) =>
+              search({ auto_skills: x }),
+            )}
+            <p>
+              검색 서버 연결 시 사용자와 프로젝트의 스킬 문서를 찾아 검색·임베딩
+              서버에 전송합니다. 참조 파일은 요청할 때만 읽어요.
+            </p>
             <div className="form-grid">
               {toggle("브라우저 제어", c.BrowserEnabled, (x) =>
                 patch({ BrowserEnabled: x }),
@@ -493,14 +507,70 @@ export function SettingsPanel({ locked, models, saved }: Props) {
                     (x) => edit({ Prefix: x }),
                     p.ID,
                   )}
-                  {field(
-                    "API 주소",
-                    p.URL,
-                    (x) => edit({ URL: x }),
-                    "http://localhost:1234/v1",
-                  )}
-                  {field("API 키 환경 변수", p.KeyEnv, (x) =>
-                    edit({ KeyEnv: x }),
+                  {p.Type === "acp" ? (
+                    <>
+                      <p>
+                        저장 후 모델 목록을 조회하면 이 컴퓨터에서 실행됩니다.
+                        신뢰하는 프로그램만 등록하세요. 외부 에이전트가 요청한
+                        권한만 Q3에서 제어할 수 있어요.
+                      </p>
+                      {field(
+                        "실행 명령",
+                        p.ACPCommand,
+                        (x) => edit({ ACPCommand: x }),
+                        "실행 파일 경로",
+                      )}
+                      <label>
+                        인자 · 한 줄에 하나
+                        <textarea
+                          value={(p.ACPArgs ?? []).join("\n")}
+                          onChange={(e) =>
+                            edit({
+                              ACPArgs: e.target.value
+                                ? e.target.value.split("\n")
+                                : [],
+                            })
+                          }
+                        />
+                      </label>
+                      {field(
+                        "일반 대화 작업 폴더",
+                        p.ACPCwd,
+                        (x) => edit({ ACPCwd: x }),
+                        "기본값은 임시 폴더",
+                      )}
+                      {field("기본 모델 ID", p.ACPModel, (x) =>
+                        edit({ ACPModel: x }),
+                      )}
+                      {field("ACP 모드", p.ACPMode, (x) =>
+                        edit({ ACPMode: x }),
+                      )}
+                      <label>
+                        권한 요청
+                        <select
+                          value={p.ACPPolicy || "inherit"}
+                          onChange={(e) => edit({ ACPPolicy: e.target.value })}
+                        >
+                          <option value="inherit">매번 확인</option>
+                          <option value="reject">거절</option>
+                          {p.ACPPolicy === "allow" && (
+                            <option value="allow">항상 허용 · 파일 설정</option>
+                          )}
+                        </select>
+                      </label>
+                    </>
+                  ) : (
+                    <>
+                      {field(
+                        "API 주소",
+                        p.URL,
+                        (x) => edit({ URL: x }),
+                        "http://localhost:1234/v1",
+                      )}
+                      {field("API 키 환경 변수", p.KeyEnv, (x) =>
+                        edit({ KeyEnv: x }),
+                      )}
+                    </>
                   )}
                   {field("모델 필터 정규식", p.Filter, (x) =>
                     edit({ Filter: x }),

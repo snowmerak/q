@@ -83,7 +83,13 @@ func NewLibrary(ctx context.Context, dir string, cfg config.Config, w io.Writer)
 			}
 			ctx, cancel := context.WithTimeout(ctx, time.Duration(e.TimeoutMS)*time.Millisecond)
 			defer cancel()
+			start := time.Now()
 			result, err := g.Embed(ctx, llm.EmbeddingRequest{Model: model, Input: prefix + text, Dimensions: &e.Dimensions})
+			var usage llm.Usage
+			if result != nil {
+				usage = result.Usage
+			}
+			measured(ctx, "embed", model, start, usage, err)
 			if err != nil {
 				return nil, err
 			}
@@ -128,13 +134,36 @@ func (l *Library) Close() {
 }
 
 func (l *Library) Sync(ctx context.Context, a *Agent, force bool) error {
+	return l.syncDocs(ctx, a, force, syncAll)
+}
+
+type syncMode int
+
+const (
+	syncAll syncMode = iota
+	syncDiscovered
+	syncRegular
+)
+
+// SyncTurn leaves discovered skills for the bounded pre-turn batch.
+func (l *Library) SyncTurn(ctx context.Context, a *Agent) error {
+	return l.syncDocs(ctx, a, false, syncRegular)
+}
+func (l *Library) syncDocs(ctx context.Context, a *Agent, force bool, mode syncMode) error {
 	if l == nil {
 		return errors.New("먼저 환경 설정에서 검색 서버를 연결하세요")
 	}
 	stamp := fmt.Sprintf("%x", sha256.Sum256([]byte(l.search.cfg.Driver+l.search.cfg.URL+l.search.name)))
 	for id, d := range a.Docs {
+		managed := d.Kind == "skill" && a.Discovered[d.Scope+"\x00"+d.Source] != ""
+		if mode == syncRegular && managed || mode == syncDiscovered && !managed {
+			continue
+		}
 		if !force && d.Indexed == stamp {
 			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		if err := l.search.Put(ctx, a.ID, d); err != nil {
 			return err
@@ -165,7 +194,9 @@ func (l *Library) rankScores(ctx context.Context, model, query string, docs []Do
 	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
+	start := time.Now()
 	resp, err := l.judge.Evaluate(ctx, model, sdk.Input{State: map[string]any{"query": query}}, questions)
+	measured(ctx, "decisions", model, start, llm.Usage{}, err)
 	if err != nil {
 		return nil, err
 	}

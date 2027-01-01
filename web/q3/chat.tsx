@@ -154,13 +154,15 @@ type ChatProps = {
   status?: Status;
   alias: string;
   locked: boolean;
-  act: (action: string) => void;
+  act: (action: string, extra?: object) => void;
 };
 export function Chat({ view, status, alias, locked, act }: ChatProps) {
   const scroll = useRef<HTMLDivElement>(null);
+  const [report, setReport] = useState("");
   const stick = useRef(true);
   const lines = view.Messages ?? [];
-  const working = status?.Busy && ["send", "resume"].includes(status.Action);
+  const working =
+    status?.Busy && ["send", "resume", "recover"].includes(status.Action);
   useEffect(() => {
     const el = scroll.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
@@ -232,7 +234,8 @@ export function Chat({ view, status, alias, locked, act }: ChatProps) {
             <b>중단된 요청이 있어요</b>
             <p>
               {view.Executing
-                ? view.Executing + " 실행 결과를 확인한 뒤 요청을 취소하세요."
+                ? view.Executing +
+                  " 실행 결과를 직접 확인해 알려 주세요. 중단된 호출을 자동으로 반복하지 않아요."
                 : view.Objective ||
                   "이어서 진행하거나 요청을 취소할 수 있어요."}
             </p>
@@ -244,6 +247,23 @@ export function Chat({ view, status, alias, locked, act }: ChatProps) {
               >
                 요청 취소
               </button>
+              {view.Executing && (
+                <>
+                  <input
+                    aria-label="확인한 실행 결과"
+                    placeholder="확인한 결과"
+                    value={report}
+                    onChange={(e) => setReport(e.target.value)}
+                  />
+                  <button
+                    className="primary"
+                    disabled={locked || !report.trim()}
+                    onClick={() => act("recover", { Text: report })}
+                  >
+                    확인 후 계속
+                  </button>
+                </>
+              )}
               {!view.Executing && (
                 <button
                   className="primary"

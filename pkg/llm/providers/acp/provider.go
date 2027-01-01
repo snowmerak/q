@@ -345,7 +345,7 @@ func (p *Provider) ChatStream(ctx context.Context, req llmprovider.ChatRequest) 
 	streamCtx, cancel := context.WithCancel(ctx)
 	stream := &chatStream{
 		ctx: streamCtx, cancel: cancel, sessionID: s.ID, model: firstNonEmpty(model, s.currentModel(), "default"),
-		id: "acp-" + rand.Text(), policy: policy, created: time.Now().Unix(),
+		id: "acp-" + rand.Text(), policy: policy, approve: req.ACPApprove, created: time.Now().Unix(),
 		ready: make(chan struct{}, 1), done: make(chan struct{}),
 		tools: make(map[string]toolActivity),
 	}
@@ -441,7 +441,7 @@ func (c *connection) takeSession(cwd, convID string, messages []llmprovider.Mess
 	var bestMatchesID bool
 	var stale []string
 	for _, s := range c.idle {
-		if s.cwd != cwd {
+		if s.cwd != cwd || (s.convID != convID && (convID != "" || strings.HasPrefix(s.convID, "q3:"))) {
 			continue
 		}
 		matchesID := convID != "" && s.convID == convID
@@ -536,15 +536,17 @@ func (c *connection) releaseSession(s *session, keep bool) string {
 }
 
 type chatStream struct {
-	ctx       context.Context
-	cancel    context.CancelFunc
-	id        string
-	sessionID string
-	model     string
-	policy    string
-	created   int64
-	ready     chan struct{}
-	done      chan struct{}
+	ctx          context.Context
+	cancel       context.CancelFunc
+	id           string
+	sessionID    string
+	model        string
+	policy       string
+	approve      func(context.Context, string) bool
+	permissionMu sync.Mutex
+	created      int64
+	ready        chan struct{}
+	done         chan struct{}
 
 	mu            sync.Mutex
 	queue         []*llmprovider.ChatChunk
@@ -753,8 +755,9 @@ func (s *chatStream) reportTool(id, title, status string) {
 type permissionRequest struct {
 	SessionID string `json:"sessionId"`
 	ToolCall  struct {
-		Title string `json:"title"`
-		Kind  string `json:"kind"`
+		Title    string          `json:"title"`
+		Kind     string          `json:"kind"`
+		RawInput json.RawMessage `json:"rawInput,omitempty"`
 	} `json:"toolCall"`
 	Options []struct {
 		ID   string `json:"optionId"`
@@ -771,8 +774,6 @@ func (c *connection) dispatchRequest(message rpcMessage) {
 	// Capture the turn while reading the request, before the session can be
 	// released and reused by another prompt with a different policy.
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
-		defer cancel()
 		response := rpcMessage{ID: message.ID}
 		if message.Method == "session/request_permission" {
 			option := ""
@@ -787,11 +788,38 @@ func (c *connection) dispatchRequest(message rpcMessage) {
 		} else {
 			response.Error = &rpcError{Code: -32601, Message: "method not found"}
 		}
+		ctx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
+		defer cancel()
 		_, _ = c.send(ctx, response)
 	}()
 }
 
 func (s *chatStream) selectPermission(request permissionRequest) string {
+	// Never hold the stream lock while waiting for a human or grant a persistent permission.
+	if s.policy == "request" && s.approve != nil {
+		s.permissionMu.Lock()
+		defer s.permissionMu.Unlock()
+		if s.ctx.Err() != nil {
+			return ""
+		}
+		var yes, no string
+		for _, opt := range request.Options {
+			switch opt.Kind {
+			case "allow_once":
+				yes = opt.ID
+			case "reject_once":
+				no = opt.ID
+			}
+		}
+		if yes == "" {
+			return no
+		}
+		b, _ := json.Marshal(request.ToolCall)
+		if s.approve(s.ctx, string(b)) && s.ctx.Err() == nil {
+			return yes
+		}
+		return no
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.finished || s.ctx.Err() != nil {

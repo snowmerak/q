@@ -81,7 +81,7 @@ func (s *Server) start(r request) (any, error) {
 	loop := &q3.Loop{State: state, Agent: a, Dir: s.dir, Output: io.Discard}
 	loop.ConfigureModels(s.cfg, r.Model)
 	switch r.Action {
-	case "send", "resume", "cancel":
+	case "send", "resume", "cancel", "compact", "recover":
 		if r.Action != "send" && r.Session == "" {
 			return nil, errors.New("대화를 선택하세요")
 		}
@@ -127,7 +127,7 @@ func (s *Server) start(r request) (any, error) {
 	}
 
 	ctx, cancel := context.WithCancel(s.ctx)
-	op := &operation{cancel: cancel, done: make(chan struct{}), answer: make(chan request, 1)}
+	op := &operation{cancel: cancel, done: make(chan struct{})}
 	s.active = op
 	s.status = status{ID: uuid.NewString(), Action: r.Action, Agent: a.ID, Session: r.Session, Busy: true}
 	if r.Action == "send" {
@@ -205,6 +205,9 @@ func (s *Server) execute(ctx context.Context, r request, l *q3.Loop, op *operati
 	if err := s.services(ctx, l, !review); err != nil {
 		return err
 	}
+	if r.Action == "compact" {
+		return l.Compact(ctx)
+	}
 	if review {
 		reason := "explicit"
 		if r.Action == "idle" {
@@ -259,31 +262,55 @@ func (s *Server) execute(ctx context.Context, r request, l *q3.Loop, op *operati
 			return err
 		}
 		defer closeTools()
-		ask := func(p prompt) (request, error) {
+		ask := func(wait context.Context, p prompt) (request, error) {
 			p.ID = uuid.NewString()
 			s.mu.Lock()
+			if s.active != op || wait.Err() != nil || ctx.Err() != nil {
+				s.mu.Unlock()
+				return request{}, context.Canceled
+			}
+			answers := make(chan request, 1)
+			op.answer = answers
 			s.status.Prompt = &p
 			s.mu.Unlock()
+			defer func() {
+				s.mu.Lock()
+				if s.status.Prompt == &p {
+					s.status.Prompt = nil
+				}
+				s.mu.Unlock()
+			}()
 			select {
-			case answer := <-op.answer:
+			case answer := <-answers:
 				if err := ctx.Err(); err != nil {
 					return request{}, err
 				}
 				return answer, nil
 			case <-ctx.Done():
 				return request{}, ctx.Err()
+			case <-wait.Done():
+				return request{}, wait.Err()
 			}
 		}
+		l.ACPApprove = func(wait context.Context, details string) bool {
+			reply, err := ask(wait, prompt{Tool: "ACP · " + l.Model, Arguments: details})
+			return err == nil && reply.Approved
+		}
 		l.Ask = func(question string) (string, error) {
-			reply, err := ask(prompt{Question: question})
+			reply, err := ask(ctx, prompt{Question: question})
 			return reply.Text, err
 		}
 		l.Approve = func(name, args string) (bool, error) {
-			reply, err := ask(prompt{Tool: name, Arguments: args})
+			reply, err := ask(ctx, prompt{Tool: name, Arguments: args})
 			return reply.Approved, err
 		}
 		input := r.Text
-		if r.Action == "resume" {
+		if r.Action == "recover" {
+			if err := l.Recover(r.Text); err != nil {
+				return err
+			}
+		}
+		if r.Action == "resume" || r.Action == "recover" {
 			input = ""
 		}
 		if err := l.Turn(ctx, input); err != nil {
@@ -294,12 +321,18 @@ func (s *Server) execute(ctx context.Context, r request, l *q3.Loop, op *operati
 		if !review && r.Action != "index" {
 			s.progress("index", "")
 		}
-		if err := l.Library.Sync(ctx, l.Agent, false); err != nil {
+		var err error
+		if r.Action == "index" {
+			err = l.Library.Sync(l.Meter(ctx), l.Agent, false)
+		} else {
+			err = l.Library.SyncTurn(l.Meter(ctx), l.Agent)
+		}
+		if err != nil {
 			if r.Action == "index" {
 				return err
 			}
 			s.warn(fmt.Sprintf("색인 대기 중 · %v", err))
-			return nil
+			return l.State.Save()
 		}
 		return l.State.Save()
 	}

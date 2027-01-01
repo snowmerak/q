@@ -148,6 +148,7 @@ func (s *Server) Close() {
 }
 
 type request struct {
+	Offset                                                 int
 	Revision                                               uint64
 	AgentModels                                            *q3.AgentModels
 	Settings                                               *settings
@@ -224,6 +225,8 @@ func (s *Server) handle(ctx context.Context, r request) (any, error) {
 		return nil, context.Canceled
 	}
 	switch r.Action {
+	case "loom":
+		return s.loom(ctx, r)
 	case "mcpStatus":
 		return s.mcpStatus(), nil
 	case "mcpAction":

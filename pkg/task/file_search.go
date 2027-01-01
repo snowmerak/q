@@ -101,6 +101,9 @@ func (a fileSearchArgs) run(ctx context.Context, call CallContext, cache *search
 	if err != nil {
 		return "", err
 	}
+	if guard.ignore.Ignored(target, info.IsDir()) {
+		return "", errors.New("excluded by .qignore")
+	}
 	dir := target
 	if !info.IsDir() {
 		if !info.Mode().IsRegular() || info.Size() > searchMaxFile {
@@ -207,7 +210,7 @@ func (t *searchTree) ReadDir(name string) ([]fs.DirEntry, error) {
 		return nil, err
 	}
 	return slices.DeleteFunc(entries, func(e fs.DirEntry) bool {
-		return (!e.IsDir() && !e.Type().IsRegular()) || !t.allowed(path.Join(name, e.Name()))
+		return t.guard.ignore.Ignored(filepath.Join(t.dir, filepath.FromSlash(name), e.Name()), e.IsDir()) || (!e.IsDir() && !e.Type().IsRegular()) || !t.allowed(path.Join(name, e.Name()))
 	}), nil
 }
 

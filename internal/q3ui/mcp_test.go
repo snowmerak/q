@@ -101,6 +101,19 @@ func TestMCPSettingsToTurn(t *testing.T) {
 	if len(history) < 5 || len(task.ExtractLoomRefs(history[4].Content)) != 1 {
 		t.Fatal("no Loom reference")
 	}
+	summary := run(t, s, request{Action: "loom", Agent: id}).(data)
+	if summary["Bytes"].(int64) < 32000 || len(summary["Entries"].([]data)) != 1 {
+		t.Fatal(summary)
+	}
+	artifact := summary["Entries"].([]data)[0]["ID"].(string)
+	preview := run(t, s, request{Action: "loom", Agent: id, ID: artifact}).(data)
+	if len(preview["Preview"].(string)) != 32768 || preview["More"] != true {
+		t.Fatal("preview length")
+	}
+	other := run(t, s, request{Action: "create", Text: "other"}).(data)["Agent"].(string)
+	if run(t, s, request{Action: "loom", Agent: other, ID: artifact}).(data)["Preview"] != nil {
+		t.Fatal("cross agent read")
+	}
 	v = load()
 	v.MCP = []config.MCPServerConfig{}
 	run(t, s, request{Action: "configure", Settings: &v})

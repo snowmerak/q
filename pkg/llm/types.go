@@ -203,12 +203,13 @@ type ChatRequest struct {
 	// WorkingDirectory and OutputSchema are optional provider-specific turn
 	// overrides. ReasoningEffort is forwarded using each provider's native
 	// request shape when supported.
-	WorkingDirectory    string      `json:"-"`
-	ReasoningEffort     string      `json:"reasoning_effort,omitempty"`
-	OutputSchema        any         `json:"-"`
-	ToolHandler         ToolHandler `json:"-"`
-	ACPMode             string      `json:"-"`
-	ACPPermissionPolicy string      `json:"-"`
+	WorkingDirectory    string                             `json:"-"`
+	ReasoningEffort     string                             `json:"reasoning_effort,omitempty"`
+	OutputSchema        any                                `json:"-"`
+	ToolHandler         ToolHandler                        `json:"-"`
+	ACPMode             string                             `json:"-"`
+	ACPApprove          func(context.Context, string) bool `json:"-"`
+	ACPPermissionPolicy string                             `json:"-"`
 }
 
 // NamedToolChoice returns an OpenAI-compatible choice that forces one

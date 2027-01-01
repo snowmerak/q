@@ -64,3 +64,11 @@ tasks:
     deps: [build:q3]
     cmds:
       - ./bin/q3{{exeExt}} serve
+
+  package:windows:
+    desc: Build the per-user installer and portable archive
+    platforms: [windows]
+    deps: [build:all]
+    cmds:
+      - makensis /V2 desktop/packaging/q3.nsi
+      - powershell.exe -NoProfile -Command "Compress-Archive -Force -Path bin/q3.exe,bin/q3-desktop.exe,bin/cdp-q-driver.exe,bin/llm-provider.exe -DestinationPath bin/Q3-portable.zip"

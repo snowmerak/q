@@ -20,10 +20,12 @@ task build:all
 
 기본 데이터 폴더는 `~/.q3`다. `Q3_DATA_DIR`로 바꿀 수 있다. 같은 데이터 폴더는 한 번에 한 프로세스만 사용한다.
 
+Windows에서 NSIS를 설치하고 `task package:windows`를 실행하면 `bin/Q3-Setup.exe`와 `bin/Q3-portable.zip`이 생성된다. [설치와 배포](docs/v3/preview.md#설치와-배포) 및 [사용량과 복구](docs/v3/preview.md#사용량과-복구)에서 세부 동작을 확인할 수 있다.
+
 ## 개발
 
 - `task build:q3`로 웹 UI를 포함한 CLI와 브라우저 서버를 빌드한다.
 - `task build:q3-desktop`으로 Wails 3 데스크톱 앱을 빌드한다.
 - `task test:all`로 프런트엔드 검사와 두 Go 모듈의 테스트를 실행한다.
 
-[사용법과 설정](docs/v3/preview.md) · [설계와 구현 범위](docs/v3/blueprint.md) · [검색 서버 실행 예시](compose.q3.yaml)
+[사용법과 설정](docs/v3/preview.md) · [설계와 구현 범위](docs/v3/blueprint.md) · [Q1·Q2 계승 현황과 실사용 검증](docs/v3/inheritance.md) · [검색 서버 실행 예시](compose.q3.yaml)

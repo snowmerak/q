@@ -76,7 +76,7 @@ func (l *Loop) summarize(ctx context.Context, old string, history []llm.Message,
 	input := buf.String()
 	call, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	resp, err := l.Client.Chat(call, llm.ChatRequest{Model: l.Model, MaxTokens: &limit, Messages: []llm.Message{
+	resp, err := l.chat(call, "compact", l.Session.ID, llm.ChatRequest{Model: l.Model, MaxTokens: &limit, Messages: []llm.Message{
 		{Role: llm.RoleSystem, Content: summarizePrompt}, {Role: llm.RoleUser, Content: input},
 	}})
 	if ctx.Err() != nil {
@@ -110,9 +110,21 @@ func addMemo(msgs []llm.Message, memo string) {
 func (l *Loop) request(ctx context.Context) (llm.ChatRequest, error) {
 	s := l.Session
 	tools := l.definitions()
+	if l.ACP {
+		if s.Objective != "" {
+			return llm.ChatRequest{}, errors.New("열린 Q3 작업은 도구 호출이 가능한 모델로 이어가세요")
+		}
+		tools = nil
+	}
 	window := l.chatWindow()
 	budget := window*85/100 - estimate(tools) - 64
 	req := llm.ChatRequest{Model: l.Model, ReasoningEffort: l.Effort, Tools: tools}
+	if l.ACP {
+		req.ConversationID = "q3:" + l.Agent.ID + "/" + s.ID
+		req.WorkingDirectory = s.Project
+		req.ACPPermissionPolicy = "request"
+		req.ACPApprove = l.ACPApprove
+	}
 	from := s.Digest.Through
 	msgs := l.messagesFrom(from)
 	memo := clip(s.Digest.Text, min(window/10, 2048))
@@ -211,4 +223,36 @@ func fitActive(msgs []llm.Message, budget int, clarifications []string) []llm.Me
 		return nil
 	}
 	return append(out, msgs[end:]...)
+}
+
+// Compact keeps the latest user turn and all of its tool groups verbatim.
+func (l *Loop) Compact(ctx context.Context) error {
+	s := l.Session
+	if s == nil || s.Executing != "" {
+		return errors.New("실행 결과를 먼저 확인하세요")
+	}
+	if l.ACP {
+		return errors.New("수동 압축은 Q3 대화 모델을 선택한 뒤 실행하세요")
+	}
+	from := s.Digest.Through
+	end := len(s.History) - 1
+	for end > from && s.History[end].Role != llm.RoleUser {
+		end--
+	}
+	if end <= from {
+		return errors.New("최근 한 턴을 제외하고 압축할 이전 대화가 없습니다")
+	}
+	l.loadGuidance()
+	text, err := l.summarize(ctx, s.Digest.Text, s.History[from:end], min(l.chatWindow()/10, 2048))
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(text) == "" {
+		return errors.New("요약할 본문이 없습니다")
+	}
+	s.Digest = Digest{Through: end, Text: text}
+	msgs := l.messagesFrom(end)
+	addMemo(msgs, text)
+	s.Window = Window{Model: l.Model, Used: estimate(msgs) + estimate(l.definitions()) + 64, Limit: l.chatWindow()}
+	return l.State.Save()
 }

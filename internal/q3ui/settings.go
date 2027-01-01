@@ -21,6 +21,8 @@ import (
 // Allowlist editable fields. Never send stored credentials, request headers,
 // arbitrary provider bodies or ACP environments to the renderer.
 type providerForm struct {
+	ACPCommand, ACPCwd, ACPMode, ACPPolicy, ACPModel      string
+	ACPArgs                                               []string
 	Original, ID, Prefix, Type, Kind, URL, KeyEnv, Filter string
 	Enabled                                               bool
 	Models                                                []string
@@ -60,6 +62,7 @@ func (s *Server) settings() settings {
 	}
 	for _, p := range c.LLM.Providers {
 		v.Providers = append(v.Providers, providerForm{
+			ACPCommand: p.ACP.Command, ACPCwd: p.ACP.WorkingDirectory, ACPMode: p.ACP.Mode, ACPPolicy: p.ACP.PermissionPolicy, ACPModel: p.ACP.Model, ACPArgs: p.ACP.Args,
 			Original: p.ID, ID: p.ID, Prefix: p.Prefix, Type: p.Type, Kind: p.Kind, URL: p.BaseURL, KeyEnv: p.APIKeyEnv, Filter: p.ModelFilterRegex, Enabled: p.Enabled, Models: p.Models,
 		})
 	}
@@ -103,13 +106,30 @@ func (s *Server) candidate(v *settings) (config.Config, error) {
 		delete(current, form.Original)
 		p.ID, p.Type, p.Kind, p.Enabled = form.ID, form.Type, form.Kind, form.Enabled
 		p.Prefix, p.BaseURL, p.ModelFilterRegex = strings.TrimSpace(form.Prefix), strings.TrimSpace(form.URL), form.Filter
+		if form.Type == "acp" {
+			if form.ACPPolicy == "allow" && p.ACP.PermissionPolicy != "allow" {
+				return c, errors.New("자동 허용 대신 호출별 승인을 선택하세요")
+			}
+			if p.ACP.Command != strings.TrimSpace(form.ACPCommand) {
+				p.ACP.Environment = nil
+			}
+			p.ACP.Command = strings.TrimSpace(form.ACPCommand)
+			p.ACP.Args = form.ACPArgs
+			p.ACP.WorkingDirectory = strings.TrimSpace(form.ACPCwd)
+			p.ACP.Model = strings.TrimSpace(form.ACPModel)
+			p.ACP.Mode = strings.TrimSpace(form.ACPMode)
+			p.ACP.PermissionPolicy = form.ACPPolicy
+			p.BaseURL, p.APIKey, p.APIKeyEnv = "", "", ""
+		} else {
+			p.ACP = gateway.ACPConfig{}
+		}
 		p.Models = nil
 		for _, id := range form.Models {
 			if id = strings.TrimSpace(id); id != "" {
 				p.Models = append(p.Models, id)
 			}
 		}
-		if p.APIKeyEnv != form.KeyEnv {
+		if form.Type != "acp" && p.APIKeyEnv != form.KeyEnv {
 			p.APIKey = ""
 		}
 		p.APIKeyEnv = form.KeyEnv

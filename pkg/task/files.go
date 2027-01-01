@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/snowmerak/q/v3/internal/qignore"
 	"hash/fnv"
 	"io"
 	"os"
@@ -42,6 +43,7 @@ func formatLineAnchors(lines []string, startLine int) string {
 }
 
 type pathGuard struct {
+	ignore       qignore.Workspace
 	allowedRoots []string
 	dataDir      string
 	workDir      string
@@ -93,7 +95,7 @@ func newPathGuard(allowedRoots []string, dataDir, workDir string) (*pathGuard, e
 			cleanWorkDir = filepath.Clean(abs)
 		}
 	}
-	return &pathGuard{allowedRoots: roots, dataDir: cleanDataDir, workDir: cleanWorkDir}, nil
+	return &pathGuard{ignore: qignore.Load(cleanWorkDir), allowedRoots: roots, dataDir: cleanDataDir, workDir: cleanWorkDir}, nil
 }
 
 func (g *pathGuard) defaultBaseDir() string {
@@ -387,6 +389,9 @@ func registerFileTools(r *Registry) {
 			sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 			var b strings.Builder
 			for _, e := range entries {
+				if guard.ignore.Ignored(filepath.Join(target, e.Name()), e.IsDir()) {
+					continue
+				}
 				kind := "file"
 				if e.IsDir() {
 					kind = "dir"

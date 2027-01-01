@@ -23,6 +23,8 @@ type line struct {
 	Steps      []step `json:",omitempty"`
 }
 type view struct {
+	Usage, SessionUsage                                     []q3.Metric
+	Window                                                  q3.Window
 	Compacted                                               int
 	Revision                                                uint64
 	IdleSeconds                                             int
@@ -87,6 +89,7 @@ func (s *Server) view(r request) view {
 	if a == nil {
 		return v
 	}
+	v.Usage = a.Usage
 	v.Agent = a.ID
 	v.Project = r.Project
 	for i := len(a.Sessions) - 1; i >= 0; i-- {
@@ -94,6 +97,8 @@ func (s *Server) view(r request) view {
 		t := thread{ID: session.ID, Project: session.Project, Title: "새 대화", Pending: session.Pending}
 		selected := session.ID == r.Session
 		if selected {
+			v.SessionUsage = session.Usage
+			v.Window = session.Window
 			v.Compacted = session.Digest.Through
 			v.Recall = a.Recollections(session)
 			v.Project, v.Pending, v.Objective, v.Executing = session.Project, session.Pending, session.Objective, session.Executing

@@ -28,7 +28,22 @@ export type Thread = {
 };
 export type AgentModels = { Chat: string; Review: string; Decisions: string };
 export type AgentLabel = { ID: string; Alias: string; Models: AgentModels };
+type Metric = {
+  Kind: string;
+  Model: string;
+  Calls: number;
+  Failed: number;
+  Cancelled: number;
+  Reported: number;
+  Input: number;
+  Output: number;
+  Total: number;
+  Millis: number;
+};
 export type View = {
+  Window: { Used: number; Limit: number; Model: string };
+  SessionUsage: Metric[] | null;
+  Usage: Metric[] | null;
   Revision: number;
   IdleSeconds: number;
   Agents: AgentLabel[] | null;
@@ -70,6 +85,7 @@ export type Panel =
   | "agents"
   | "project"
   | "memory"
+  | "usage"
   | "settings"
   | "model"
   | "documents"

@@ -21,13 +21,15 @@ type State struct {
 	path   string
 }
 type Agent struct {
-	ID, Alias string
-	Models    AgentModels `json:",omitzero"`
-	Sessions  []*Session
-	Facts     []Fact
-	Docs      map[string]Document
-	Revisions []Document
-	Learning  Learning
+	Discovered map[string]string `json:",omitempty"`
+	Usage      []Metric
+	ID, Alias  string
+	Models     AgentModels `json:",omitzero"`
+	Sessions   []*Session
+	Facts      []Fact
+	Docs       map[string]Document
+	Revisions  []Document
+	Learning   Learning
 }
 
 // Empty roles inherit the current application defaults, including for old agents.
@@ -47,6 +49,8 @@ func (s *State) SetModels(a *Agent, m AgentModels) error {
 }
 
 type Session struct {
+	Usage          []Metric
+	Window         Window
 	Digest         Digest `json:",omitzero"`
 	ID, Project    string
 	History        []llm.Message

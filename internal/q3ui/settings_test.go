@@ -177,3 +177,26 @@ func TestConfigureLive(t *testing.T) {
 		t.Fatal("invalid config replaced working settings")
 	}
 }
+
+func TestACPSettings(t *testing.T) {
+	s := fixture(t, nil)
+	s.cfg = config.Default()
+	s.cfg.Q3 = &config.Q3Config{}
+	v := s.settings()
+	v.Providers = []providerForm{{ID: "external", Type: "acp", ACPCommand: "sample", ACPArgs: []string{"acp", "--stdio"}, ACPCwd: t.TempDir(), ACPPolicy: "inherit", ACPModel: "small", ACPMode: "edit"}}
+	v.Search.AutoSkills = true
+	c, err := s.candidate(&v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.cfg = c
+	restored := s.settings()
+	p := restored.Providers[0]
+	if p.ACPCommand != "sample" || len(p.ACPArgs) != 2 || p.ACPMode != "edit" || p.ACPModel != "small" || p.ACPCwd != v.Providers[0].ACPCwd || !restored.Search.AutoSkills {
+		t.Fatal(p)
+	}
+	restored.Providers[0].ACPPolicy = "allow"
+	if _, err = s.candidate(&restored); err == nil {
+		t.Fatal("unexpected permanent grant")
+	}
+}

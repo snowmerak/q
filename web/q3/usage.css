@@ -1,0 +1,78 @@
+.usage nav {
+  display: flex;
+  gap: 4px;
+  background: #f0f4fa;
+  border-radius: 12px;
+  padding: 4px;
+  margin: 18px 0;
+}
+.usage nav button {
+  flex: 1;
+  padding: 9px 4px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.usage nav [aria-pressed="true"] {
+  background: white;
+  color: #2757ae;
+  border-radius: 9px;
+  box-shadow: 0 1px 4px #21365119;
+}
+.usage article,
+.usage details {
+  border-top: 1px solid #e1e7f0;
+  padding: 14px 0;
+  font-size: 14px;
+}
+.usage summary {
+  cursor: pointer;
+}
+.usage code {
+  display: block;
+  user-select: all;
+  font-size: 12px;
+}
+.usage pre {
+  max-height: 230px;
+  overflow: auto;
+  white-space: pre-wrap;
+  background: #f3f6fa;
+  padding: 12px;
+}
+.usage progress {
+  width: 100%;
+  accent-color: #4872cd;
+  height: 12px;
+  margin-top: 12px;
+}
+.usage .row {
+  justify-content: space-between;
+}
+.usage .outline {
+  padding: 6px 10px;
+  margin: 6px 0;
+}
+.usage article p {
+  margin: 4px 0;
+}
+header .metrics {
+  margin-left: auto;
+  gap: 6px;
+  padding: 8px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+header .metrics + .memory {
+  margin-left: 6px;
+}
+@media (max-width: 600px) {
+  header .metrics span {
+    display: none;
+  }
+  header .metrics {
+    flex-shrink: 0;
+  }
+  .context {
+    max-width: 45%;
+  }
+}

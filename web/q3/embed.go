@@ -7,6 +7,9 @@ import (
 	"io/fs"
 )
 
+//go:embed orb.png
+var Icon []byte
+
 //go:embed all:dist
 var files embed.FS
 

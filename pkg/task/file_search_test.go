@@ -174,3 +174,21 @@ func TestSearchFilesCacheEviction(t *testing.T) {
 		t.Fatal(entries)
 	}
 }
+
+func TestProjectDiscoveryRules(t *testing.T) {
+	root := t.TempDir()
+	putSearchFile(t, root, ".qignore", "secret/\n*.bak\n!keep.bak\n")
+	putSearchFile(t, root, "secret/token", "needle private")
+	putSearchFile(t, root, "test.bak", "needle excluded")
+	putSearchFile(t, root, "keep.bak", "needle public")
+	call := CallContext{WorkDir: root, AllowedRoots: []string{root}}
+	reg := NewRegistry(RegistryDeps{})
+	got := runFileSearch(t, reg, call, `{"pattern":"needle"}`)
+	if strings.Contains(got, "private") || strings.Contains(got, "excluded") || !strings.Contains(got, "public") {
+		t.Fatal(got)
+	}
+	out, err := reg.Execute(t.Context(), call, "list_directory", `{"path":"."}`)
+	if err != nil || strings.Contains(out.Content, "secret") || !strings.Contains(out.Content, "keep.bak") {
+		t.Fatal(err, out)
+	}
+}

@@ -642,3 +642,23 @@ func TestACPProcessHelper(t *testing.T) {
 	_, _ = fmt.Fprintf(os.Stderr, "%s/%s\n", os.Getenv("Q_ACP_PARENT_TEST"), os.Getenv("Q_ACP_OVERRIDE_TEST"))
 	os.Exit(1)
 }
+
+func TestInteractivePermissionOnlyOnce(t *testing.T) {
+	var req permissionRequest
+	if err := json.Unmarshal([]byte(`{"options":[{"kind":"allow_always","optionId":"forever"},{"kind":"reject_once","optionId":"no"},{"kind":"allow_once","optionId":"once"}]}`), &req); err != nil {
+		t.Fatal(err)
+	}
+	allow := false
+	s := chatStream{ctx: t.Context(), policy: "request", approve: func(context.Context, string) bool { return allow }}
+	if s.selectPermission(req) != "no" {
+		t.Fatal("denial ignored")
+	}
+	allow = true
+	if s.selectPermission(req) != "once" {
+		t.Fatal("expected one-time grant")
+	}
+	req.Options = req.Options[:2]
+	if s.selectPermission(req) != "no" {
+		t.Fatal("persistent permission granted")
+	}
+}

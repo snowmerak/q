@@ -202,7 +202,7 @@ func (l *Loop) reviewCall(ctx context.Context, j *Review, system string, input a
 	callCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	req := llm.ChatRequest{Model: l.ReviewModel, MaxTokens: &maxTokens, ReasoningEffort: l.ReviewEffort, Messages: []llm.Message{{Role: llm.RoleSystem, Content: system}, {Role: llm.RoleUser, Content: string(b)}}}
-	resp, err := l.Client.Chat(callCtx, req)
+	resp, err := l.chat(callCtx, "review", j.Session, req)
 	if err != nil {
 		return err
 	}

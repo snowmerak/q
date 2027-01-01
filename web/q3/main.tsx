@@ -1,6 +1,14 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import { createRoot } from "react-dom/client";
-import { Brain, ChevronDown, Folder, Menu, X } from "lucide-react";
+import { Usage } from "./usage";
+import {
+  ChartNoAxesColumn,
+  Brain,
+  ChevronDown,
+  Folder,
+  Menu,
+  X,
+} from "lucide-react";
 import {
   api,
   blank,
@@ -291,11 +299,31 @@ function App() {
           </button>
           {busy &&
             status &&
-            ["idle", "learn", "index"].includes(status.Action) && (
+            ["idle", "learn", "index", "compact"].includes(status.Action) && (
               <small role="status">
-                {status.Action === "index" ? "색인 중" : "회고 중"}
+                {status.Action === "compact"
+                  ? "압축 중"
+                  : status.Action === "index"
+                    ? "색인 중"
+                    : "회고 중"}
               </small>
             )}
+          {current && (
+            <button
+              className="metrics"
+              title="사용량과 Loom 저장소"
+              aria-label="사용량과 저장소"
+              onClick={() => setPanel("usage")}
+            >
+              <ChartNoAxesColumn size={18} />
+              <span>
+                {view.Window?.Limit
+                  ? Math.round((view.Window.Used * 100) / view.Window.Limit) +
+                    "%"
+                  : "사용량"}
+              </span>
+            </button>
+          )}
           <button
             className="memory outline"
             disabled={!current}
@@ -353,7 +381,17 @@ function App() {
       </main>
       {panel && !status?.Prompt && (
         <Dialog key={panel} close={close}>
-          {panel === "settings" ? (
+          {panel === "usage" ? (
+            <Usage
+              scope={selection}
+              view={view}
+              locked={locked}
+              compact={() => {
+                close();
+                void start("compact");
+              }}
+            />
+          ) : panel === "settings" ? (
             <SettingsPanel
               locked={locked}
               models={view.Models}

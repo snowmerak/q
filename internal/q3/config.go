@@ -20,6 +20,13 @@ import (
 func (l *Loop) ConfigureModels(cfg config.Config, chatOverride string) {
 	roles, models := cfg.LLM.Roles, l.Agent.Models
 	l.Model = cmp.Or(chatOverride, models.Chat, roles.ChatModel)
+	l.AutoSkills = cfg.Q3 != nil && cfg.Q3.AutoSkills
+	l.ACP = false
+	for _, p := range cfg.LLM.Providers {
+		if p.Type == "acp" && p.Enabled && strings.HasPrefix(l.Model, cmp.Or(p.Prefix, p.ID)+"/") {
+			l.ACP = true
+		}
+	}
 	l.Effort = roles.ChatReasoningEffort
 	l.ReviewModel = cmp.Or(models.Review, roles.MemoryModel)
 	l.ReviewEffort = roles.MemoryReasoningEffort
