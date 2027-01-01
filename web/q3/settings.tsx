@@ -117,6 +117,7 @@ type Config = {
     revision?: string;
   };
   Search: {
+    tool_approval?: "request" | "auto" | "always";
     driver?: string;
     url?: string;
     index?: string;
@@ -714,7 +715,7 @@ export function SettingsPanel({ locked, models, saved }: Props) {
                           value={p.ACPPolicy || "inherit"}
                           onChange={(e) => edit({ ACPPolicy: e.target.value })}
                         >
-                          <option value="inherit">매번 확인</option>
+                          <option value="inherit">도구 승인 설정 따르기</option>
                           <option value="reject">거절</option>
                           {p.ACPPolicy === "allow" && (
                             <option value="allow">항상 허용 · 파일 설정</option>
@@ -1081,6 +1082,7 @@ function ToolSettings({
   patch: (v: Partial<Config>) => void;
   locked: boolean;
 }) {
+  const mode = c.Search.tool_approval || "request";
   const [status, setStatus] = useState<MCPStatus>();
   const [error, fail] = useState("");
   const [pending, wait] = useState(false);
@@ -1125,10 +1127,45 @@ function ToolSettings({
   }
   return (
     <>
+      <h3 id="approval-title">도구 호출 승인</h3>
+      <div
+        className="theme-options approval-options"
+        role="group"
+        aria-labelledby="approval-title"
+      >
+        {(
+          [
+            ["request", "매번 확인"],
+            ["auto", "Auto Guard"],
+            ["always", "항상 승인"],
+          ] as const
+        ).map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={mode === value}
+            onClick={() =>
+              patch({ Search: { ...c.Search, tool_approval: value } })
+            }
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <p aria-live="polite" className={mode === "always" ? "error" : ""}>
+        {mode === "always"
+          ? "모든 에이전트가 파일 삭제, 명령 실행, 브라우저와 MCP 호출도 확인 없이 수행해요. 신뢰하는 환경에서만 사용하세요."
+          : mode === "auto"
+            ? "사용자 요청과 도구 인자를 에이전트의 Decisions 모델에 보내요. 안전하다고 판단한 호출만 자동 승인하고 판단이 불확실하거나 모델을 사용할 수 없으면 직접 확인해요."
+            : "파일 읽기를 포함해 도구를 호출할 때마다 실행 여부를 물어봐요."}
+      </p>
+      <small>
+        모든 에이전트에 적용돼요. 작업 시작·종료와 사용자 질문은 제외돼요.
+      </small>
       <h3>MCP 서버</h3>
       <p>
         사용을 켜고 저장하면 서버에 연결해요. 표준 입출력 서버는 이 컴퓨터에서
-        실행돼요. 도구 호출은 매번 승인을 받아요.
+        실행돼요.
       </p>
       {status?.Busy && <p role="status">서버에 연결하고 있어요…</p>}
       {(error || status?.Error) && (

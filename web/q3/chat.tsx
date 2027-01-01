@@ -422,7 +422,10 @@ export function Question({
       <h2>{prompt.Tool ? "작업 승인" : "추가 질문"}</h2>
       {prompt.Tool ? (
         <>
-          <p>이 작업을 한 번 허용할까요?</p>
+          <p>
+            {prompt.AutoGuard && "Auto Guard에서 자동 승인하지 않았어요. "}
+            이 작업을 한 번 허용할까요?
+          </p>
           <strong>{prompt.Tool}</strong>
           <pre>{prompt.Arguments}</pre>
           <div className="row">

@@ -322,3 +322,9 @@ dialog:has(.preferences) {
   color: var(--link);
   font-weight: 680;
 }
+.approval-options {
+  margin-bottom: 10px;
+}
+.approval-options button:last-child[aria-pressed="true"] {
+  color: var(--danger);
+}

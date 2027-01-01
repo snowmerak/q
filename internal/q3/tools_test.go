@@ -92,6 +92,9 @@ func TestMCPLoom(t *testing.T) {
 			l.Session.Objective = "check"
 			approved := false
 			l.Approve = func(name, raw string) (bool, error) {
+				if name == "loom_inspect" || name == "loom_read" || name == "loom_eval" {
+					return true, nil
+				}
 				if name != tool || raw != `{"id":42}` {
 					t.Fatal(name, raw)
 				}

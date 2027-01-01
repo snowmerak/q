@@ -36,15 +36,16 @@ type Config struct {
 }
 
 type Q3Config struct {
-	QuitOnClose bool   `json:"quit_on_close,omitempty"`
-	Theme       string `json:"theme,omitempty"`
-	AutoSkills  bool   `json:"auto_skills"`
-	IdleSeconds int    `json:"idle_seconds"`
-	Driver      string `json:"driver,omitempty"`
-	URL         string `json:"url,omitempty"`
-	Index       string `json:"index,omitempty"`
-	TokenEnv    string `json:"token_env,omitempty"`
-	GaruDir     string `json:"garu_dir,omitempty"`
+	ToolApproval string `json:"tool_approval,omitempty"`
+	QuitOnClose  bool   `json:"quit_on_close,omitempty"`
+	Theme        string `json:"theme,omitempty"`
+	AutoSkills   bool   `json:"auto_skills"`
+	IdleSeconds  int    `json:"idle_seconds"`
+	Driver       string `json:"driver,omitempty"`
+	URL          string `json:"url,omitempty"`
+	Index        string `json:"index,omitempty"`
+	TokenEnv     string `json:"token_env,omitempty"`
+	GaruDir      string `json:"garu_dir,omitempty"`
 }
 
 type ServerConfig struct {

@@ -311,6 +311,7 @@ func (s *Server) applyLocked(next config.Config, ln net.Listener, bindErr error)
 	oldSearch, newSearch := q3.SearchSettings(s.cfg), q3.SearchSettings(next)
 	// Presentation and turn preferences do not affect the search connection.
 	oldSearch.QuitOnClose = newSearch.QuitOnClose
+	oldSearch.ToolApproval = newSearch.ToolApproval
 	oldSearch.Theme, oldSearch.IdleSeconds, oldSearch.AutoSkills = newSearch.Theme, newSearch.IdleSeconds, newSearch.AutoSkills
 	if !same(s.cfg.Embeddings, next.Embeddings) || !same(s.cfg.Decisions, next.Decisions) || !same(s.cfg.LLM.Providers, next.LLM.Providers) || oldSearch != newSearch {
 		s.library.Close()

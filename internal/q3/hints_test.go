@@ -46,6 +46,7 @@ func skillLoop(t *testing.T) *Loop {
 
 func TestSkillTriggers(t *testing.T) {
 	l := skillLoop(t)
+	l.Approve = func(name, _ string) (bool, error) { return name == "get_skill", nil }
 	l.Ask = func(string) (string, error) { return "feedback", nil }
 	l.Client = &script{calls("task_start", `{"objective":"check"}`), calls("ask_to_user", `{"question":"which?"}`), calls("get_skill", `{"id":"s0"}`), calls("task_complete", `{"summary":"done","reply":"마쳤어","outcome":"succeeded"}`)}
 	if err := l.Turn(t.Context(), "go"); err != nil {

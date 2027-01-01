@@ -69,7 +69,7 @@ func TestCLI(t *testing.T) {
 	}
 	exec := func(args ...string) string {
 		var out bytes.Buffer
-		if err := run(t.Context(), args, strings.NewReader("n\n"), &out, io.Discard); err != nil {
+		if err := run(t.Context(), args, strings.NewReader("y\nn\n"), &out, io.Discard); err != nil {
 			t.Fatalf("%s: %v", args[0], err)
 		}
 		return out.String()

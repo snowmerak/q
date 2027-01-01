@@ -138,7 +138,6 @@ func (l *Loop) request(ctx context.Context) (llm.ChatRequest, error) {
 		req.ConversationID = "q3:" + l.Agent.ID + "/" + s.ID
 		req.WorkingDirectory = s.Project
 		req.ACPPermissionPolicy = "request"
-		req.ACPApprove = l.ACPApprove
 	}
 	from := s.Digest.Through
 	msgs := l.messagesFrom(from)

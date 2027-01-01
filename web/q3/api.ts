@@ -1,6 +1,7 @@
 export type Theme = "system" | "light" | "dark";
 export type Prompt = {
   ID: string;
+  AutoGuard?: boolean;
   Tool: string;
   Question: string;
   Arguments: string;

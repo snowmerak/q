@@ -19,6 +19,7 @@ import (
 // ConfigureModels resolves each role for this operation without changing shared gateways.
 func (l *Loop) ConfigureModels(cfg config.Config, chatOverride string) {
 	roles, models := cfg.LLM.Roles, l.Agent.Models
+	l.guard = newToolGuard(cfg, models.Decisions)
 	l.Model = cmp.Or(chatOverride, models.Chat, roles.ChatModel)
 	l.AutoSkills = cfg.Q3 != nil && cfg.Q3.AutoSkills
 	l.ACP = false
@@ -85,6 +86,11 @@ func ValidateConfig(c config.Config) error {
 		return errors.New("Q3 설정을 확인하세요")
 	}
 	q := c.Q3
+	switch q.ToolApproval {
+	case "", "request", "auto", "always":
+	default:
+		return errors.New("도구 승인 방식을 확인하세요")
+	}
 	switch q.Theme {
 	case "", "system", "light", "dark":
 	default:

@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/snowmerak/q/v3/internal/agentinstructions"
+	"github.com/snowmerak/q/v3/pkg/domain"
 	llm "github.com/snowmerak/q/v3/pkg/llm"
 	"github.com/snowmerak/q/v3/pkg/task"
 )
@@ -23,6 +24,7 @@ type ChatClient interface {
 }
 
 type Loop struct {
+	guard                     toolGuard
 	AutoSkills                bool
 	loader                    *agentinstructions.Loader
 	guidance                  []llm.Message
@@ -184,12 +186,31 @@ func (l *Loop) invoke(ctx context.Context, c llm.ToolCall, user string, alone bo
 		if arg.Basis != "explicit" && arg.Basis != "inferred" {
 			return "", errors.New("basis must be explicit or inferred")
 		}
+		if err := l.authorize(ctx, task.ToolSpec{Name: name, Source: domain.ToolSourceBuiltin, Risk: task.RiskWrite}, raw, user); err != nil {
+			return "", err
+		}
 		return l.Agent.Remember(s, user, arg.Key, arg.Value, arg.Quote, arg.Basis == "explicit")
 	case "ask_to_user":
 		return l.Ask(arg.Question)
 	}
 	if s.Objective == "" {
 		return "", errors.New("call task_start before work")
+	}
+	if !slices.ContainsFunc(l.definitions(), func(d llm.Tool) bool { return d.Function.Name == name }) {
+		return "", errors.New("tool unavailable")
+	}
+	spec := task.ToolSpec{Name: name, Source: domain.ToolSourceBuiltin, Risk: task.RiskRead}
+	switch name {
+	case "get_skill_resource", "get_skill", "get_archive_record", "search_archive", "search_skills":
+	default:
+		var ok bool
+		spec, ok = l.Tools.Lookup(name)
+		if !ok {
+			return "", errors.New("tool unavailable")
+		}
+	}
+	if err := l.authorize(ctx, spec, raw, user); err != nil {
+		return "", err
 	}
 	if name == "get_skill_resource" {
 		d, ok := l.Agent.Docs[arg.ID]
@@ -226,40 +247,6 @@ func (l *Loop) invoke(ctx context.Context, c llm.ToolCall, user string, alone bo
 		}
 		b, err := json.Marshal(results)
 		return string(b), err
-	}
-	allowed := false
-	for _, d := range l.definitions() {
-		if d.Function.Name == name {
-			allowed = true
-			break
-		}
-	}
-	if !allowed || l.Tools == nil {
-		return "", errors.New("tool unavailable")
-	}
-	spec, ok := l.Tools.Lookup(name)
-	if !ok {
-		return "", errors.New("tool unavailable")
-	}
-	if spec.Risk != task.RiskRead {
-		var approved bool
-		var err error
-		if l.Approve != nil {
-			approved, err = l.Approve(name, raw)
-		} else {
-			var answer string
-			answer, err = l.Ask(fmt.Sprintf("Allow %s %q? [y/N]", name, raw))
-			approved = strings.EqualFold(strings.TrimSpace(answer), "y")
-		}
-		if err != nil {
-			return "", err
-		}
-		if !approved {
-			return "", errors.New("user denied action")
-		}
-	}
-	if err := ctx.Err(); err != nil {
-		return "", err
 	}
 	result, err := l.Tools.Execute(ctx, task.CallContext{SessionID: s.ID, TurnID: s.TurnID, WorkDir: s.Project, AllowedRoots: []string{s.Project}, DataDir: l.Dir}, name, raw)
 	if spec.Risk != task.RiskRead && ctx.Err() != nil && (err != nil || result.IsError) {
@@ -344,6 +331,9 @@ func (l *Loop) Turn(ctx context.Context, input string) (retErr error) {
 		req, err := l.request(ctx)
 		if err != nil {
 			return err
+		}
+		if l.ACP {
+			req.ACPApprove = l.guard.acp(user, l.ACPApprove)
 		}
 		s.Window = Window{Model: l.Model, Used: estimate(req.Messages) + estimate(req.Tools) + 64, Limit: l.chatWindow()}
 		msg, err := l.complete(ctx, req)

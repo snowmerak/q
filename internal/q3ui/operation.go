@@ -17,6 +17,7 @@ import (
 
 type prompt struct {
 	ID, Question, Tool, Arguments string
+	AutoGuard                     bool
 }
 type step struct{ Tool, State string }
 
@@ -306,6 +307,7 @@ func (s *Server) execute(ctx context.Context, r request, l *q3.Loop, op *operati
 				s.mu.Unlock()
 				return request{}, context.Canceled
 			}
+			p.AutoGuard = p.Tool != "" && s.cfg.Q3 != nil && s.cfg.Q3.ToolApproval == "auto"
 			answers := make(chan request, 1)
 			op.answer = answers
 			s.status.Prompt = &p
