@@ -309,6 +309,7 @@ func (l *Loop) Turn(ctx context.Context, input string) (retErr error) {
 		}
 		s.Pending = true
 		s.TurnID = uuid.NewString()
+		s.TurnIDs = append(s.TurnIDs, s.TurnID)
 		s.LastOutcome = ""
 		l.record(llm.Message{Role: llm.RoleUser, Content: input})
 		l.report("recall", "")

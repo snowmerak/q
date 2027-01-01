@@ -242,7 +242,7 @@ func (s *Server) handle(ctx context.Context, r request) (any, error) {
 		return s.settings(), nil
 	case "revision":
 		review := ""
-		if s.status.Action == "idle" {
+		if s.status.Action == "idle" || s.status.Action == "deleteSession" {
 			review = s.status.ID
 		}
 		return data{"Revision": s.revision, "BackgroundReview": review, "Error": s.configError, "Listener": s.listenError}, nil
@@ -327,13 +327,19 @@ func (s *Server) services(ctx context.Context, loop *q3.Loop, needLibrary bool) 
 			loop.ReviewWindow = int(m.ContextLength)
 		}
 	}
-	if needLibrary && s.library == nil {
+	if needLibrary {
+		s.openLibrary(ctx)
+	}
+	loop.Library = s.library
+	return nil
+}
+
+func (s *Server) openLibrary(ctx context.Context) {
+	if s.library == nil {
 		lib, err := q3.NewLibrary(ctx, s.dir, s.cfg, io.Discard)
 		if err != nil {
 			s.warn("검색 연결 실패 · " + err.Error())
 		}
 		s.library = lib
 	}
-	loop.Library = s.library
-	return nil
 }

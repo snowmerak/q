@@ -15,6 +15,34 @@ import (
 	llm "github.com/snowmerak/q/v3/pkg/llm"
 )
 
+func TestDeleteSession(t *testing.T) {
+	s := fixture(t, replies{{Content: "reply"}})
+	a := run(t, s, request{Action: "create", Text: "A"}).(data)["Agent"].(string)
+	b := run(t, s, request{Action: "create", Text: "B"}).(data)["Agent"].(string)
+	sent := run(t, s, request{Action: "send", Agent: a, Text: "first"}).(status)
+	until(t, s, func(st status) bool { return !st.Busy })
+	for _, r := range []request{
+		{Action: "deleteSession", Agent: b, Session: sent.Session},
+		{Action: "deleteSession", Agent: a},
+		{Action: "deleteSession", Agent: "A", Session: sent.Session},
+	} {
+		if _, err := s.handle(t.Context(), r); err == nil {
+			t.Fatal("accepted invalid deletion", r)
+		}
+	}
+	s.client = nil
+	s.cfg.LLM.Roles.ChatModel = ""
+	run(t, s, request{Action: "deleteSession", Agent: a, Session: sent.Session})
+	until(t, s, func(st status) bool { return !st.Busy })
+	v := run(t, s, request{Action: "view", Agent: a, Session: sent.Session}).(view)
+	if len(v.Sessions) != 0 || len(v.Messages) != 0 || v.CanLearn || len(v.Agents) != 2 {
+		t.Fatal("not deleted", v)
+	}
+	if _, err := s.handle(t.Context(), request{Action: "deleteSession", Agent: a, Session: sent.Session}); err == nil {
+		t.Fatal("deleted missing session")
+	}
+}
+
 func TestEditAgentName(t *testing.T) {
 	s := fixture(t, nil)
 	a := run(t, s, request{Action: "create", Text: "개발"}).(data)["Agent"].(string)

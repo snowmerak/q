@@ -18,6 +18,7 @@ import {
   type Panel,
   type Selection,
   type Status,
+  type Thread,
   type View,
 } from "./api";
 import { Sidebar, PanelContent, Dialog } from "./panels";
@@ -30,6 +31,7 @@ function App() {
   const [view, setView] = useState<View>();
   const [selection, setSelection] = useState<Selection>(blank);
   const [panel, setPanel] = useState<Panel>("");
+  const [deleting, setDeleting] = useState<Thread>();
   const [status, setStatus] = useState<Status>();
   const [error, setError] = useState("");
   const [model, setModel] = useState("");
@@ -262,7 +264,10 @@ function App() {
     );
   const project = selection.Project;
   const active = !!selection.Session || (busy && status?.Action === "send");
-  const close = () => setPanel("");
+  const close = () => {
+    setPanel("");
+    setDeleting(undefined);
+  };
   return (
     <div
       data-theme={view.Theme || "system"}
@@ -282,6 +287,10 @@ function App() {
         alias={current?.Alias}
         locked={locked}
         selected={selection.Session}
+        remove={(thread) => {
+          setDeleting(thread);
+          setPanel("deleteSession");
+        }}
         select={select}
         open={(p) => {
           setPanel(p);
@@ -314,6 +323,9 @@ function App() {
             <span>{project ? name(project) : "일반 대화"}</span>
             <ChevronDown size={16} />
           </button>
+          {busy && status?.Action === "deleteSession" && (
+            <small role="status">대화 삭제 중</small>
+          )}
           {busy &&
             status &&
             ["idle", "learn", "index", "compact"].includes(status.Action) && (
@@ -398,7 +410,38 @@ function App() {
       </main>
       {panel && !status?.Prompt && (
         <Dialog key={panel} close={close}>
-          {panel === "usage" ? (
+          {panel === "deleteSession" && deleting ? (
+            <>
+              <h2>대화를 삭제할까요?</h2>
+              <strong>{deleting.Title}</strong>
+              <p>{deleting.Project || "일반 대화"}</p>
+              <p>
+                대화 기록과 검색·회상에 쓰는 원문을 삭제하고, 이 대화의 남은
+                회고를 취소해요. 이미 배운 이름, 호칭, 성격, 가치관과 등록한
+                지식은 유지돼요.
+              </p>
+              {deleting.Pending && (
+                <p>중단된 작업은 이어갈 수 없고, 실행한 작업은 그대로 남아요.</p>
+              )}
+              <p>삭제한 대화는 복구할 수 없어요.</p>
+              <div className="row">
+                <button className="outline" onClick={close}>
+                  취소
+                </button>
+                <button
+                  className="primary delete-thread"
+                  disabled={locked}
+                  onClick={() => {
+                    close();
+                    setMobile(false);
+                    void start("deleteSession", { Session: deleting.ID });
+                  }}
+                >
+                  대화 삭제
+                </button>
+              </div>
+            </>
+          ) : panel === "usage" ? (
             <Usage
               scope={selection}
               view={view}

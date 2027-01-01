@@ -22,15 +22,16 @@ type State struct {
 	path   string
 }
 type Agent struct {
-	Discovered map[string]string `json:",omitempty"`
-	Usage      []Metric
-	ID, Alias  string
-	Models     AgentModels `json:",omitzero"`
-	Sessions   []*Session
-	Facts      []Fact
-	Docs       map[string]Document
-	Revisions  []Document
-	Learning   Learning
+	Discovered            map[string]string `json:",omitempty"`
+	Usage                 []Metric
+	ID, Alias             string
+	Models                AgentModels `json:",omitzero"`
+	Sessions              []*Session
+	Facts                 []Fact
+	Docs                  map[string]Document
+	Revisions             []Document
+	PendingArchiveDeletes map[string][]string `json:",omitempty"`
+	Learning              Learning
 }
 
 // Empty roles inherit the current application defaults, including for old agents.
@@ -59,6 +60,7 @@ type Session struct {
 	Pending        bool
 	Executing      string
 	TurnID         string
+	TurnIDs        []string `json:",omitempty"`
 	LastOutcome    string
 	OpenEvents     []Event
 	Hints          []HintBatch

@@ -65,6 +65,8 @@ func TestSearchServers(t *testing.T) {
 				}
 				l := testLoop(t)
 				l.Library = &Library{search: s, warning: io.Discard}
+				l.record(llm.Message{Role: llm.RoleUser, Content: "자전거"})
+				l.Agent.Add("archive", "general", "retained/1/user", "자전거")
 				l.Agent.Add("skill", "general", "bike/SKILL.md", "---\nname: bike\ndescription: 자전거\n---\nprivate body")
 				if err = l.Library.Sync(ctx, l.Agent, false); err != nil {
 					t.Fatal(err)
@@ -73,6 +75,24 @@ func TestSearchServers(t *testing.T) {
 					if _, err = s.request(ctx, "POST", "/"+s.name+"/_refresh", nil, nil); err != nil {
 						t.Fatal(err)
 					}
+				}
+				before, err := s.Find(ctx, l.Agent.ID, "general", "archive", "자전거", 8)
+				if err != nil || len(before) != 2 {
+					t.Fatal("archive fixture", before, err)
+				}
+				if err := l.Agent.DeleteSession(l.Session.ID); err != nil {
+					t.Fatal(err)
+				}
+				if err := l.Library.SyncTurn(ctx, l.Agent); err != nil {
+					t.Fatal(err)
+				}
+				after, err := s.Find(ctx, l.Agent.ID, "general", "archive", "자전거", 8)
+				if err != nil || len(after) != 1 || l.Agent.Docs[after[0]].Source != "retained/1/user" {
+					t.Fatal("unexpected archive after delete", after, err)
+				}
+				l.Session, err = l.Agent.Session("", "")
+				if err != nil {
+					t.Fatal(err)
 				}
 				query := "자전거를"
 				if driver == "qdrant" {

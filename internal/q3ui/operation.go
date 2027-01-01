@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -121,6 +122,10 @@ func (s *Server) start(r request) (any, error) {
 			}
 			s.mcpScope = scope
 		}
+	case "deleteSession":
+		if err := a.DeleteSession(r.Session); err != nil {
+			return nil, err
+		}
 	case "idle", "learn":
 		if !a.Idle() {
 			return nil, errors.New("열린 작업을 먼저 완료하거나 취소하세요")
@@ -209,6 +214,24 @@ func (s *Server) warn(msg string) {
 }
 
 func (s *Server) execute(ctx context.Context, r request, l *q3.Loop, op *operation) error {
+	if r.Action == "deleteSession" {
+		if err := l.State.Save(); err != nil {
+			return err
+		}
+		if len(l.Agent.PendingArchiveDeletes) > 0 {
+			cleanup, cancel := context.WithTimeout(ctx, 8*time.Second)
+			defer cancel()
+			s.openLibrary(cleanup)
+			err := s.library.FlushArchiveDeletes(cleanup, l.Agent)
+			if err != nil || len(l.Agent.PendingArchiveDeletes) > 0 {
+				s.warn("대화를 삭제했습니다. 검색 서버에 남은 원문은 해당 색인에 다시 동기화할 때 삭제합니다.")
+			}
+			if err := l.State.Save(); err != nil {
+				s.warn("대화를 삭제했지만 색인 정리 상태를 저장하지 못했습니다. 다음 동기화 때 재시도합니다.")
+			}
+		}
+		return nil
+	}
 	if r.Action == "cancel" {
 		return l.Cancel()
 	}

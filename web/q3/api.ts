@@ -85,6 +85,7 @@ export type View = {
 export type Selection = { Agent: string; Session: string; Project: string };
 export type Panel =
   | "agents"
+  | "deleteSession"
   | "project"
   | "memory"
   | "usage"

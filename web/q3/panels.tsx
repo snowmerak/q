@@ -10,6 +10,7 @@ import {
   Search,
   Settings,
   Sparkle,
+  Trash2,
   X,
 } from "lucide-react";
 import {
@@ -18,6 +19,7 @@ import {
   name,
   type AgentModels,
   type Panel,
+  type Thread,
   type View,
   type Selection,
 } from "./api";
@@ -38,7 +40,13 @@ export function Sidebar({
   select,
   open,
   collapse,
-}: Nav & { alias?: string; selected: string; collapse: () => void }) {
+  remove,
+}: Nav & {
+  alias?: string;
+  selected: string;
+  collapse: () => void;
+  remove: (thread: Thread) => void;
+}) {
   const [find, setFind] = useState(false);
   const [query, setQuery] = useState("");
   const items = (view.Sessions ?? []).filter(
@@ -93,17 +101,27 @@ export function Sidebar({
       )}
       <nav>
         {items.map((t) => (
-          <button
-            key={t.ID}
-            disabled={locked}
-            className={selected === t.ID ? "selected" : ""}
-            title={t.Title + " " + t.Project}
-            onClick={() => select({ Session: t.ID, Project: t.Project })}
-          >
-            {t.Project ? <Folder /> : <MessageCircle />}
-            <span>{t.Title}</span>
-            {t.Pending && <small>중단</small>}
-          </button>
+          <div key={t.ID} className="thread-row">
+            <button
+              disabled={locked}
+              className={selected === t.ID ? "selected" : ""}
+              title={t.Title + " " + t.Project}
+              onClick={() => select({ Session: t.ID, Project: t.Project })}
+            >
+              {t.Project ? <Folder /> : <MessageCircle />}
+              <span>{t.Title}</span>
+              {t.Pending && <small>중단</small>}
+            </button>
+            <button
+              className="remove-thread"
+              disabled={locked}
+              aria-label={t.Title + " 대화 삭제"}
+              title="대화 삭제"
+              onClick={() => remove(t)}
+            >
+              <Trash2 />
+            </button>
+          </div>
         ))}
         {!items.length && (
           <small>{find ? "검색 결과가 없어요" : "아직 대화가 없어요"}</small>

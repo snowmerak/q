@@ -149,11 +149,20 @@ const (
 func (l *Library) SyncTurn(ctx context.Context, a *Agent) error {
 	return l.syncDocs(ctx, a, false, syncRegular)
 }
+func (s *Search) stamp() string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(s.cfg.Driver+s.cfg.URL+s.name)))
+}
+
 func (l *Library) syncDocs(ctx context.Context, a *Agent, force bool, mode syncMode) error {
 	if l == nil {
 		return errors.New("먼저 환경 설정에서 검색 서버를 연결하세요")
 	}
-	stamp := fmt.Sprintf("%x", sha256.Sum256([]byte(l.search.cfg.Driver+l.search.cfg.URL+l.search.name)))
+	// A server that disallows deletion may still accept new documents.
+	var cleanupErr error
+	if mode != syncDiscovered {
+		cleanupErr = l.FlushArchiveDeletes(ctx, a)
+	}
+	stamp := l.search.stamp()
 	for id, d := range a.Docs {
 		managed := d.Kind == "skill" && a.Discovered[d.Scope+"\x00"+d.Source] != ""
 		if mode == syncRegular && managed || mode == syncDiscovered && !managed {
@@ -171,7 +180,7 @@ func (l *Library) syncDocs(ctx context.Context, a *Agent, force bool, mode syncM
 		d.Indexed = stamp
 		a.Docs[id] = d
 	}
-	return nil
+	return cleanupErr
 }
 
 // The registry is shared, but the model is scoped to the agent making the query.
