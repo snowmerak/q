@@ -21,7 +21,9 @@ import (
 
 const lineAnchorAlphabet = "ZPMQVRWSNKTXJBYH"
 
-var lineAnchorRE = regexp.MustCompile(`^(\d+)#([ZPMQVRWSNKTXJBYH]{2})$`)
+// Models sometimes copy the whole read_file line. Only the leading
+// line number and two hash characters identify the anchor.
+var lineAnchorRE = regexp.MustCompile(`^(\d+)#([` + lineAnchorAlphabet + `]{2})`)
 
 func lineHash(content string, lineNum int) string {
 	h := fnv.New32a()
@@ -253,7 +255,7 @@ func registerFileTools(r *Registry) {
 
 	r.register(ToolSpec{
 		Name:        "edit_file",
-		Description: "Replace an anchored line range [start_anchor..end_anchor] using LINE#HASH tokens from read_file, written atomically.",
+		Description: "Atomically replace lines from start_anchor through end_anchor. Use LINE#HASH from read_file. Text after the two hash characters is ignored in both anchors.",
 		Source:      domain.ToolSourceBuiltin,
 		Risk:        RiskWrite,
 		Parameters: map[string]any{
@@ -301,10 +303,10 @@ func registerFileTools(r *Registry) {
 				return ToolOutput{Content: fmt.Sprintf("anchor line %d out of range (%d lines)", endLine, len(lines)), IsError: true}, nil
 			}
 			if got := lineHash(lines[startLine-1], startLine); got != startHash {
-				return ToolOutput{Content: fmt.Sprintf("stale start_anchor %s (current %d#%s); re-read file", args.StartAnchor, startLine, got), IsError: true}, nil
+				return ToolOutput{Content: fmt.Sprintf("stale start_anchor %d#%s (current %d#%s); re-read file", startLine, startHash, startLine, got), IsError: true}, nil
 			}
 			if got := lineHash(lines[endLine-1], endLine); got != endHash {
-				return ToolOutput{Content: fmt.Sprintf("stale end_anchor %s (current %d#%s); re-read file", args.EndAnchor, endLine, got), IsError: true}, nil
+				return ToolOutput{Content: fmt.Sprintf("stale end_anchor %d#%s (current %d#%s); re-read file", endLine, endHash, endLine, got), IsError: true}, nil
 			}
 
 			replacementLines := strings.Split(strings.ReplaceAll(args.NewContent, "\r\n", "\n"), "\n")
