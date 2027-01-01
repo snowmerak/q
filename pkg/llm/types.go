@@ -274,6 +274,9 @@ type Model struct {
 	ContextLength   int64              `json:"context_length,omitempty"`
 	MaxOutputTokens int64              `json:"max_output_tokens,omitempty"`
 	Capabilities    *ModelCapabilities `json:"capabilities,omitempty"`
+
+	// DiscoveredContextLength retains the provider value before a local override.
+	DiscoveredContextLength int64 `json:"-"`
 }
 
 // ModelMetadata contains optional model capabilities that can be discovered

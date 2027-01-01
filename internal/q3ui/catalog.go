@@ -14,11 +14,13 @@ import (
 type modelChoice struct{ Provider, ID, Model string }
 type modelCatalog struct {
 	Models, Judges []modelChoice
+	// Keyed by the full routed ID, including the provider prefix.
+	ContextLengths map[string]int64
 	Partial        bool
 }
 
 func (s *Server) catalog(ctx context.Context, refresh bool) (modelCatalog, error) {
-	out := modelCatalog{Models: []modelChoice{}, Judges: []modelChoice{}}
+	out := modelCatalog{Models: []modelChoice{}, Judges: []modelChoice{}, ContextLengths: make(map[string]int64)}
 	s.mu.Lock()
 	if s.ctx.Err() != nil {
 		s.mu.Unlock()
@@ -59,6 +61,9 @@ func (s *Server) catalog(ctx context.Context, refresh bool) (modelCatalog, error
 		prefix, raw, ok := strings.Cut(m.ID, "/")
 		if ok && routes[prefix] != "" {
 			out.Models = append(out.Models, modelChoice{Provider: routes[prefix], ID: m.ID, Model: raw})
+			if m.DiscoveredContextLength > 0 {
+				out.ContextLengths[m.ID] = m.DiscoveredContextLength
+			}
 		}
 	}
 	for _, m := range g.DecisionModels() {

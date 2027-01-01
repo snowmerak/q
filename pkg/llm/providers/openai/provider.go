@@ -133,6 +133,12 @@ func (p *Provider) ListModels(ctx context.Context) ([]llmprovider.Model, error) 
 	if err := json.NewDecoder(response.Body).Decode(&envelope); err != nil {
 		return nil, fmt.Errorf("openai: decode model list: %w", err)
 	}
+	loaded := p.LoadedContexts(ctx, envelope.Data)
+	for i, m := range envelope.Data {
+		if n, ok := loaded[m.ID]; ok {
+			envelope.Data[i].ContextLength = max(0, n)
+		}
+	}
 	return envelope.Data, nil
 }
 

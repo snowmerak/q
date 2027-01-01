@@ -248,6 +248,23 @@ dialog:has(.preferences) {
 .form-grid .model-picker {
   margin: 0;
 }
+.model-context {
+  grid-column: 1 / -1;
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.model-context .row {
+  align-items: end;
+}
+.model-context label {
+  flex: 1;
+}
+.model-context input {
+  width: 100%;
+}
 .sheet .model-picker select {
   margin: 0;
 }

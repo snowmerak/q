@@ -46,6 +46,40 @@ func TestListModelsAcceptsFlatCapabilityNames(t *testing.T) {
 	}
 }
 
+func TestLMStudioDiscoveryFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name, owner string
+		legacy      bool
+		want        int64
+	}{
+		{"ordinary endpoint", "other", false, 4096},
+		{"native endpoint unavailable", "organization_owner", false, 4096},
+		{"legacy loaded length", "lmstudio", true, 32768},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v1/models" {
+					_, _ = io.WriteString(w, `{"data":[{"id":"chat","owned_by":"`+tc.owner+`","context_length":4096}]}`)
+					return
+				}
+				if tc.owner == "other" {
+					t.Errorf("unexpected native probe %s", r.URL.Path)
+				}
+				if r.URL.Path == "/api/v0/models" && tc.legacy {
+					_, _ = io.WriteString(w, `{"data":[{"id":"chat","max_context_length":262144,"loaded_context_length":32768}]}`)
+					return
+				}
+				http.NotFound(w, r)
+			}))
+			defer server.Close()
+			models, err := New(WithBaseURL(server.URL+"/v1"), WithAPIKey("")).ListModels(t.Context())
+			if err != nil || len(models) != 1 || models[0].ContextLength != tc.want {
+				t.Fatal(models, err)
+			}
+		})
+	}
+}
+
 func TestChatWithTools(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if got := r.URL.Path; got != "/v1/chat/completions" {

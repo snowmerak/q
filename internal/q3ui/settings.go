@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/snowmerak/q/v3/internal/q3"
 	"github.com/snowmerak/q/v3/pkg/app/config"
+	llm "github.com/snowmerak/q/v3/pkg/llm"
 	"github.com/snowmerak/q/v3/pkg/llm/decisions"
 	"github.com/snowmerak/q/v3/pkg/llm/gateway"
 )
@@ -21,6 +23,7 @@ import (
 // Allowlist editable fields. Never send stored credentials, request headers,
 // arbitrary provider bodies or ACP environments to the renderer.
 type providerForm struct {
+	ContextLengths                                        map[string]int64
 	ACPCommand, ACPCwd, ACPMode, ACPPolicy, ACPModel      string
 	ACPArgs                                               []string
 	Original, ID, Prefix, Type, Kind, URL, KeyEnv, Filter string
@@ -73,8 +76,15 @@ func (s *Server) settings() settings {
 		v.Keys = append(v.Keys, h[:12])
 	}
 	for _, p := range c.LLM.Providers {
+		lengths := make(map[string]int64)
+		for id, metadata := range p.ModelMetadata {
+			if metadata.ContextLength > 0 {
+				lengths[id] = metadata.ContextLength
+			}
+		}
 		v.Providers = append(v.Providers, providerForm{
-			ACPCommand: p.ACP.Command, ACPCwd: p.ACP.WorkingDirectory, ACPMode: p.ACP.Mode, ACPPolicy: p.ACP.PermissionPolicy, ACPModel: p.ACP.Model, ACPArgs: p.ACP.Args,
+			ContextLengths: lengths,
+			ACPCommand:     p.ACP.Command, ACPCwd: p.ACP.WorkingDirectory, ACPMode: p.ACP.Mode, ACPPolicy: p.ACP.PermissionPolicy, ACPModel: p.ACP.Model, ACPArgs: p.ACP.Args,
 			Original: p.ID, ID: p.ID, Prefix: p.Prefix, Type: p.Type, Kind: p.Kind, URL: p.BaseURL, KeyEnv: p.APIKeyEnv, Filter: p.ModelFilterRegex, Enabled: p.Enabled, Models: p.Models,
 		})
 	}
@@ -82,6 +92,34 @@ func (s *Server) settings() settings {
 		v.Overrides = append(v.Overrides, "검색 서버 환경 변수")
 	}
 	return v
+}
+
+// Copy before editing so a discarded draft never changes the live provider.
+// Older clients omit ContextLengths. An empty map explicitly resets all lengths.
+func (f providerForm) applyContextLengths(p *gateway.ProviderConfig) error {
+	if f.ContextLengths == nil {
+		return nil
+	}
+	metadata := make(map[string]llm.ModelMetadata)
+	for id, m := range p.ModelMetadata {
+		m.ContextLength = 0
+		if m.MaxOutputTokens != 0 || m.Capabilities != nil {
+			metadata[id] = m
+		}
+	}
+	for id, n := range f.ContextLengths {
+		if id == "" || strings.TrimSpace(id) != id || n < 1 || n > math.MaxInt32 {
+			return errors.New("모델 ID와 컨텍스트 길이(양의 정수)를 확인하세요")
+		}
+		m := metadata[id]
+		m.ContextLength = n
+		metadata[id] = m
+	}
+	if len(metadata) == 0 {
+		metadata = nil
+	}
+	p.ModelMetadata = metadata
+	return nil
 }
 
 func (s *Server) candidate(v *settings) (config.Config, error) {
@@ -116,6 +154,9 @@ func (s *Server) candidate(v *settings) (config.Config, error) {
 			return c, errors.New("원본 공급자 ID가 올바르지 않습니다")
 		}
 		delete(current, form.Original)
+		if err := form.applyContextLengths(&p); err != nil {
+			return c, err
+		}
 		p.ID, p.Type, p.Kind, p.Enabled = form.ID, form.Type, form.Kind, form.Enabled
 		p.Prefix, p.BaseURL, p.ModelFilterRegex = strings.TrimSpace(form.Prefix), strings.TrimSpace(form.URL), form.Filter
 		if form.Type == "acp" {

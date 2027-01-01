@@ -301,9 +301,7 @@ func runACP(ctx context.Context, in io.Reader, out, diag io.Writer, l *q3.Loop, 
 	}
 	defer func() { _ = g.Close() }()
 	l.Client = g
-	if m, e := g.Model(ctx, l.Model); e == nil {
-		l.ChatWindow = int(m.ContextLength)
-	}
+	l.ChatWindow = g.ContextLengths(ctx, l.Model)[l.Model]
 	l.Library, err = q3.NewLibrary(ctx, l.Dir, cfg, diag)
 	if err != nil {
 		return err

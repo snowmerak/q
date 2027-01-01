@@ -9,7 +9,12 @@ import {
 } from "./api";
 
 export type Choice = { ID: string; Provider: string; Model: string };
-type Catalog = { Models: Choice[]; Judges: Choice[]; Partial: boolean };
+type Catalog = {
+  Models: Choice[];
+  Judges: Choice[];
+  ContextLengths: Record<string, number>;
+  Partial: boolean;
+};
 
 export function useCatalog(revision?: number) {
   const [result, setResult] = useState<{ revision: number; data: Catalog }>();

@@ -690,8 +690,41 @@ func cloneModels(source []llmprovider.Model) []llmprovider.Model {
 	return result
 }
 
+// ContextLengths resolves Q3's budgets at the start of an operation. LM Studio
+// can reload an instance between catalog refreshes. Query it once per route,
+// skipping manually configured models even when they are missing from discovery.
+func (g *Gateway) ContextLengths(ctx context.Context, ids ...string) map[string]int {
+	out := make(map[string]int, len(ids))
+	live := make(map[*route]map[string]int64)
+	for _, id := range ids {
+		r, raw, err := g.resolve(id)
+		if err != nil {
+			continue
+		}
+		if n := r.modelMetadata[raw].ContextLength; n > 0 {
+			out[id] = int(n)
+			continue
+		}
+		model, err := g.Model(ctx, id)
+		if err != nil {
+			continue
+		}
+		out[id] = int(model.ContextLength)
+		if provider, ok := r.provider.(*openai.Provider); ok && r.providerType == "openai-compatible" {
+			if _, checked := live[r]; !checked {
+				live[r] = provider.LoadedContexts(ctx, r.modelsFromCache())
+			}
+			if n, found := live[r][raw]; found {
+				out[id] = int(max(0, n))
+			}
+		}
+	}
+	return out
+}
+
 func applyModelOverrides(route *route, models []llmprovider.Model) {
 	for index := range models {
+		models[index].DiscoveredContextLength = models[index].ContextLength
 		override, ok := route.modelMetadata[models[index].ID]
 		if !ok && route.providerKind == "gemini" && len(route.models) > 0 {
 			override, ok = route.modelMetadata["models/"+models[index].ID]

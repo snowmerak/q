@@ -185,12 +185,8 @@ func run(ctx context.Context, args []string, in io.Reader, out, diag io.Writer) 
 		}
 		defer func() { _ = g.Close() }()
 		loop.Client = g
-		if m, err := g.Model(ctx, loop.Model); err == nil {
-			loop.ChatWindow = int(m.ContextLength)
-		}
-		if m, err := g.Model(ctx, loop.ReviewModel); err == nil {
-			loop.ReviewWindow = int(m.ContextLength)
-		}
+		lengths := g.ContextLengths(ctx, loop.Model, loop.ReviewModel)
+		loop.ChatWindow, loop.ReviewWindow = lengths[loop.Model], lengths[loop.ReviewModel]
 		if cmd == "learn" {
 			return reviewNow(ctx, loop, out)
 		}

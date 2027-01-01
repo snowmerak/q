@@ -320,12 +320,8 @@ func (s *Server) services(ctx context.Context, loop *q3.Loop, needLibrary bool) 
 		loop.Client = g
 	}
 	if s.client == nil {
-		if m, err := s.providers.gw.Model(ctx, loop.Model); err == nil {
-			loop.ChatWindow = int(m.ContextLength)
-		}
-		if m, err := s.providers.gw.Model(ctx, loop.ReviewModel); err == nil {
-			loop.ReviewWindow = int(m.ContextLength)
-		}
+		lengths := s.providers.gw.ContextLengths(ctx, loop.Model, loop.ReviewModel)
+		loop.ChatWindow, loop.ReviewWindow = lengths[loop.Model], lengths[loop.ReviewModel]
 	}
 	if needLibrary {
 		s.openLibrary(ctx)

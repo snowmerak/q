@@ -37,6 +37,7 @@ type Provider = {
   Filter: string;
   KeyEnv: string;
   Models: string[] | null;
+  ContextLengths?: Record<string, number>;
 };
 type Judge = {
   id: string;
@@ -270,6 +271,90 @@ function collection<T>(
   );
 }
 
+const maxContextLength = 2_147_483_647;
+
+function ModelContext({
+  provider,
+  catalog,
+  change,
+}: {
+  provider: Provider;
+  catalog: ReturnType<typeof useCatalog>;
+  change: (lengths: Record<string, number>) => void;
+}) {
+  const [selected, selectModel] = useState("");
+  const id = provider.Original || provider.ID;
+  const lengths = provider.ContextLengths ?? {};
+  const listed = catalog.data?.Models.filter((m) => m.Provider === id) ?? [];
+  const choices = [
+    ...upstream(listed, id),
+    ...[...(provider.Models ?? []), ...Object.keys(lengths)].map((model) => ({
+      ID: model,
+      Model: model,
+      Provider: id,
+    })),
+  ];
+  const model = selected.trim();
+  const route = listed.find((m) => m.Model === model);
+  const detected = route && catalog.data?.ContextLengths[route.ID];
+  const manual = Object.hasOwn(lengths, model) ? lengths[model] : undefined;
+  function update(value: string) {
+    const next = { ...lengths, [model]: Number(value) };
+    if (!value) delete next[model];
+    change(next);
+  }
+  return (
+    <div className="model-context">
+      <ModelPicker
+        label="모델별 컨텍스트 길이"
+        empty="모델 선택"
+        single
+        choices={choices}
+        value={selected}
+        change={selectModel}
+        loading={catalog.loading}
+      />
+      {model && (
+        <>
+          <div className="row">
+            <label>
+              컨텍스트 길이 (토큰)
+              <input
+                type="number"
+                min={1}
+                step={1}
+                max={maxContextLength}
+                placeholder={
+                  detected ? "자동 · " + detected.toLocaleString() : "자동"
+                }
+                value={manual ?? ""}
+                onChange={(e) => update(e.target.value)}
+              />
+            </label>
+            <button
+              type="button"
+              className="outline"
+              disabled={manual === undefined}
+              onClick={() => update("")}
+            >
+              자동으로 복원
+            </button>
+          </div>
+          <small>
+            {detected
+              ? "자동 감지 " + detected.toLocaleString() + "토큰"
+              : "자동 감지값이 없으면 대화 16,384 · 회고 8,192토큰"}
+            {manual !== undefined &&
+              (detected && manual > detected
+                ? " · 지정한 길이가 감지값보다 커서 요청이 거절될 수 있어요."
+                : " · 직접 지정한 값을 우선 사용해요.")}
+          </small>
+        </>
+      )}
+    </div>
+  );
+}
+
 type Props = { locked: boolean; models: string[]; saved: () => Promise<void> };
 export function SettingsPanel({ locked, models, saved }: Props) {
   const [config, set] = useState<Config>();
@@ -411,7 +496,14 @@ export function SettingsPanel({ locked, models, saved }: Props) {
       .map((a) => ({ ID: a.id, Provider: a.provider_id, Model: a.model })),
   ];
   const removed = c.Remove ?? [];
-  const errorText = error || c.ConfigError || c.ListenError;
+  const invalidContext = c.Providers.some((p) =>
+    Object.values(p.ContextLengths ?? {}).some(
+      (n) => !Number.isInteger(n) || n < 1 || n > maxContextLength,
+    ),
+  );
+  const errorText = invalidContext
+    ? "LLM 공급자의 컨텍스트 길이는 양의 정수로 입력하거나 비워 주세요."
+    : error || c.ConfigError || c.ListenError;
   return (
     <div className="preferences" data-theme={s.theme || "system"}>
       <h2>환경 설정</h2>
@@ -542,6 +634,7 @@ export function SettingsPanel({ locked, models, saved }: Props) {
         {tab === 1 && (
           <>
             <h3>LLM 공급자</h3>
+            <CatalogStatus catalog={catalog} />
             <p>
               모델은 접두사/모델명으로 선택해요. 인증에는 API 키를 담은 환경
               변수의 이름을 입력하세요.
@@ -646,6 +739,12 @@ export function SettingsPanel({ locked, models, saved }: Props) {
                     edit({ Filter: x }),
                   )}
                   {toggle("사용", p.Enabled, (x) => edit({ Enabled: x }))}
+                  <ModelContext
+                    key={p.Original}
+                    provider={p}
+                    catalog={catalog}
+                    change={(ContextLengths) => edit({ ContextLengths })}
+                  />
                 </>
               ),
             )}
@@ -952,7 +1051,7 @@ export function SettingsPanel({ locked, models, saved }: Props) {
         </button>
         <button
           className="primary"
-          disabled={busy || locked}
+          disabled={busy || locked || invalidContext}
           onClick={() => void run("configure")}
         >
           <Check />
