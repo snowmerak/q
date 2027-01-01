@@ -357,7 +357,7 @@ func registerFileTools(r *Registry) {
 
 	r.register(ToolSpec{
 		Name:        "list_directory",
-		Description: "List entries inside a directory (restricted to allowed_roots only if configured).",
+		Description: "List entries inside a directory within allowed roots. A successful empty listing confirms read access. Respect ignore rules and avoid repeating the check via shell.",
 		Source:      domain.ToolSourceBuiltin,
 		Risk:        RiskRead,
 		Parameters: map[string]any{
@@ -386,6 +386,9 @@ func registerFileTools(r *Registry) {
 			if err != nil {
 				return ToolOutput{Content: err.Error(), IsError: true}, nil
 			}
+			if len(entries) == 0 {
+				return ToolOutput{Content: "Directory read succeeded. Directory is empty."}, nil
+			}
 			sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 			var b strings.Builder
 			for _, e := range entries {
@@ -397,6 +400,9 @@ func registerFileTools(r *Registry) {
 					kind = "dir"
 				}
 				fmt.Fprintf(&b, "%s\t%s\n", kind, e.Name())
+			}
+			if b.Len() == 0 {
+				return ToolOutput{Content: "Directory read succeeded. All entries ignored."}, nil
 			}
 			return ToolOutput{Content: strings.TrimSpace(b.String())}, nil
 		},

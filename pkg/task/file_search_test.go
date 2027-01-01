@@ -175,6 +175,28 @@ func TestSearchFilesCacheEviction(t *testing.T) {
 	}
 }
 
+func TestListDirectoryEmptyResult(t *testing.T) {
+	root := t.TempDir()
+	call := CallContext{WorkDir: root, AllowedRoots: []string{root}}
+	reg := NewRegistry(RegistryDeps{})
+	check := func(want string) {
+		t.Helper()
+		out, err := reg.Execute(t.Context(), call, "list_directory", `{"path":"sub"}`)
+		if err != nil || out.IsError || out.Content != want {
+			t.Fatalf("list_directory: got %+v, err=%v, want %q", out, err, want)
+		}
+	}
+	putSearchFile(t, root, ".qignore", "*.bak\n")
+	if err := os.Mkdir(filepath.Join(root, "sub"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	check("Directory read succeeded. Directory is empty.")
+	putSearchFile(t, root, "sub/hidden.bak", "ignored")
+	check("Directory read succeeded. All entries ignored.")
+	putSearchFile(t, root, "sub/visible.txt", "visible")
+	check("file\tvisible.txt")
+}
+
 func TestProjectDiscoveryRules(t *testing.T) {
 	root := t.TempDir()
 	putSearchFile(t, root, ".qignore", "secret/\n*.bak\n!keep.bak\n")

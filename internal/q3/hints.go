@@ -157,6 +157,24 @@ func (l *Loop) messages() []llm.Message {
 func (l *Loop) messagesFrom(from int) []llm.Message {
 	s := l.Session
 	msgs := append([]llm.Message{l.system()}, s.History[from:]...)
+	// Older list_directory results were blank for both empty and fully
+	// filtered directories. Explain them only in the prompt, without re-reading.
+	var calls []llm.ToolCall
+	for i := range msgs {
+		m := &msgs[i]
+		if m.Role != llm.RoleTool {
+			calls = m.ToolCalls
+			continue
+		}
+		if m.Content == "" && len(m.ContentParts) == 0 && m.ToolCallID != "" {
+			for _, call := range calls {
+				if call.ID == m.ToolCallID && call.Function.Name == "list_directory" {
+					m.Content = "Directory read succeeded. 0 entries available (empty directory or all entries ignored)."
+					break
+				}
+			}
+		}
+	}
 	scope := Scope(s.Project)
 	for _, batch := range s.Hints {
 		if batch.At < from || batch.At >= len(s.History) {

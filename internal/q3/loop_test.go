@@ -66,6 +66,29 @@ func (m *script) Chat(_ context.Context, _ llm.ChatRequest) (*llm.ChatResponse, 
 func calls(name, args string) llm.Message {
 	return llm.Message{ToolCalls: []llm.ToolCall{{ID: "c", Type: llm.ToolTypeFunction, Function: llm.FunctionCall{Name: name, Arguments: args}}}}
 }
+func TestReplayEmptyDirectoryListing(t *testing.T) {
+	l := testLoop(t)
+	batch := calls("list_directory", `{"path":"."}`)
+	batch.Role = llm.RoleAssistant
+	other := calls("read_file", `{"path":"empty.txt"}`).ToolCalls[0]
+	other.ID = "read"
+	batch.ToolCalls = append(batch.ToolCalls, other)
+	l.Session.History = []llm.Message{
+		{Role: llm.RoleUser, Content: "check"},
+		batch,
+		{Role: llm.RoleTool, ToolCallID: "read"},
+		{Role: llm.RoleTool, ToolCallID: "c"},
+	}
+	msgs := l.messagesFrom(1)
+	if msgs[2].Content != "" || !strings.Contains(msgs[3].Content, "Directory read succeeded. 0 entries") || l.Session.History[3].Content != "" {
+		t.Fatalf("unexpected replay: %+v", msgs[2:])
+	}
+	l.Session.History[3].Content = "file\tempty.txt"
+	if got := l.messagesFrom(1)[3].Content; got != "file\tempty.txt" {
+		t.Fatalf("overwrote listing: %q", got)
+	}
+}
+
 func TestRecoverBoundary(t *testing.T) {
 	dir := t.TempDir()
 	store, err := Load(dir)

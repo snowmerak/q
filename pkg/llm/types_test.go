@@ -6,6 +6,30 @@ import (
 	"testing"
 )
 
+func TestEmptyToolResultAlwaysHasStringContent(t *testing.T) {
+	for _, raw := range []string{
+		`{"role":"tool","tool_call_id":"call1"}`,
+		`{"role":"tool","tool_call_id":"call1","content":null}`,
+		`{"role":"tool","tool_call_id":"call1","content":""}`,
+	} {
+		var message Message
+		if err := json.Unmarshal([]byte(raw), &message); err != nil {
+			t.Fatal(err)
+		}
+		data, err := json.Marshal(message)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wire map[string]any
+		if err := json.Unmarshal(data, &wire); err != nil {
+			t.Fatal(err)
+		}
+		if wire["content"] != "" || wire["tool_call_id"] != "call1" {
+			t.Errorf("replayed %s as %s", raw, data)
+		}
+	}
+}
+
 func TestChatChunkPreservesChoicePhaseOnWire(t *testing.T) {
 	chunk := ChatChunk{Choices: []Choice{{
 		Index: 0, Phase: "commentary",

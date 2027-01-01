@@ -63,7 +63,8 @@ func (m Message) MarshalJSON() ([]byte, error) {
 	var content any
 	if len(m.ContentParts) > 0 {
 		content = m.ContentParts
-	} else if m.Content != "" {
+	} else if m.Content != "" || m.Role == RoleTool {
+		// A tool result needs content even when replaying an older empty result.
 		content = m.Content
 	}
 	return json.Marshal(wireMessage{
