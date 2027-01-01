@@ -274,21 +274,20 @@ func registerFileTools(r *Registry) {
 				return ToolOutput{Content: err.Error(), IsError: true}, nil
 			}
 			var args struct {
-				Path        string `json:"path"`
-				StartAnchor string `json:"start_anchor"`
-				EndAnchor   string `json:"end_anchor"`
-				NewContent  string `json:"new_content"`
+				Path        string  `json:"path"`
+				StartAnchor string  `json:"start_anchor"`
+				EndAnchor   string  `json:"end_anchor"`
+				NewContent  *string `json:"new_content"`
 			}
 			if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
 				return ToolOutput{Content: "invalid args: " + err.Error(), IsError: true}, nil
 			}
-			if args.EndAnchor == "" {
-				args.EndAnchor = args.StartAnchor
+			if args.NewContent == nil {
+				return ToolOutput{Content: "new_content is required. Supply an explicit empty string to clear the selected lines", IsError: true}, nil
 			}
-			startLine, startHash, ok1 := parseAnchorToken(args.StartAnchor)
-			endLine, endHash, ok2 := parseAnchorToken(args.EndAnchor)
-			if !ok1 || !ok2 || endLine < startLine {
-				return ToolOutput{Content: "invalid LINE#HASH anchor(s)", IsError: true}, nil
+			startLine, startHash, endLine, endHash, err := ParseEditAnchors(args.StartAnchor, args.EndAnchor)
+			if err != nil {
+				return ToolOutput{Content: err.Error(), IsError: true}, nil
 			}
 			target, err := guard.resolve(args.Path)
 			if err != nil {
@@ -309,7 +308,7 @@ func registerFileTools(r *Registry) {
 				return ToolOutput{Content: fmt.Sprintf("stale end_anchor %d#%s (current %d#%s); re-read file", endLine, endHash, endLine, got), IsError: true}, nil
 			}
 
-			replacementLines := strings.Split(strings.ReplaceAll(args.NewContent, "\r\n", "\n"), "\n")
+			replacementLines := strings.Split(strings.ReplaceAll(*args.NewContent, "\r\n", "\n"), "\n")
 			merged := make([]string, 0, len(lines)-(endLine-startLine+1)+len(replacementLines))
 			merged = append(merged, lines[:startLine-1]...)
 			merged = append(merged, replacementLines...)
@@ -340,8 +339,8 @@ func registerFileTools(r *Registry) {
 				return ToolOutput{Content: err.Error(), IsError: true}, nil
 			}
 			var args struct {
-				Path    string `json:"path"`
-				Content string `json:"content"`
+				Path    string  `json:"path"`
+				Content *string `json:"content"`
 			}
 			if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
 				return ToolOutput{Content: "invalid args: " + err.Error(), IsError: true}, nil
@@ -350,10 +349,13 @@ func registerFileTools(r *Registry) {
 			if err != nil {
 				return ToolOutput{Content: err.Error(), IsError: true}, nil
 			}
-			if err := fsutil.WriteFileAtomic(target, []byte(args.Content), 0o644); err != nil {
+			if args.Content == nil {
+				return ToolOutput{Content: "content is required. Supply an explicit empty string to write an empty file", IsError: true}, nil
+			}
+			if err := fsutil.WriteFileAtomic(target, []byte(*args.Content), 0o644); err != nil {
 				return ToolOutput{Content: err.Error(), IsError: true}, nil
 			}
-			return ToolOutput{Content: fmt.Sprintf("Wrote %d bytes to %s.", len(args.Content), args.Path)}, nil
+			return ToolOutput{Content: fmt.Sprintf("Wrote %d bytes to %s.", len(*args.Content), args.Path)}, nil
 		},
 	})
 
@@ -592,6 +594,19 @@ func registerFileTools(r *Registry) {
 			return ToolOutput{Content: "Removed " + args.Path}, nil
 		},
 	})
+}
+
+// ParseEditAnchors checks syntax only. Verify hashes against the file at execution.
+func ParseEditAnchors(start, end string) (int, string, int, string, error) {
+	if end == "" {
+		end = start
+	}
+	startLine, startHash, ok1 := parseAnchorToken(start)
+	endLine, endHash, ok2 := parseAnchorToken(end)
+	if !ok1 || !ok2 || endLine < startLine {
+		return 0, "", 0, "", errors.New("invalid LINE#HASH anchor(s). Use start_anchor and optional end_anchor from read_file in ascending order, e.g. 1#ZJ")
+	}
+	return startLine, startHash, endLine, endHash, nil
 }
 
 func parseAnchorToken(value string) (int, string, bool) {

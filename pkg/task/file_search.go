@@ -67,21 +67,50 @@ func registerFileSearch(r *Registry) {
 	})
 }
 
-func (a fileSearchArgs) run(ctx context.Context, call CallContext, cache *searchIndexCache) (string, error) {
-	if err := ctx.Err(); err != nil {
-		return "", err
+// ValidateFileSearch checks the query without opening any files or search indexes.
+func ValidateFileSearch(raw string) error {
+	a := fileSearchArgs{Limit: 50}
+	if err := json.Unmarshal([]byte(raw), &a); err != nil {
+		return err
 	}
+	_, _, err := a.compile()
+	return err
+}
+
+func (a *fileSearchArgs) compile() (*gg.Engine, []gg.Option, error) {
 	if a.Pattern == "" || strings.ContainsAny(a.Pattern, "\r\n\x00") || len(a.Pattern) > 4096 {
-		return "", errors.New("pattern must be a nonempty single line of at most 4096 bytes")
+		return nil, nil, errors.New("pattern must be a nonempty single line of at most 4096 bytes")
 	}
 	if a.Context < 0 || a.Context > 5 || a.Limit < 1 || a.Limit > 200 {
-		return "", errors.New("context must be 0–5 and limit must be 1–200")
+		return nil, nil, errors.New("context must be 0–5 and limit must be 1–200")
 	}
 	if strings.HasPrefix(a.Glob, "**/") && !strings.Contains(a.Glob[3:], "/") {
 		a.Glob = a.Glob[3:]
 	}
 	if _, err := path.Match(a.Glob, ""); err != nil {
-		return "", fmt.Errorf("invalid glob: %w", err)
+		return nil, nil, fmt.Errorf("invalid glob: %w", err)
+	}
+	opts := []gg.Option{gg.WithContext(a.Context), gg.WithCRLF(), gg.WithNoIgnoreGlobal(), gg.WithNoIgnoreParent(), gg.WithNoRequireGit()}
+	if !a.Regex {
+		opts = append(opts, gg.WithFixedStrings())
+	}
+	if a.IgnoreCase {
+		opts = append(opts, gg.WithIgnoreCase())
+	}
+	engine, err := gg.Compile(a.Pattern, opts...)
+	if err != nil {
+		return nil, nil, fmt.Errorf("invalid search pattern: %w", err)
+	}
+	return engine, opts, nil
+}
+
+func (a fileSearchArgs) run(ctx context.Context, call CallContext, cache *searchIndexCache) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	engine, opts, err := a.compile()
+	if err != nil {
+		return "", err
 	}
 	if strings.TrimSpace(a.Path) == "" {
 		if strings.TrimSpace(call.WorkDir) == "" && len(call.AllowedRoots) == 0 {
@@ -112,17 +141,6 @@ func (a fileSearchArgs) run(ctx context.Context, call CallContext, cache *search
 		dir = filepath.Dir(target)
 	}
 
-	opts := []gg.Option{gg.WithContext(a.Context), gg.WithCRLF(), gg.WithNoIgnoreGlobal(), gg.WithNoIgnoreParent(), gg.WithNoRequireGit()}
-	if !a.Regex {
-		opts = append(opts, gg.WithFixedStrings())
-	}
-	if a.IgnoreCase {
-		opts = append(opts, gg.WithIgnoreCase())
-	}
-	engine, err := gg.Compile(a.Pattern, opts...)
-	if err != nil {
-		return "", fmt.Errorf("invalid search pattern: %w", err)
-	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return "", err

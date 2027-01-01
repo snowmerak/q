@@ -41,6 +41,8 @@ func NewRegistry(deps RegistryDeps) *Registry {
 }
 
 func (r *Registry) register(spec ToolSpec) {
+	// Built-in handlers use fixed field names. MCP supplies its own schemas.
+	spec.Parameters["additionalProperties"] = false
 	r.builtins[spec.Name] = spec
 }
 

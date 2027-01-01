@@ -218,7 +218,7 @@ func registerShellTools(r *Registry, mgr *CommandManager) {
 			"properties": map[string]any{
 				"command":    map[string]any{"type": "string"},
 				"cwd":        map[string]any{"type": "string", "description": "Optional working directory (defaults to room work_dir or home; restricted to allowed_roots only if configured)."},
-				"timeout_ms": map[string]any{"type": "integer", "description": "Optional execution timeout in milliseconds. Omit to use the default (30 minutes)."},
+				"timeout_ms": map[string]any{"type": "integer", "minimum": 0, "description": "Optional execution timeout in milliseconds. Omit to use the default (30 minutes)."},
 			},
 			"required": []string{"command"},
 		},
@@ -278,7 +278,7 @@ func registerShellTools(r *Registry, mgr *CommandManager) {
 			"type": "object",
 			"properties": map[string]any{
 				"command_id": map[string]any{"type": "string"},
-				"offset":     map[string]any{"type": "integer", "description": "Optional byte offset (-1 continues from last read)."},
+				"offset":     map[string]any{"type": "integer", "minimum": -1, "description": "Optional byte offset (-1 continues from last read)."},
 			},
 			"required": []string{"command_id"},
 		},
@@ -324,7 +324,7 @@ func registerShellTools(r *Registry, mgr *CommandManager) {
 			"type": "object",
 			"properties": map[string]any{
 				"command_id": map[string]any{"type": "string"},
-				"seconds":    map[string]any{"type": "integer", "description": "Seconds to wait (1..60, default 10)."},
+				"seconds":    map[string]any{"type": "integer", "minimum": 1, "maximum": shellMaxWaitSec, "description": "Seconds to wait (1..60, default 10)."},
 			},
 			"required": []string{"command_id"},
 		},

@@ -53,6 +53,20 @@ func TestFileSandboxHashAnchorsAndInternalProtection(t *testing.T) {
 		t.Fatalf("expected 3 anchored lines, got %q", out.Content)
 	}
 	anchor2, _, _ := strings.Cut(lines[1], ":")
+	for _, tc := range []struct{ name, raw string }{
+		{"write_file", `{"path":"note.txt"}`},
+		{"write_file", `{"path":"note.txt","content":null}`},
+		{"edit_file", `{"path":"note.txt","start_anchor":"` + anchor2 + `"}`},
+		{"edit_file", `{"path":"note.txt","start_anchor":"` + anchor2 + `","new_content":null}`},
+	} {
+		got, err := reg.Execute(t.Context(), call, tc.name, tc.raw)
+		if err != nil || !got.IsError || !strings.Contains(got.Content, "content is required") {
+			t.Fatalf("%s: %+v %v", tc.name, got, err)
+		}
+	}
+	if got, err := os.ReadFile(filepath.Join(workspace, "note.txt")); err != nil || string(got) != "alpha\nbeta\ngamma" {
+		t.Fatal("missing content changed the file", err)
+	}
 
 	editArgs, _ := json.Marshal(map[string]any{
 		"path":         "note.txt",
