@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 
 	llmprovider "github.com/snowmerak/q/v3/pkg/llm"
 )
@@ -39,12 +40,21 @@ func (g *Gateway) startChat(ctx context.Context, original llmprovider.ChatReques
 			req, behavior = applyModelBehavior(g.modelBehaviors, a.meta.ActualModel, req)
 		}
 		req.Model = a.backend
+		// Each candidate gets its own stable key. Never forward a primary
+		// provider thread or its cache key to a fallback.
+		groupCache := a.grouped && strings.HasPrefix(original.ConversationID, gatewayCacheConversationPrefix)
+		if groupCache {
+			req.ConversationID = CacheConversationID(original.ConversationID, a.meta.ActualModel)
+		}
 		req, conversation, err := preparePromptCache(a.route, req)
 		if err != nil {
 			if errors.Is(err, errAnthropicCachePolicy) {
 				return requestError{err}
 			}
 			return err
+		}
+		if groupCache && strings.HasPrefix(conversation, gatewayCacheConversationPrefix) {
+			conversation = original.ConversationID
 		}
 		if streaming {
 			stream, err := a.route.chatStream(a.ctx, req, conversation)

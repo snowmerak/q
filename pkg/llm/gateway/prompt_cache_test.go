@@ -319,7 +319,7 @@ func TestPreparePromptCacheLeavesCodexAlone(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if conversationID != "" || prepared.ConversationID != "" {
+		if conversationID != "" || prepared.ConversationID != "" || prepared.LineageScope != generated {
 			t.Fatalf("%s treated cache affinity as a Codex thread: %#v", providerType, prepared)
 		}
 	}

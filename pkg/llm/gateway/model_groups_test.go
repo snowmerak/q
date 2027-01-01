@@ -15,6 +15,48 @@ import (
 	"time"
 )
 
+func TestGroupCacheAffinityPerCandidate(t *testing.T) {
+	scope := CacheConversationID("agent", "session", "group:chat")
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/v1/models" {
+			_, _ = io.WriteString(w, `{"data":[{"id":"one"},{"id":"two"}]}`)
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+			return
+		}
+		model, _ := body["model"].(string)
+		if body["conversation_id"] != nil || body["prompt_cache_key"] != CacheConversationID(scope, "p/"+model) {
+			t.Errorf("wrong cache key or leaked thread for %s", model)
+		}
+		if model == "one" {
+			w.WriteHeader(503)
+			return
+		}
+		_, _ = io.WriteString(w, `{"model":"two","choices":[{"message":{"role":"assistant","content":"ok"}}]}`)
+	}))
+	defer upstream.Close()
+	g, err := New(Config{Providers: []ProviderConfig{{ID: "provider", Type: "openai-compatible", Prefix: "p", Enabled: true, BaseURL: upstream.URL + "/v1"}},
+		ModelGroups: map[string]ModelGroupConfig{"chat": {Candidates: []ModelCandidateConfig{{Model: "p/one"}, {Model: "p/two"}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := g.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	for range 2 {
+		resp, err := g.Chat(t.Context(), llmprovider.ChatRequest{Model: "group:chat", ConversationID: scope, Messages: []llmprovider.Message{{Role: llmprovider.RoleUser, Content: "hello"}}})
+		if err != nil || resp.ConversationID != scope {
+			t.Fatalf("lost group key: %v, %v", resp, err)
+		}
+	}
+}
+
 func TestGroupModelMetadata(t *testing.T) {
 	for _, path := range []string{"/v1/chat/completions", "/v1/responses"} {
 		for _, stream := range []bool{false, true} {

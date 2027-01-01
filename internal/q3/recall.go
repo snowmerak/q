@@ -21,8 +21,12 @@ func priorUser(s *Session, d Document) bool {
 }
 
 func (a *Agent) Recollections(s *Session) []Recollection {
+	return a.recollections(s, s.RecallIDs)
+}
+
+func (a *Agent) recollections(s *Session, ids []string) []Recollection {
 	var out []Recollection
-	for _, id := range s.RecallIDs {
+	for _, id := range ids {
 		if d, ok := a.Docs[id]; ok && priorUser(s, d) {
 			text, _ := memory.TruncateRunes(d.Text, 320)
 			out = append(out, Recollection{id, d.Source, text})

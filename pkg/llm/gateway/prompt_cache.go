@@ -2,7 +2,9 @@ package gateway
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -12,6 +14,15 @@ import (
 )
 
 const gatewayCacheConversationPrefix = "cache_"
+
+// CacheConversationID derives an opaque affinity marker for stateless replay.
+// Keep the same format as newCacheConversationID so it never becomes a native
+// provider thread ID, including when a group switches to a different backend.
+func CacheConversationID(scope ...string) string {
+	data, _ := json.Marshal(scope)
+	sum := sha256.Sum256(data)
+	return gatewayCacheConversationPrefix + base64.RawURLEncoding.EncodeToString(sum[:18])
+}
 
 // AnthropicCacheField is a Gateway-only Chat Completions extension. The Gateway
 // consumes it before forwarding the request to Anthropic.
@@ -33,6 +44,9 @@ func preparePromptCache(route *route, request llmprovider.ChatRequest) (llmprovi
 	conversationID := request.ConversationID
 	cacheConversation := strings.HasPrefix(conversationID, gatewayCacheConversationPrefix)
 	if cacheConversation {
+		if routeKind(route) == "codex" {
+			request.LineageScope = conversationID
+		}
 		// Gateway-generated IDs are cache affinity identifiers, not upstream
 		// stateful-conversation handles. Strip them before every early return so
 		// generic and explicitly configured providers never receive them.

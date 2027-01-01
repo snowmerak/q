@@ -24,6 +24,7 @@ type State struct {
 type Agent struct {
 	Discovered            map[string]string `json:",omitempty"`
 	Usage                 []Metric
+	Traffic               Traffic `json:",omitzero"`
 	ID, Alias             string
 	Models                AgentModels `json:",omitzero"`
 	Sessions              []*Session
@@ -53,7 +54,8 @@ func (s *State) SetModels(a *Agent, m AgentModels) error {
 type Session struct {
 	Usage          []Metric
 	Window         Window
-	Digest         Digest `json:",omitzero"`
+	Digest         Digest        `json:",omitzero"`
+	Prompt         *promptReplay `json:",omitempty"`
 	ID, Project    string
 	History        []llm.Message
 	Objective      string

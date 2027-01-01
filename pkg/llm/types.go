@@ -201,6 +201,9 @@ type ChatRequest struct {
 	// OpenAI-compatible provider forwards it as an extension field so gateways
 	// can route stateful backends. The Codex provider treats it as a thread ID.
 	ConversationID string `json:"conversation_id,omitempty"`
+	// LineageScope partitions local history lookups without resuming a
+	// provider thread when the request has no matching parent messages.
+	LineageScope string `json:"-"`
 	// WorkingDirectory and OutputSchema are optional provider-specific turn
 	// overrides. ReasoningEffort is forwarded using each provider's native
 	// request shape when supported.

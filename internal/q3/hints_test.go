@@ -63,7 +63,7 @@ func TestSkillTriggers(t *testing.T) {
 		}
 	}
 	msgs := l.messages()
-	if !strings.Contains(msgs[1].Content, "help") || strings.Contains(msgs[1].Content, "s0") || strings.Contains(msgs[1].Content, "private body") || !strings.Contains(msgs[7].Content, "private body") {
+	if !strings.Contains(msgs[1].Content, "help") || !strings.Contains(msgs[1].Content, "s0") || strings.Contains(msgs[1].Content, "private body") || !strings.Contains(msgs[7].Content, "private body") {
 		t.Fatal("skill metadata/body separation")
 	}
 	for _, m := range s.History {

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -21,9 +20,10 @@ const skillRelevance = "Rate whether this skill helps perform the requested acti
 // Hint references are kept apart from user evidence. Recheck the registered
 // document at prompt construction, including after a restart or re-index.
 type HintBatch struct {
-	Trigger string
-	At      int
-	IDs     []string
+	Trigger  string
+	At       int
+	IDs      []string
+	Metadata []Hint `json:",omitempty"`
 }
 type Hint struct {
 	ID          string `json:"id"`
@@ -146,6 +146,7 @@ func (l *Loop) hintSkills(ctx context.Context, trigger, query string) {
 	batch := HintBatch{Trigger: trigger, At: len(s.History) - 1}
 	for _, d := range candidates[:min(len(candidates), limit)] {
 		batch.IDs = append(batch.IDs, d.ID)
+		batch.Metadata = append(batch.Metadata, skillMetadata(a.Docs[d.ID]))
 	}
 	s.Hints = append(s.Hints, batch)
 }
@@ -155,8 +156,14 @@ func (l *Loop) messages() []llm.Message {
 }
 
 func (l *Loop) messagesFrom(from int) []llm.Message {
+	msgs := l.historyWithHints(from)
+	l.renderPrompt(msgs, from)
+	return msgs
+}
+
+func (l *Loop) historyWithHints(from int) []llm.Message {
 	s := l.Session
-	msgs := append([]llm.Message{l.system()}, s.History[from:]...)
+	msgs := append([]llm.Message{{}}, s.History[from:]...)
 	// Older list_directory results were blank for both empty and fully
 	// filtered directories. Explain them only in the prompt, without re-reading.
 	var calls []llm.ToolCall
@@ -181,9 +188,13 @@ func (l *Loop) messagesFrom(from int) []llm.Message {
 			continue
 		}
 		var hints []Hint
-		for _, id := range batch.IDs {
-			if d, ok := l.Agent.Docs[id]; ok && visibleSkill(d, scope) && !slices.Contains(s.ReadSkills, id) {
-				hints = append(hints, skillMetadata(d))
+		for j, id := range batch.IDs {
+			if d, ok := l.Agent.Docs[id]; ok && visibleSkill(d, scope) {
+				if j < len(batch.Metadata) && batch.Metadata[j].ID == id {
+					hints = append(hints, batch.Metadata[j])
+				} else {
+					hints = append(hints, skillMetadata(d))
+				}
 			}
 		}
 		if len(hints) > 0 {

@@ -30,6 +30,7 @@ type conversationResolution struct {
 type conversationHashInput struct {
 	Version          int                   `json:"version"`
 	Scope            string                `json:"scope,omitempty"`
+	LineageScope     string                `json:"lineage_scope,omitempty"`
 	Model            string                `json:"model,omitempty"`
 	WorkingDirectory string                `json:"working_directory,omitempty"`
 	Messages         []llmprovider.Message `json:"messages"`
@@ -142,6 +143,7 @@ func (p *Provider) conversationHistoryHash(request llmprovider.ChatRequest, mess
 	payload := conversationHashInput{
 		Version:          1,
 		Scope:            conversationScope(request),
+		LineageScope:     request.LineageScope,
 		Model:            firstNonEmpty(request.Model, p.config.model),
 		WorkingDirectory: firstNonEmpty(request.WorkingDirectory, p.config.cwd),
 		Messages:         messages,

@@ -86,6 +86,20 @@ func (u Usage) Available() bool {
 		u.PromptDetails != nil || u.CompletionDetails != nil || u.Cost != nil || u.extra != nil
 }
 
+// CacheCounts preserves the distinction between absent and explicitly zero
+// counters, including when a provider only reports one of them.
+func (u Usage) CacheCounts() (read, write *int) {
+	if d := u.PromptDetails; d != nil {
+		if u.known&readKnown != 0 || d.CachedTokens != 0 {
+			read = new(d.CachedTokens)
+		}
+		if u.known&writeKnown != 0 || d.CacheWriteTokens != 0 {
+			write = new(d.CacheWriteTokens)
+		}
+	}
+	return
+}
+
 func (u Usage) OrNil() *Usage {
 	if !u.Available() {
 		return nil
@@ -248,13 +262,12 @@ func (u Usage) fields(responses bool) map[string]any {
 	} else if m[input] != nil && m[output] != nil {
 		m["total_tokens"] = u.PromptTokens + u.CompletionTokens
 	}
-	if d := u.PromptDetails; d != nil {
-		if u.known&readKnown != 0 || d.CachedTokens != 0 {
-			in["cached_tokens"] = d.CachedTokens
-		}
-		if u.known&writeKnown != 0 || d.CacheWriteTokens != 0 {
-			in["cache_write_tokens"] = d.CacheWriteTokens
-		}
+	read, write := u.CacheCounts()
+	if read != nil {
+		in["cached_tokens"] = *read
+	}
+	if write != nil {
+		in["cache_write_tokens"] = *write
 	}
 	if d := u.CompletionDetails; d != nil {
 		out["reasoning_tokens"] = d.ReasoningTokens

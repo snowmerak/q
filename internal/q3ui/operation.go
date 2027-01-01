@@ -243,9 +243,6 @@ func (s *Server) execute(ctx context.Context, r request, l *q3.Loop, op *operati
 	if err := s.services(ctx, l, !review); err != nil {
 		return err
 	}
-	if r.Action == "compact" {
-		return l.Compact(ctx)
-	}
 	if review {
 		reason := "explicit"
 		if r.Action == "idle" {
@@ -297,9 +294,16 @@ func (s *Server) execute(ctx context.Context, r request, l *q3.Loop, op *operati
 		}
 		closeTools, err := l.AttachTools(ctx, s.cfg, s.commands, s.mcp)
 		if err != nil {
+			if r.Action == "compact" && ctx.Err() == nil {
+				// A detached summary needs no tool registry.
+				return l.Compact(ctx)
+			}
 			return err
 		}
 		defer closeTools()
+		if r.Action == "compact" {
+			return l.Compact(ctx)
+		}
 		ask := func(wait context.Context, p prompt) (request, error) {
 			p.ID = uuid.NewString()
 			s.mu.Lock()

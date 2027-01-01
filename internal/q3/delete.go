@@ -42,6 +42,9 @@ func (a *Agent) DeleteSession(id string) error {
 	}
 	a.Revisions = slices.DeleteFunc(a.Revisions, drop)
 	for _, s := range a.Sessions {
+		// Prompt snapshots may also contain supporting quotes from the
+		// deleted session. Rebuild with the surviving evidence on next use.
+		s.Prompt = nil
 		s.forgetArchive(removed)
 	}
 	return nil

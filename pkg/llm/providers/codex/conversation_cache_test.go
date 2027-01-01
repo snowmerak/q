@@ -42,6 +42,29 @@ func TestRedisConversationCacheRequiresAddress(t *testing.T) {
 	}
 }
 
+func TestLineageScopeRequiresMatchingHistory(t *testing.T) {
+	p := New()
+	defer func() {
+		if err := p.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	req := llmprovider.ChatRequest{LineageScope: "first", Messages: []llmprovider.Message{{Role: llmprovider.RoleUser, Content: "hello"}}}
+	reply := llmprovider.Message{Role: llmprovider.RoleAssistant, Content: "hi"}
+	p.saveConversationCheckpoint(req, reply, "thread", "turn")
+	if p.inferConversation(t.Context(), req).inferred {
+		t.Fatal("resumed by scope alone")
+	}
+	req.Messages = append(req.Messages, reply, llmprovider.Message{Role: llmprovider.RoleUser, Content: "next"})
+	if !p.inferConversation(t.Context(), req).inferred {
+		t.Fatal("lost matching history")
+	}
+	req.LineageScope = "second"
+	if p.inferConversation(t.Context(), req).inferred {
+		t.Fatal("shared thread across scopes")
+	}
+}
+
 func TestConversationLineageReusesAndForksThreads(t *testing.T) {
 	fake := newFakeTransport()
 	provider := New(func(config *config) {
