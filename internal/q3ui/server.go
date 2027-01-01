@@ -232,6 +232,13 @@ func (s *Server) handle(ctx context.Context, r request) (any, error) {
 		return nil, context.Canceled
 	}
 	switch r.Action {
+	case "statistics":
+		// Only the published snapshot is visible, including during a turn.
+		rows := make([]agentUsage, 0, len(s.state.Agents))
+		for _, a := range s.state.Agents {
+			rows = append(rows, agentUsage{ID: a.ID, Alias: a.Alias, Usage: a.Usage, Traffic: a.Traffic})
+		}
+		return data{"Now": time.Now().UnixMilli(), "Agents": rows}, nil
 	case "loom":
 		return s.loom(ctx, r)
 	case "mcpStatus":

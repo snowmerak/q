@@ -1,0 +1,345 @@
+.workspace[hidden] {
+  display: none;
+}
+.stats-link {
+  justify-content: flex-start;
+  padding: 8px 10px;
+  font-weight: 600;
+  gap: 9px;
+}
+.stats-link[aria-current="page"] {
+  background: var(--selected);
+  color: var(--link);
+}
+.statistics h1 {
+  font-size: 16px;
+  letter-spacing: -0.03em;
+  margin-right: auto;
+}
+.statistics h2 {
+  font-size: 16px;
+  margin: 0;
+}
+.stats-scroll {
+  overflow: auto;
+  flex: 1;
+  container-type: inline-size;
+}
+.stats-body {
+  max-width: 1220px;
+  margin: auto;
+  padding: 24px 30px 48px;
+  display: grid;
+  gap: 22px;
+  grid-template-columns: minmax(0, 1fr);
+  font-variant-numeric: tabular-nums;
+  --input: light-dark(#496dde, #799afa);
+  --read: light-dark(#1b9c87, #44c6b0);
+  --output: light-dark(#aa84e5, #c3a1f8);
+  --other: light-dark(#8999b0, #95a6c4);
+}
+.stat-filters {
+  display: grid;
+  grid-template-columns: auto minmax(118px, 1fr) minmax(145px, 1.6fr) minmax(
+      108px,
+      0.8fr
+    );
+  gap: 10px;
+}
+.range-switch {
+  display: flex;
+  padding: 3px;
+  background: var(--subtle);
+  border-radius: 10px;
+}
+.range-switch button {
+  flex: 1;
+  min-width: max-content;
+  padding: 4px 12px;
+  color: var(--muted);
+  font-size: 13px;
+  border-radius: 8px;
+}
+.range-switch button[aria-pressed="true"] {
+  color: var(--link);
+  background: var(--surface);
+  box-shadow: 0 1px 4px #13244b1f;
+  font-weight: 670;
+}
+.stat-filters select {
+  font-size: 13px;
+  min-height: 36px;
+  padding: 5px 10px;
+  text-overflow: ellipsis;
+}
+.stat-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-block: 1px solid var(--line);
+  padding: 20px 0;
+  gap: 14px 0;
+}
+.stat-summary div {
+  display: block;
+  padding: 0 18px;
+  border-left: 1px solid var(--line);
+}
+.stat-summary div:first-child {
+  padding-left: 0;
+  border: 0;
+}
+.stat-summary dt {
+  font-weight: 590;
+  color: var(--label);
+  font-size: 13px;
+}
+.stat-summary dd {
+  margin: 4px 0;
+  text-align: left;
+  line-height: 1.36;
+  letter-spacing: -0.035em;
+  font-size: clamp(18px, 2.4cqw, 28px);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.stat-summary div:first-child dd {
+  color: var(--link);
+}
+.stat-summary small,
+.stat-note,
+.stat-detail,
+.stat-empty {
+  font-size: 12px;
+  color: var(--muted);
+}
+.stat-plots {
+  display: grid;
+  grid-template-columns: minmax(0, 2.45fr) minmax(178px, 1fr);
+  gap: 30px;
+}
+.stat-heading,
+.stat-key,
+.role-bars div div,
+.axis {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.stat-key {
+  color: var(--label);
+  gap: 12px;
+  font-size: 12px;
+}
+.stat-key span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.stat-key span:before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+}
+.stat-key span:nth-child(1):before,
+.bar i:nth-child(1) {
+  background: var(--input);
+}
+.stat-key span:nth-child(2):before,
+.bar i:nth-child(2) {
+  background: var(--read);
+}
+.stat-key span:nth-child(3):before,
+.bar i:nth-child(3) {
+  background: var(--output);
+}
+.stat-key span:nth-child(4):before,
+.bar i:nth-child(4) {
+  background: var(--other);
+}
+.plot {
+  position: relative;
+  margin: 26px 0 8px 50px;
+  height: 156px;
+  display: flex;
+}
+.grid-line {
+  position: absolute;
+  inset-inline: 0;
+  height: 1px;
+  background: var(--line);
+  pointer-events: none;
+}
+.grid-line small {
+  position: absolute;
+  right: calc(100% + 8px);
+  transform: translateY(-50%);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.plot .bar {
+  flex: 1;
+  position: relative;
+  gap: 0;
+  min-width: 0;
+  height: 100%;
+  flex-direction: column-reverse;
+  justify-content: flex-start;
+  border-radius: 4px;
+}
+.plot .bar.current {
+  background: var(--subtle);
+}
+.bar i {
+  width: min(76%, 44px);
+  flex-shrink: 1;
+}
+.axis {
+  margin-left: 50px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.stat-detail {
+  min-height: 20px;
+  margin-top: 10px;
+}
+.stat-empty {
+  display: grid;
+  min-height: 170px;
+  place-items: center;
+}
+.role-bars {
+  padding-left: 26px;
+  border-left: 1px solid var(--line);
+}
+.role-bars > div {
+  margin-top: 15px;
+  font-size: 13px;
+  color: var(--label);
+}
+.role-bars progress {
+  display: block;
+  width: 100%;
+  height: 7px;
+  margin-top: 6px;
+  appearance: none;
+  border: none;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.role-bars progress::-webkit-progress-bar {
+  background: var(--subtle);
+}
+.role-bars progress::-webkit-progress-value {
+  background: var(--input);
+  border-radius: 8px;
+}
+.ledger {
+  border-top: 1px solid var(--line);
+  padding-top: 20px;
+}
+.ledger-scroll {
+  overflow: auto;
+  margin-top: 12px;
+}
+.ledger table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  text-align: right;
+}
+.ledger th,
+.ledger td {
+  padding: 10px;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--line);
+}
+.ledger thead th {
+  background: var(--subtle);
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 570;
+}
+.ledger th:first-child {
+  text-align: left;
+}
+.ledger th[scope="row"] {
+  font-weight: 570;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  min-width: 112px;
+  max-width: 250px;
+  position: sticky;
+  left: 0;
+  background: var(--canvas);
+}
+.ledger tr:hover td,
+.ledger tr:hover th[scope="row"] {
+  background: var(--subtle);
+}
+.ledger button {
+  text-align: left;
+  gap: 5px;
+  color: var(--link);
+  font-weight: 620;
+}
+.ledger button svg {
+  width: 14px;
+}
+@container (max-width:820px) {
+  .stats-body {
+    padding: 18px 20px 32px;
+  }
+  .stat-filters {
+    grid-template-columns: 1fr 1.3fr 1fr;
+  }
+  .range-switch {
+    grid-column: 1/-1;
+  }
+  .stat-summary div {
+    padding: 0 10px;
+  }
+  .stat-plots {
+    gap: 18px;
+  }
+  .role-bars {
+    padding-left: 16px;
+  }
+}
+@container (max-width:660px) {
+  .stat-plots {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .stat-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 14px 0;
+  }
+  .stat-summary div:nth-child(odd) {
+    padding-left: 0;
+    border: 0;
+  }
+  .role-bars {
+    padding: 0;
+    border: none;
+  }
+  .stats-body {
+    padding: 16px 14px 30px;
+    gap: 16px;
+  }
+  .stat-filters {
+    grid-template-columns: 1fr 1fr;
+    gap: 7px;
+  }
+  .stat-filters select:nth-child(3) {
+    grid-column: 1/-1;
+    grid-row: 3;
+  }
+  .range-switch button {
+    padding: 5px 7px;
+  }
+  .ledger th[scope="row"] {
+    max-width: 136px;
+  }
+}

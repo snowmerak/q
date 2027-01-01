@@ -9,7 +9,7 @@ const size = (x: number) =>
   x >= 1048576
     ? (x / 1048576).toFixed(1) + " MiB"
     : n(Math.ceil(x / 1024)) + " KiB";
-const labels: Record<string, string> = {
+export const labels: Record<string, string> = {
   chat: "대화",
   review: "회고",
   compact: "압축",
@@ -120,17 +120,21 @@ export function Usage({
   scope,
   compact,
   locked,
+  showStatistics,
 }: {
   view: View;
   scope: Selection;
   compact: () => void;
   locked: boolean;
+  showStatistics: () => void;
 }) {
   const [tab, setTab] = useState(scope.Session ? 0 : 1);
   const w = view.Window;
   const rows = (tab === 0 ? view.SessionUsage : view.Usage) ?? [];
   const total = rows.reduce((x, r) => x + r.Total, 0);
   const missing = rows.reduce((x, r) => x + r.Calls - r.Reported, 0);
+  const cacheInput = rows.reduce((sum, r) => sum + r.CacheInputTokens, 0);
+  const cacheHits = rows.reduce((sum, r) => sum + r.CacheHitTokens, 0);
   return (
     <div className="usage">
       <h2>사용량과 저장소</h2>
@@ -175,7 +179,19 @@ export function Usage({
               )}
             </>
           )}
-          <h3>보고된 토큰 {n(total)}</h3>
+          <div className="row">
+            <h3>보고된 토큰 {n(total)}</h3>
+            <button className="outline" onClick={showStatistics}>
+              사용 통계 열기
+            </button>
+          </div>
+          {cacheInput > 0 && (
+            <p>
+              캐시 적중률 {((100 * cacheHits) / cacheInput).toFixed(1)}% ·
+              입력과 캐시 읽기를 함께 보고한 {n(cacheInput)}토큰 중{" "}
+              {n(cacheHits)}토큰 재사용
+            </p>
+          )}
           <p>
             토큰 수 미제공 {n(missing)}회 · 취소와 실패를 포함한 누적
             호출입니다.
@@ -193,6 +209,16 @@ export function Usage({
                 <small>
                   입력 {n(r.Input)} · 출력 {n(r.Output)} · 합계 {n(r.Total)}
                 </small>
+              )}
+              {r.CacheReadsReported > 0 || r.CacheWritesReported > 0 ? (
+                <p>
+                  캐시 읽기 {r.CacheReadsReported ? n(r.CacheRead) : "미제공"} ·
+                  쓰기 {r.CacheWritesReported ? n(r.CacheWrite) : "미제공"}
+                  {r.CacheInputTokens > 0 &&
+                    ` · 적중률 ${((100 * r.CacheHitTokens) / r.CacheInputTokens).toFixed(1)}%`}
+                </p>
+              ) : (
+                r.Kind !== "embed" && <p>캐시 통계 미제공</p>
               )}
             </article>
           ))}

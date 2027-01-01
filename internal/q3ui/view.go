@@ -14,6 +14,11 @@ type label struct {
 	ID, Alias string
 	Models    q3.AgentModels
 }
+type agentUsage struct {
+	ID, Alias string
+	Usage     []q3.Metric
+	Traffic   q3.Traffic
+}
 type thread struct {
 	ID, Project, Title string
 	Pending            bool

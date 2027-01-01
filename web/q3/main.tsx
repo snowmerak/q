@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import { createRoot } from "react-dom/client";
 import { Usage } from "./usage";
+import { Statistics } from "./statistics";
 import {
   ChartNoAxesColumn,
   Brain,
@@ -31,6 +32,7 @@ function App() {
   const [view, setView] = useState<View>();
   const [selection, setSelection] = useState<Selection>(blank);
   const [panel, setPanel] = useState<Panel>("");
+  const [statistics, setStatistics] = useState(false);
   const [deleting, setDeleting] = useState<Thread>();
   const [status, setStatus] = useState<Status>();
   const [error, setError] = useState("");
@@ -194,10 +196,12 @@ function App() {
   }, [delay, view, current, busy, sending, draft, panel, start]);
   function select(next: Partial<Selection>) {
     if (locked) return;
+    setStatistics(false);
     if (next.Agent && next.Agent !== selection.Agent) setModel("");
     setMobile(false);
     setPanel("");
     setError("");
+    if (statistics && next.Session && next.Session === selection.Session) return;
     if (
       panel !== "project" &&
       !(panel === "agents" && selection.Agent === next.Agent)
@@ -268,6 +272,15 @@ function App() {
     setPanel("");
     setDeleting(undefined);
   };
+  const showStatistics = () => {
+    close();
+    setMobile(false);
+    setStatistics(true);
+  };
+  const showSidebar = () => {
+    setCollapsed(false);
+    setMobile(window.matchMedia("(max-width: 760px)").matches);
+  };
   return (
     <div
       data-theme={view.Theme || "system"}
@@ -286,7 +299,9 @@ function App() {
         view={view}
         alias={current?.Alias}
         locked={locked}
-        selected={selection.Session}
+        selected={statistics ? "" : selection.Session}
+        statistics={statistics}
+        showStatistics={showStatistics}
         remove={(thread) => {
           setDeleting(thread);
           setPanel("deleteSession");
@@ -301,15 +316,19 @@ function App() {
           setMobile(false);
         }}
       />
-      <main className="workspace">
+      {statistics && (
+        <Statistics
+          view={view}
+          back={() => setStatistics(false)}
+          menu={showSidebar}
+        />
+      )}
+      <main className="workspace" hidden={statistics}>
         <header>
           <button
             className="icon menu"
             aria-label="대화 목록"
-            onClick={() => {
-              setCollapsed(false);
-              setMobile(window.matchMedia("(max-width: 760px)").matches);
-            }}
+            onClick={showSidebar}
           >
             <Menu />
           </button>
@@ -445,6 +464,7 @@ function App() {
             <Usage
               scope={selection}
               view={view}
+              showStatistics={showStatistics}
               locked={locked}
               compact={() => {
                 close();

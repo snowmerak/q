@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowLeftToLine,
+  ChartColumn,
   Check,
   ChevronDown,
   ChevronRight,
@@ -40,11 +41,15 @@ export function Sidebar({
   select,
   open,
   collapse,
+  statistics,
+  showStatistics,
   remove,
 }: Nav & {
   alias?: string;
   selected: string;
   collapse: () => void;
+  statistics: boolean;
+  showStatistics: () => void;
   remove: (thread: Thread) => void;
 }) {
   const [find, setFind] = useState(false);
@@ -127,6 +132,14 @@ export function Sidebar({
           <small>{find ? "검색 결과가 없어요" : "아직 대화가 없어요"}</small>
         )}
       </nav>
+      <button
+        className="stats-link"
+        aria-current={statistics ? "page" : undefined}
+        onClick={showStatistics}
+      >
+        <ChartColumn />
+        사용 통계
+      </button>
       <button className="settings" onClick={() => open("settings")}>
         <Settings />
         환경 설정

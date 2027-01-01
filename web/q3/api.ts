@@ -30,13 +30,19 @@ export type Thread = {
 };
 export type AgentModels = { Chat: string; Review: string; Decisions: string };
 export type AgentLabel = { ID: string; Alias: string; Models: AgentModels };
-type Metric = {
+export type Metric = {
   Kind: string;
   Model: string;
   Calls: number;
   Failed: number;
   Cancelled: number;
   Reported: number;
+  CacheRead: number;
+  CacheWrite: number;
+  CacheReadsReported: number;
+  CacheWritesReported: number;
+  CacheHitTokens: number;
+  CacheInputTokens: number;
   Input: number;
   Output: number;
   Total: number;

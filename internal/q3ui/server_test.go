@@ -2,6 +2,7 @@ package q3ui
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,23 @@ import (
 	"github.com/snowmerak/q/v3/internal/q3"
 	llm "github.com/snowmerak/q/v3/pkg/llm"
 )
+
+func TestStatisticsSharesOnlyCounters(t *testing.T) {
+	s := fixture(t, replies{{Content: "private answer"}})
+	a := run(t, s, request{Action: "create", Text: "writer"}).(data)["Agent"].(string)
+	run(t, s, request{Action: "create", Text: "editor"})
+	sent := run(t, s, request{Action: "send", Agent: a, Text: "private prompt"}).(status)
+	until(t, s, func(st status) bool { return !st.Busy })
+	result := run(t, s, request{Action: "statistics"}).(data)
+	agents := result["Agents"].([]agentUsage)
+	if len(agents) != 2 || agents[0].ID != a || agents[0].Usage[0].Calls != 1 || len(agents[0].Traffic.Daily) != 1 || len(agents[1].Usage) != 0 {
+		t.Fatal(agents)
+	}
+	raw, err := json.Marshal(result)
+	if err != nil || strings.Contains(string(raw), "private") || strings.Contains(string(raw), sent.Session) {
+		t.Fatal("statistics exposed session details", err)
+	}
+}
 
 func TestDeleteSession(t *testing.T) {
 	s := fixture(t, replies{{Content: "reply"}})
