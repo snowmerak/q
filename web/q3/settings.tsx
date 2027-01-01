@@ -119,7 +119,7 @@ type Config = {
     garu_dir?: string;
     token_env?: string;
     idle_seconds: number;
-    auto_skills?: boolean;
+    auto_skills: boolean;
     theme?: Theme;
     quit_on_close?: boolean;
   };
@@ -496,12 +496,15 @@ export function SettingsPanel({ locked, models, saved }: Props) {
               (x) => search({ idle_seconds: x }),
             )}
             <h3>프로젝트 도구</h3>
-            {toggle("스킬 폴더 자동 탐색", !!s.auto_skills, (x) =>
+            {toggle("스킬 폴더 자동 탐색", s.auto_skills, (x) =>
               search({ auto_skills: x }),
             )}
             <p>
-              검색 서버 연결 시 사용자와 프로젝트의 스킬 문서를 찾아 검색·임베딩
-              서버에 전송합니다. 참조 파일은 요청할 때만 읽어요.
+              검색 서버가 연결되면 대화할 때마다 ~/.agents/skills와 Q3 데이터
+              폴더의 skills를 확인해요. 프로젝트에서는 Git 루트와 작업 폴더의
+              .agents/skills, 작업 폴더의 .q3/skills도 확인해요.
+              각 스킬의 SKILL.md 원문은 검색·임베딩 서버에 전송하며 참조 파일은
+              요청할 때만 읽어요.
             </p>
             <div className="form-grid">
               {toggle("브라우저 제어", c.BrowserEnabled, (x) =>

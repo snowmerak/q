@@ -201,7 +201,7 @@ header,
   gap: 12px;
 }
 .selector > span:nth-child(2),
-nav span,
+aside nav span,
 .context span,
 .toolbar button span {
   white-space: nowrap;
@@ -254,12 +254,12 @@ nav span,
   margin-top: 9px;
   font-size: 16px;
 }
-nav {
+aside nav {
   flex: 1;
   min-height: 80px;
   overflow: auto;
 }
-nav button,
+aside nav button,
 .settings {
   width: 100%;
   min-height: 42px;
@@ -268,19 +268,19 @@ nav button,
   padding: 0 12px;
   text-align: left;
 }
-nav span {
+aside nav span {
   flex: 1;
 }
-nav small {
+aside nav small {
   display: block;
   padding: 4px 10px;
 }
-nav button small {
+aside nav button small {
   font-size: 11px;
   padding: 0;
   color: var(--danger);
 }
-nav button.selected {
+aside nav button.selected {
   color: var(--link);
   background: var(--selected);
 }
@@ -816,14 +816,14 @@ dd {
   .context {
     font-size: 21px;
   }
-  nav button,
+  aside nav button,
   .settings,
   .memory,
   .toolbar,
   .helper {
     font-size: 19px;
   }
-  nav button {
+  aside nav button {
     min-height: 49px;
   }
   header {

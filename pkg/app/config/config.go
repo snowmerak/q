@@ -38,7 +38,7 @@ type Config struct {
 type Q3Config struct {
 	QuitOnClose bool   `json:"quit_on_close,omitempty"`
 	Theme       string `json:"theme,omitempty"`
-	AutoSkills  bool   `json:"auto_skills,omitempty"`
+	AutoSkills  bool   `json:"auto_skills"`
 	IdleSeconds int    `json:"idle_seconds"`
 	Driver      string `json:"driver,omitempty"`
 	URL         string `json:"url,omitempty"`
@@ -210,6 +210,10 @@ func Parse(data []byte) (Config, error) {
 		return Config{}, fmt.Errorf("decode config: %w", err)
 	}
 	var cfg Config
+	if header.Q3 != nil {
+		// Decode over the default so an explicit false survives save and reload.
+		cfg.Q3 = &Q3Config{AutoSkills: true}
+	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 
 	preview := header.Version == 2 && header.Q3 != nil

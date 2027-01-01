@@ -8,11 +8,16 @@
 }
 .usage nav button {
   flex: 1;
+  min-width: max-content;
   padding: 9px 4px;
   font-size: 13px;
   white-space: nowrap;
 }
+.usage nav button:disabled {
+  color: var(--muted);
+}
 .usage nav [aria-pressed="true"] {
+  font-weight: 650;
   background: var(--surface);
   color: var(--link);
   border-radius: 9px;

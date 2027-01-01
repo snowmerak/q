@@ -196,6 +196,43 @@ func TestConfigureLive(t *testing.T) {
 	}
 }
 
+func TestAutoSkillsDefaultAndOptOut(t *testing.T) {
+	for _, tc := range []struct{ name, configJSON string }{
+		{"new", ""},
+		{"no Q3 section", `{"version":3}`},
+		{"no auto_skills flag", `{"version":3,"q3":{"idle_seconds":0}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := fixture(t, nil)
+			if tc.configJSON != "" {
+				if err := os.WriteFile(filepath.Join(s.dir, config.FileName), []byte(tc.configJSON), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var err error
+			s.cfg, err = q3.LoadConfig(s.dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !s.settings().Search.AutoSkills {
+				t.Fatal("auto_skills should default to on")
+			}
+			for _, want := range []bool{false, true} {
+				v := s.settings()
+				v.Search.AutoSkills = want
+				run(t, s, request{Action: "configure", Settings: &v})
+				s.cfg, err = q3.LoadConfig(s.dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := s.settings().Search.AutoSkills; got != want {
+					t.Fatalf("reloaded auto_skills = %t, want %t", got, want)
+				}
+			}
+		})
+	}
+}
+
 func TestACPSettings(t *testing.T) {
 	s := fixture(t, nil)
 	s.cfg = config.Default()

@@ -45,7 +45,7 @@ func LoadConfig(dir string) (config.Config, error) {
 		c.Embeddings = config.EmbeddingsConfig{Enabled: true, BaseURL: "http://macstudio:1234/v1", Model: "text-embedding-embeddinggemma-2", Revision: "embeddinggemma-2-v1", Dimensions: 768, QueryPrefix: "task: search result | query: ", DocumentPrefix: "title: none | text: ", TimeoutMS: 30000}
 	}
 	if c.Q3 == nil {
-		c.Q3 = &config.Q3Config{IdleSeconds: 30}
+		c.Q3 = &config.Q3Config{IdleSeconds: 30, AutoSkills: true}
 	}
 	return c, ValidateConfig(c)
 }
