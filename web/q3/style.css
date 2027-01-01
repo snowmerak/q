@@ -3,7 +3,7 @@
 }
 :root {
   font:
-    15px/1.55 "Pretendard Variable",
+    14px/1.55 "Pretendard Variable",
     Pretendard,
     "Noto Sans KR",
     "Malgun Gothic",
@@ -46,7 +46,6 @@
 :root:has(.preferences[data-theme="system"]) {
   color-scheme: light dark;
 }
-body,
 body,
 h1,
 h2,
@@ -143,13 +142,13 @@ small,
   overflow: hidden;
 }
 aside {
-  width: clamp(246px, 21.1vw, 314px);
+  width: 240px;
   flex: none;
   background: var(--ice);
-  padding: 0 clamp(13px, 1.05vw, 17px);
+  padding: 0 12px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
   overflow: auto;
 }
 aside > * {
@@ -170,10 +169,10 @@ header,
   padding: 0 4px 0 9px;
 }
 .brand {
-  height: 64px;
+  height: 52px;
 }
 .brand b {
-  font: 800 30px/1 system-ui;
+  font: 800 25px/1 system-ui;
   letter-spacing: -1.3px;
   color: var(--blue);
 }
@@ -193,12 +192,12 @@ header,
   box-shadow: 0 2px 4px #17355e09;
 }
 .selector {
-  font-size: 17px;
+  font-size: 15px;
   font-weight: 640;
-  min-height: 55px;
-  padding: 0 14px;
+  min-height: 44px;
+  padding: 0 10px;
   justify-content: flex-start;
-  gap: 12px;
+  gap: 9px;
 }
 .selector > span:nth-child(2),
 aside nav span,
@@ -209,7 +208,7 @@ aside nav span,
   overflow: hidden;
 }
 .selector > svg:last-child,
-.list button > svg:last-child {
+.list button > svg:last-child:not(:only-child) {
   margin-left: auto;
 }
 .avatar {
@@ -218,13 +217,13 @@ aside nav span,
   background: var(--accent);
   color: white;
   border-radius: 50%;
-  width: 34px;
-  height: 34px;
+  width: 28px;
+  height: 28px;
   flex: none;
 }
 .avatar svg {
-  width: 21px;
-  height: 21px;
+  width: 17px;
+  height: 17px;
   stroke-width: 1.9;
 }
 .primary,
@@ -246,13 +245,13 @@ aside nav span,
   background: var(--accent-hover);
 }
 .new {
-  min-height: 47px;
-  font-size: 16px;
+  min-height: 38px;
+  font-size: 14px;
   gap: 8px;
 }
 .recent {
-  margin-top: 9px;
-  font-size: 16px;
+  margin-top: 6px;
+  font-size: 14px;
 }
 aside nav {
   flex: 1;
@@ -262,10 +261,10 @@ aside nav {
 aside nav button,
 .settings {
   width: 100%;
-  min-height: 42px;
+  min-height: 36px;
   justify-content: flex-start;
-  gap: 13px;
-  padding: 0 12px;
+  gap: 9px;
+  padding: 0 10px;
   text-align: left;
 }
 .thread-row {
@@ -316,7 +315,7 @@ aside nav button.selected {
   border-radius: 0;
   font-weight: 600;
   margin: 0 0 10px;
-  padding: 19px 12px 13px;
+  padding: 12px 10px 6px;
 }
 .collapsed aside,
 .menu,
@@ -334,18 +333,18 @@ aside nav button.selected {
   position: relative;
 }
 header {
-  height: 65px;
+  height: 52px;
   flex: none;
   border-bottom: 1px solid var(--line);
-  padding: 0 22px;
+  padding: 0 16px;
 }
 .context {
-  font-size: 17px;
+  font-size: 15px;
   font-weight: 660;
   max-width: 65%;
-  height: 42px;
+  height: 36px;
   padding: 0 7px;
-  gap: 12px;
+  gap: 8px;
 }
 .context svg:last-child,
 .toolbar button:not(.send) svg:last-child {
@@ -357,16 +356,16 @@ header small {
 }
 .memory {
   margin-left: auto;
-  min-height: 40px;
-  padding: 0 15px;
-  gap: 9px;
+  min-height: 34px;
+  padding: 0 12px;
+  gap: 7px;
 }
 header small + .memory {
   margin-left: 0;
 }
 .memory svg {
-  width: 23px;
-  height: 23px;
+  width: 19px;
+  height: 19px;
 }
 .stage {
   display: flex;
@@ -387,7 +386,7 @@ header small + .memory {
 }
 .first img,
 .welcome img {
-  width: clamp(128px, 20.5vh, 208px);
+  width: 128px;
   display: block;
   aspect-ratio: 1;
   margin: 0 0 4px;
@@ -396,14 +395,14 @@ header small + .memory {
   filter: drop-shadow(0 4px 24px light-dark(transparent, #4c87fc38));
 }
 h1 {
-  font-size: clamp(28px, 2.67vw, 40px);
+  font-size: 28px;
   line-height: 1.36;
   letter-spacing: -0.055em;
   font-weight: 760;
   word-break: keep-all;
 }
 .first h1 {
-  font-size: clamp(24px, 2.35vw, 34px);
+  font-size: 24px;
 }
 .first p {
   color: var(--muted);
@@ -424,25 +423,28 @@ h1 {
 }
 .welcome {
   flex: none;
-  margin-bottom: clamp(25px, 4.7vh, 47px);
+  margin-bottom: 28px;
 }
 .compose-wrap,
 .thread {
-  width: min(80%, 900px);
+  width: min(88%, 960px);
   flex: none;
+}
+.empty .compose-wrap {
+  max-width: 800px;
 }
 .composer {
   display: flex;
   flex-direction: column;
-  min-height: clamp(150px, 20vh, 208px);
-  border-radius: 24px;
+  min-height: 126px;
+  border-radius: 18px;
   background: var(--surface);
   border: 1px solid light-dark(#ced9e9, #394860);
   box-shadow:
     0 10px 24px light-dark(#22396312, #0002),
     0 2px 5px #22396305;
-  padding: 18px 18px 16px 21px;
-  gap: 13px;
+  padding: 13px 14px 12px 16px;
+  gap: 9px;
   transition:
     box-shadow 0.2s,
     border-color 0.2s;
@@ -456,17 +458,17 @@ h1 {
   width: 100%;
   flex: 1 0 auto;
   max-height: min(25vh, 220px);
-  font-size: 17px;
-  line-height: 1.65;
+  font-size: 15px;
+  line-height: 1.6;
   padding: 0 2px;
   background: transparent;
 }
 .toolbar {
-  gap: 15px;
-  font-size: 14px;
+  gap: 12px;
+  font-size: 13px;
 }
 .toolbar button:not(.send) {
-  height: 35px;
+  height: 32px;
   padding: 0 4px;
   max-width: 38%;
 }
@@ -476,19 +478,19 @@ h1 {
   background: var(--line);
 }
 .toolbar button:not(.send) svg:first-child {
-  height: 21px;
-  width: 21px;
+  height: 18px;
+  width: 18px;
 }
 .send {
-  width: 46px;
-  height: 46px;
+  width: 38px;
+  height: 38px;
   flex: none;
   border-radius: 50%;
   margin-left: auto;
 }
 .send svg {
-  height: 24px;
-  width: 24px;
+  height: 20px;
+  width: 20px;
   stroke-width: 2;
 }
 .send:disabled {
@@ -496,21 +498,14 @@ h1 {
 }
 .helper {
   text-align: center;
-  padding-top: 14px;
-  font-size: 14px;
+  padding-top: 9px;
+  font-size: 12px;
 }
 .active .compose-wrap {
-  padding: 12px 0 16px;
+  padding: 8px 0 12px;
 }
 .active .composer {
-  min-height: 116px;
-}
-.active .composer textarea {
-  font-size: 16px;
-}
-.active .helper {
-  font-size: 12px;
-  padding-top: 8px;
+  min-height: 96px;
 }
 .scroll {
   flex: 1;
@@ -520,11 +515,11 @@ h1 {
 }
 .thread {
   margin: auto;
-  padding: 34px 0 18px;
+  padding: 24px 0 14px;
   display: flex;
   flex-direction: column;
-  gap: 27px;
-  font-size: 16px;
+  gap: 20px;
+  font-size: 15px;
   line-height: 1.75;
   overflow-wrap: anywhere;
   word-break: keep-all;
@@ -574,10 +569,10 @@ h1 {
 }
 .bubble {
   background: light-dark(#ecf2ff, #233857);
-  border-radius: 20px 20px 5px 20px;
+  border-radius: 16px 16px 5px 16px;
   max-width: 82%;
   align-self: flex-end;
-  padding: 12px 19px;
+  padding: 9px 15px;
   white-space: pre-wrap;
 }
 .by,
@@ -789,109 +784,7 @@ dd {
 .sheet .error {
   color: var(--danger);
 }
-@media (min-width: 1440px) {
-  .compose-wrap,
-  .thread {
-    width: min(83%, 928px);
-  }
-  .empty .composer {
-    min-height: clamp(150px, 20vh, 214px);
-  }
-  .welcome img {
-    width: clamp(128px, 21vh, 218px);
-  }
-  .welcome h1 {
-    font-size: 46px;
-    letter-spacing: -0.035em;
-  }
-  .toolbar button:not(.send) svg:first-child,
-  .context svg:first-child {
-    width: 28px;
-    height: 28px;
-  }
-  .empty .helper {
-    padding-top: 18px;
-    font-size: 20px;
-  }
-  .memory {
-    padding: 0 20px;
-    gap: 14px;
-  }
-  .memory svg {
-    width: 27px;
-    height: 27px;
-  }
-  .selector {
-    gap: 16px;
-  }
-  .recent {
-    margin-top: 16px;
-  }
-  .settings {
-    margin-bottom: 22px;
-  }
-  .brand {
-    height: 74px;
-  }
-  .brand b {
-    font-size: 36px;
-  }
-  .selector {
-    min-height: 65px;
-    font-size: 20px;
-  }
-  .selector .avatar {
-    width: 41px;
-    height: 41px;
-  }
-  .new {
-    margin-top: 3px;
-    min-height: 57px;
-    font-size: 20px;
-  }
-  .recent,
-  .context {
-    font-size: 21px;
-  }
-  aside nav button,
-  .settings,
-  .memory,
-  .toolbar,
-  .helper {
-    font-size: 19px;
-  }
-  aside nav button {
-    min-height: 49px;
-  }
-  header {
-    height: 77px;
-  }
-  .composer textarea {
-    font-size: 22px;
-  }
-  .composer {
-    padding: 21px 23px;
-  }
-  .send svg {
-    width: 30px;
-    height: 30px;
-  }
-  .send {
-    width: 54px;
-    height: 54px;
-  }
-  .memory {
-    min-height: 48px;
-  }
-  .empty {
-    padding-right: 3%;
-  }
-}
 @media (max-width: 960px) {
-  .compose-wrap,
-  .thread {
-    width: 90%;
-  }
   .toolbar {
     gap: 8px;
   }
@@ -919,17 +812,14 @@ dd {
     width: 100%;
   }
   header {
-    height: 58px;
     padding: 0 12px;
     gap: 5px;
   }
   .context {
-    font-size: 15px;
     gap: 7px;
     max-width: 53%;
   }
   .memory {
-    font-size: 14px;
     padding: 0 10px;
     gap: 6px;
     min-height: 36px;
@@ -950,18 +840,11 @@ dd {
   .welcome {
     margin-bottom: 26px;
   }
-  .composer,
-  .active .composer {
-    padding: 15px 13px 12px;
-    border-radius: 19px;
-    gap: 12px;
-  }
   .composer textarea {
     font-size: 16px;
   }
   .toolbar {
     gap: 7px;
-    font-size: 13px;
   }
   .toolbar button {
     gap: 5px;
@@ -969,17 +852,6 @@ dd {
   .toolbar button:not(.send) {
     max-width: 40%;
     padding: 0 1px;
-  }
-  .send {
-    height: 38px;
-    width: 38px;
-  }
-  .helper {
-    font-size: 12px;
-  }
-  .thread {
-    font-size: 15px;
-    padding-top: 23px;
   }
   .markdown {
     margin-left: 0;
@@ -1019,9 +891,6 @@ dd {
   }
   .composer {
     min-height: 115px;
-  }
-  .new {
-    min-height: 38px;
   }
   .recent {
     margin-top: 0;

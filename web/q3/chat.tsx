@@ -300,6 +300,11 @@ export function Chat({ view, status, alias, locked, act }: ChatProps) {
     </div>
   );
 }
+function fitDraft(input: HTMLTextAreaElement) {
+  input.style.height = "auto";
+  input.style.height = input.scrollHeight + "px";
+}
+
 type ComposerProps = {
   model: string;
   project: string;
@@ -327,12 +332,26 @@ export function Composer({
   const input = useRef<HTMLTextAreaElement>(null);
   const ready = !locked && !pending && !!draft.trim();
   useEffect(() => {
-    const el = input.current;
-    if (el) {
-      el.style.height = "auto";
-      el.style.height = el.scrollHeight + "px";
-    }
+    if (input.current) fitDraft(input.current);
   }, [draft, active]);
+  useEffect(() => {
+    const el = input.current;
+    if (!el) return;
+    // Reflow drafts when the window or sidebar changes the available width.
+    let width = el.offsetWidth;
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      if (width === el.offsetWidth) return;
+      width = el.offsetWidth;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => fitDraft(el));
+    });
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }, []);
   return (
     <div className="compose-wrap">
       <div className="composer">
