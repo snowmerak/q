@@ -230,7 +230,7 @@ func resolveServe(o appOptions, requested serveOptions) (serveOptions, error) {
 		return requested, invalid("--headless configures managed Chrome launch and cannot be used with an external endpoint")
 	}
 	if requested.CommandTimeout == 0 {
-		requested.CommandTimeout = 15 * time.Second
+		requested.CommandTimeout = defaultCommandTimeout
 	}
 	if requested.CleanupTimeout == 0 {
 		requested.CleanupTimeout = 5 * time.Second

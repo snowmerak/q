@@ -77,7 +77,7 @@ type CommandManager struct {
 
 func NewCommandManager(defaultTimeout time.Duration) *CommandManager {
 	if defaultTimeout <= 0 {
-		defaultTimeout = 120 * time.Second
+		defaultTimeout = defaultToolTimeout
 	}
 	return &CommandManager{
 		defaultTimeout: defaultTimeout,
@@ -218,7 +218,7 @@ func registerShellTools(r *Registry, mgr *CommandManager) {
 			"properties": map[string]any{
 				"command":    map[string]any{"type": "string"},
 				"cwd":        map[string]any{"type": "string", "description": "Optional working directory (defaults to room work_dir or home; restricted to allowed_roots only if configured)."},
-				"timeout_ms": map[string]any{"type": "integer"},
+				"timeout_ms": map[string]any{"type": "integer", "description": "Optional execution timeout in milliseconds. Omit to use the default (30 minutes)."},
 			},
 			"required": []string{"command"},
 		},

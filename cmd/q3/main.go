@@ -266,7 +266,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, diag io.Writer) 
 		}
 	}
 
-	commands := task.NewCommandManager(2 * time.Minute)
+	commands := task.NewCommandManager(0)
 	defer commands.Close()
 	mcp := task.NewMCPManagerForDataDir(dir)
 	defer mcp.Close()

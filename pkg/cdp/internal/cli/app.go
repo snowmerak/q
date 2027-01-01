@@ -18,6 +18,8 @@ import (
 	"time"
 )
 
+const defaultCommandTimeout = 30 * time.Minute
+
 type appOptions struct {
 	State         string
 	Timeout       time.Duration
@@ -60,7 +62,7 @@ func MainWithPrefix(ctx context.Context, args []string, stdin io.Reader, stdout,
 	f.StringVar(&options.Chrome, "chrome", "", "Chrome/Chromium executable to launch with a dedicated session profile")
 	f.BoolVar(&options.Headless, "headless", false, "launch Chrome without a visible window")
 	f.StringVar(&options.InputMode, "input-mode", "", "input pacing: paced (default) or fast; fixed until session restart")
-	f.DurationVar(&options.Timeout, "timeout", 30*time.Second, "whole command timeout")
+	f.DurationVar(&options.Timeout, "timeout", defaultCommandTimeout, "whole command timeout")
 	emitError := func(err error, code int) int {
 		_ = json.NewEncoder(stderr).Encode(response{OK: false, Error: failure(err, false)})
 		return code
@@ -215,7 +217,7 @@ func parseServe(args []string) (serveOptions, error) {
 	f.StringVar(&o.Chrome, "chrome", "", "Chrome/Chromium executable to launch")
 	f.BoolVar(&o.Headless, "headless", false, "launch Chrome without a visible window")
 	f.StringVar(&o.InputMode, "input-mode", "", "input pacing: paced or fast")
-	f.DurationVar(&o.CommandTimeout, "command-timeout", 15*time.Second, "SDK command timeout")
+	f.DurationVar(&o.CommandTimeout, "command-timeout", defaultCommandTimeout, "SDK command timeout")
 	f.DurationVar(&o.CleanupTimeout, "cleanup-timeout", 5*time.Second, "SDK cleanup budget")
 	if err := f.Parse(args); err != nil {
 		return o, invalid("%v", err)

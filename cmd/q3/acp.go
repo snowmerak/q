@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/snowmerak/q/v3/internal/q3"
@@ -239,7 +238,7 @@ func acpPrompt(ctx context.Context, wire *acpOutput, replies <-chan rpcInput, l 
 	if s.Pending && text != "" {
 		return errors.New("use /resume or /cancel for the interrupted prompt")
 	}
-	commands := task.NewCommandManager(2 * time.Minute)
+	commands := task.NewCommandManager(0)
 	defer commands.Close()
 	servers := task.NewMCPManagerForDataDir(l.Dir)
 	defer servers.Close()

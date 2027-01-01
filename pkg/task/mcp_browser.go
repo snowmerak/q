@@ -80,7 +80,7 @@ func (e *mcpEntry) connect(ctx context.Context) (*mcp.ClientSession, []ToolSpec,
 						return ToolOutput{Content: "invalid MCP tool args: " + err.Error(), IsError: true}, nil
 					}
 				}
-				callCtx, cancelCall := context.WithTimeout(ctx, 60*time.Second)
+				callCtx, cancelCall := context.WithTimeout(ctx, defaultToolTimeout)
 				defer cancelCall()
 				stop := context.AfterFunc(e.ctx, cancelCall)
 				defer stop()
@@ -195,9 +195,7 @@ func (b *BrowserController) ResolveCommand(extraArgs []string) (command string, 
 }
 
 func defaultBrowserRunner(ctx context.Context, command string, args []string) (string, error) {
-	runCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(runCtx, command, args...)
+	cmd := exec.CommandContext(ctx, command, args...)
 	hideSubprocessWindow(cmd)
 	var buf bytes.Buffer
 	cmd.Stdout = &buf
@@ -240,7 +238,9 @@ func registerBrowserTool(r *Registry, ctrl *BrowserController) {
 			if err != nil {
 				return ToolOutput{Content: err.Error(), IsError: true}, nil
 			}
-			out, runErr := ctrl.runner(ctx, cmd, fullArgs)
+			runCtx, cancel := context.WithTimeout(ctx, defaultToolTimeout)
+			defer cancel()
+			out, runErr := ctrl.runner(runCtx, cmd, fullArgs)
 			if runErr != nil {
 				return ToolOutput{Content: fmt.Sprintf("browser driver (%s) failed: %v\n%s", driverName, runErr, out), IsError: true}, nil
 			}

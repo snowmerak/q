@@ -7,9 +7,55 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	llm "github.com/snowmerak/q/v3/pkg/llm"
 )
+
+func TestSummaryTargetIsSoft(t *testing.T) {
+	for _, mode := range []string{"manual", "automatic"} {
+		t.Run(mode, func(t *testing.T) {
+			l := testLoop(t)
+			l.ChatWindow = 32768
+			s := l.Session
+			s.History = []llm.Message{
+				{Role: llm.RoleUser, Content: "earlier"},
+				{Role: llm.RoleAssistant, Content: strings.Repeat("가", 30000)},
+				{Role: llm.RoleUser, Content: "keep current"},
+			}
+			memo := strings.Repeat("나", 3600) + "마지막 조건"
+			c := &memoryTestClient{latency: 29 * time.Minute, reply: memo}
+			l.Client = c
+			synctest.Test(t, func(t *testing.T) {
+				if mode == "manual" {
+					if err := l.Compact(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+				} else if _, err := l.request(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			})
+			if s.Digest.Text != memo || c.req.MaxTokens == nil || *c.req.MaxTokens <= 3600 || !strings.Contains(c.req.Messages[0].Content, "3276 tokens") {
+				t.Fatal("summary target incorrectly constrained generation or storage")
+			}
+			req, err := l.request(t.Context())
+			if err != nil || !strings.Contains(req.Messages[0].Content, memo) {
+				t.Fatalf("memo clipped during replay: %v", err)
+			}
+			c.latency = 0
+			s.History = append(s.History, llm.Message{Role: llm.RoleUser, Content: "latest"})
+			if err := l.Compact(t.Context()); err != nil || !strings.Contains(c.req.Messages[1].Content, memo) {
+				t.Fatalf("previous memo clipped on next compaction: %v", err)
+			}
+			l.ChatWindow = 4096
+			req, err = l.request(t.Context())
+			if err != nil || s.Digest.Text != memo || req.Messages[len(req.Messages)-1].Content != "latest" || estimate(req.Messages)+estimate(req.Tools) > l.ChatWindow*85/100 {
+				t.Fatalf("smaller model lost current turn or changed saved memo: %v", err)
+			}
+		})
+	}
+}
 
 func TestDigestAndLongTask(t *testing.T) {
 	l := testLoop(t)

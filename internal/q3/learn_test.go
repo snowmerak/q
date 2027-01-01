@@ -1,12 +1,15 @@
 package q3
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	llm "github.com/snowmerak/q/v3/pkg/llm"
 )
@@ -41,6 +44,45 @@ func recordChoice(t *testing.T, l *Loop, quote string) llm.Message {
 		t.Fatal(err)
 	}
 	return llm.Message{Content: string(b)}
+}
+
+type memoryTestClient struct {
+	latency time.Duration
+	reply   string
+	req     llm.ChatRequest
+}
+
+func (c *memoryTestClient) Chat(ctx context.Context, req llm.ChatRequest) (*llm.ChatResponse, error) {
+	c.req = req
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(c.latency):
+		return &llm.ChatResponse{Choices: []llm.Choice{{Message: llm.Message{Content: c.reply}}}}, nil
+	}
+}
+
+func TestReviewCallTimeout(t *testing.T) {
+	l := testLoop(t)
+	l.ReviewWindow = 131072
+	synctest.Test(t, func(t *testing.T) {
+		j := &Review{}
+		var claims []Claim
+		c := &memoryTestClient{latency: 29 * time.Minute, reply: "[]"}
+		l.Client = c
+		if err := l.reviewCall(t.Context(), j, extractPrompt, nil, &claims); err != nil {
+			t.Fatal(err)
+		}
+		if c.req.MaxTokens == nil || *c.req.MaxTokens <= 8192 || *c.req.MaxTokens >= l.ReviewWindow {
+			t.Fatalf("unexpected review budget: %v", c.req.MaxTokens)
+		}
+		c.latency = 31 * time.Minute
+		start := time.Now()
+		err := l.reviewCall(t.Context(), j, editPrompt, nil, &claims)
+		if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != 30*time.Minute {
+			t.Fatalf("second call returned %v after %s", err, time.Since(start))
+		}
+	})
 }
 
 func TestReviewEvidenceAndRestart(t *testing.T) {

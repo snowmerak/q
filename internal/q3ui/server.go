@@ -107,7 +107,7 @@ func Open(parent context.Context, dir string, pick Picker) (*Server, error) {
 	}
 	ctx, cancel := context.WithCancel(parent)
 	s := &Server{ctx: ctx, cancel: cancel, lock: lock, dir: dir, cfg: cfg, state: state, picker: pick, host: listener.Addr().String(), key: uuid.NewString(), stopped: make(chan error, 1)}
-	s.commands = task.NewCommandManager(2 * time.Minute)
+	s.commands = task.NewCommandManager(0)
 	s.http = &http.Server{Handler: s.handler(http.FileServerFS(assets)), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: time.Minute}
 	if err = s.startConfig(); err != nil {
 		_ = listener.Close()

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/snowmerak/q/v3/pkg/domain"
 	llm "github.com/snowmerak/q/v3/pkg/llm"
@@ -191,7 +190,7 @@ func (l *Loop) reviewCall(ctx context.Context, j *Review, system string, input a
 		return errors.New("review input exceeds budget")
 	}
 	// Reserve the attempt before entering the provider. Interrupted calls also count.
-	maxTokens := min(8192, l.reviewWindow()-size-64)
+	maxTokens := l.reviewWindow() - size - 64
 	if maxTokens <= 0 {
 		return errors.New("insufficient review budget")
 	}
@@ -199,7 +198,7 @@ func (l *Loop) reviewCall(ctx context.Context, j *Review, system string, input a
 	if err = l.State.Save(); err != nil {
 		return err
 	}
-	callCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	callCtx, cancel := context.WithTimeout(ctx, memoryCallTimeout)
 	defer cancel()
 	req := llm.ChatRequest{Model: l.ReviewModel, MaxTokens: &maxTokens, ReasoningEffort: l.ReviewEffort, Messages: []llm.Message{{Role: llm.RoleSystem, Content: system}, {Role: llm.RoleUser, Content: string(b)}}}
 	resp, err := l.chat(callCtx, "review", j.Session, req)

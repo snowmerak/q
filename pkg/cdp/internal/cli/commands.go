@@ -12,7 +12,7 @@ const help = `cdp-q-driver — stateful Chromium control with managed launch or 
 
 Usage: cdp-q-driver [--session ID] [--chrome PATH | --endpoint URL] [--headless]
                     [--data-dir DIR] [--input-mode paced|fast]
-                    [--timeout 30s] COMMAND ...
+                    [--timeout 30m] COMMAND ...
 
 Session:
   session ensure             Get or create the selected named session

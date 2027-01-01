@@ -48,6 +48,10 @@ func TestSessionIDsAndApplicationDataPaths(t *testing.T) {
 
 func TestSavedSessionConfigurationAndLastObservedInventory(t *testing.T) {
 	o := appOptions{Named: true, Session: "work", Metadata: filepath.Join(t.TempDir(), "session.json")}
+	fresh, err := resolveServe(o, serveOptions{})
+	if err != nil || fresh.CommandTimeout != 30*time.Minute {
+		t.Fatalf("new session timeout %s: %v", fresh.CommandTimeout, err)
+	}
 	serve := serveOptions{Endpoint: "http://user:private@127.0.0.1:9222?token=secret", CommandTimeout: 3 * time.Second, CleanupTimeout: 2 * time.Second}
 	store, err := newSessionStore(o, serve, "instance-one")
 	if err != nil {

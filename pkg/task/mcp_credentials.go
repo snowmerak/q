@@ -10,7 +10,6 @@ import (
 	"os"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/snowmerak/q/v3/pkg/app/config"
 	"github.com/zalando/go-keyring"
@@ -163,7 +162,7 @@ func (e *mcpEntry) httpClient() (*http.Client, error) {
 			return nil, err
 		}
 	}
-	client := &http.Client{Timeout: 60 * time.Second, CheckRedirect: noMCPRedirect}
+	client := &http.Client{Timeout: defaultToolTimeout, CheckRedirect: noMCPRedirect}
 	if s.AuthType() == "none" {
 		client.CheckRedirect = nil
 	}

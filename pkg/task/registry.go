@@ -4,9 +4,12 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"time"
 
 	llmprovider "github.com/snowmerak/q/v3/pkg/llm"
 )
+
+const defaultToolTimeout = 30 * time.Minute
 
 type RegistryDeps struct {
 	Loom     *LoomStore
