@@ -79,6 +79,9 @@ type MCPStatus = {
 };
 type Config = {
   TrayAvailable: boolean;
+  StartAtLogin?: boolean;
+  SetStartAtLogin?: boolean;
+  LoginError?: string;
   MCP: MCPServer[] | null;
   LoomMaxArtifactBytes: number;
   LoomMaxStoreBytes: number;
@@ -480,6 +483,22 @@ export function SettingsPanel({ locked, models, saved }: Props) {
             {c.TrayAvailable && (
               <>
                 <h3>백그라운드 실행</h3>
+                {c.StartAtLogin !== undefined && (
+                  <>
+                    {toggle(
+                      "Windows 로그인 시 Q3 자동 시작",
+                      c.SetStartAtLogin ?? c.StartAtLogin,
+                      (x) =>
+                        patch({
+                          SetStartAtLogin: x === c.StartAtLogin ? undefined : x,
+                        }),
+                    )}
+                    <p>
+                      현재 사용자가 로그인하면 창을 열지 않고 트레이에서 시작해요.
+                    </p>
+                  </>
+                )}
+                {c.LoginError && <p className="error">{c.LoginError}</p>}
                 {toggle("창을 닫아도 Q3 계속 실행", !s.quit_on_close, (x) =>
                   search({ quit_on_close: !x }),
                 )}

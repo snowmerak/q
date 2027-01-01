@@ -29,6 +29,9 @@ type providerForm struct {
 }
 type settings struct {
 	TrayAvailable                           bool
+	StartAtLogin                            *bool  `json:",omitempty"`
+	SetStartAtLogin                         *bool  `json:",omitempty"`
+	LoginError                              string `json:",omitempty"`
 	Revision                                uint64
 	MCP                                     []config.MCPServerConfig
 	LoomMaxArtifactBytes, LoomMaxStoreBytes int64
@@ -57,6 +60,13 @@ func (s *Server) settings() settings {
 		Search: *c.Q3, Gateway: c.Server.Gateway, Running: s.inference != nil, Keys: []string{},
 		BrowserEnabled: c.Tools.BrowserControl.Enabled, BrowserDriver: c.Tools.BrowserControl.Preferred,
 		ConfigError: s.configError, ListenError: s.listenError,
+	}
+	if login := s.desktop.login; login != nil {
+		if enabled, err := login.enabled(); err != nil {
+			v.LoginError = "Windows 자동 시작 설정을 읽을 수 없습니다. " + err.Error()
+		} else {
+			v.StartAtLogin = &enabled
+		}
 	}
 	v.Gateway.APIKeyHashes = nil
 	for _, h := range c.Server.Gateway.APIKeyHashes {
@@ -175,9 +185,23 @@ func (s *Server) saveSettings(v *settings) (settings, error) {
 	if err != nil {
 		return settings{}, fmt.Errorf("게이트웨이 주소를 열 수 없습니다. %w", err)
 	}
-	if err = config.Save(filepath.Join(s.dir, config.FileName), next); err != nil {
+	var undo func() error
+	if v.SetStartAtLogin != nil {
+		if s.desktop.login == nil {
+			err = errors.New("Windows 데스크톱에서만 자동 시작을 설정할 수 있습니다")
+		} else if undo, err = s.desktop.login.set(*v.SetStartAtLogin); err != nil {
+			err = fmt.Errorf("Windows 자동 시작 설정을 변경할 수 없습니다. %w", err)
+		}
+	}
+	if err == nil {
+		err = config.Save(filepath.Join(s.dir, config.FileName), next)
+	}
+	if err != nil {
 		if ln != nil {
 			_ = ln.Close()
+		}
+		if undo != nil {
+			err = errors.Join(err, undo())
 		}
 		return settings{}, err
 	}

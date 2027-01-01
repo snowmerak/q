@@ -22,6 +22,9 @@ Section
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Snowmerak.Q3" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 SectionEnd
 Section "Uninstall"
+  ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Snowmerak.Q3"
+  StrCmp $0 '"$INSTDIR\q3-desktop.exe" --start-hidden' 0 +2
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Snowmerak.Q3"
   Delete "$SMPROGRAMS\Q3.lnk"
   Delete "$INSTDIR\q3.exe"
   Delete "$INSTDIR\q3-desktop.exe"

@@ -2,9 +2,16 @@ package q3ui
 
 import "time"
 
+// Login startup belongs to the Windows user, not the portable Q3 profile.
+type loginStartup interface {
+	enabled() (bool, error)
+	set(enabled bool) (undo func() error, err error)
+}
+
 // Accessed under Server.mu. Only the selected agent may use an idle interval.
 type desktopState struct {
 	tray, hidden bool
+	login        loginStartup
 	agent        string
 	timer        *time.Timer
 }
@@ -15,6 +22,7 @@ func (s *Server) EnableTray(startHidden bool) {
 	defer s.mu.Unlock()
 	s.desktop.tray = true
 	s.desktop.hidden = startHidden
+	s.desktop.login = newLoginStartup()
 }
 
 // HideToTray reports whether to suppress the native close event.
