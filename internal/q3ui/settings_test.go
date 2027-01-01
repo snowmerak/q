@@ -78,6 +78,7 @@ func TestConfigureLive(t *testing.T) {
 	}
 	save := func(v settings) settings { return run(t, s, request{Action: "configure", Settings: &v}).(settings) }
 	v := load()
+	v.Search.Theme = "dark"
 	v.Roles.ChatModel = "test/test"
 	v.Gateway.Enabled = true
 	v.Gateway.Port = freePort(t)
@@ -85,6 +86,18 @@ func TestConfigureLive(t *testing.T) {
 	v = save(v)
 	if !v.Running || len(v.Keys) != 1 || v.IssuedKey == "" {
 		t.Fatal("gateway offline")
+	}
+	if got := run(t, s, request{Action: "view"}).(view).Theme; got != "dark" {
+		t.Fatalf("theme missing: %q", got)
+	}
+	stored, err := q3.LoadConfig(s.dir)
+	if err != nil || stored.Q3.Theme != "dark" {
+		t.Fatal("theme not persisted", err)
+	}
+	invalid := v
+	invalid.Search.Theme = "invalid"
+	if _, err := s.candidate(&invalid); err == nil {
+		t.Fatal("invalid theme accepted")
 	}
 	key := v.IssuedKey
 	check := func(address, path, key string, want int) {
@@ -113,7 +126,7 @@ func TestConfigureLive(t *testing.T) {
 		t.Fatalf("missing models: %+v", catalog)
 	}
 	check(addr, "/v1/providers/test/chatgpt", key, http.StatusNotFound)
-	stored, err := q3.LoadConfig(s.dir)
+	stored, err = q3.LoadConfig(s.dir)
 	if err != nil || stored.LLM.Providers[0].APIKey != "keep-private" || stored.LLM.Providers[0].Headers["X-Auth"] != "private-header" {
 		t.Fatal("lost provider settings", err)
 	}

@@ -1,3 +1,4 @@
+export type Theme = "system" | "light" | "dark";
 export type Prompt = {
   ID: string;
   Tool: string;
@@ -45,6 +46,7 @@ export type View = {
   SessionUsage: Metric[] | null;
   Usage: Metric[] | null;
   Revision: number;
+  Theme: Theme | "";
   IdleSeconds: number;
   Agents: AgentLabel[] | null;
   Agent: string;

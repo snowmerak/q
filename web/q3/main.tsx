@@ -21,7 +21,7 @@ import {
   type View,
 } from "./api";
 import { Sidebar, PanelContent, Dialog } from "./panels";
-import { Chat, Composer, FirstAgent, Question } from "./chat";
+import { Chat, Composer, FirstAgent, Orb, Question } from "./chat";
 import { SettingsPanel } from "./settings";
 import "./style.css";
 import "./settings.css";
@@ -249,6 +249,7 @@ function App() {
   const close = () => setPanel("");
   return (
     <div
+      data-theme={view.Theme || "system"}
       className={
         "shell" + (collapsed ? " collapsed" : "") + (mobile ? " mobile" : "")
       }
@@ -348,7 +349,7 @@ function App() {
               />
             ) : (
               <div className="welcome">
-                <img src={new URL("./orb.png", import.meta.url).href} alt="" />
+                <Orb />
                 <h1>어떤 이야기를 나눌까요?</h1>
               </div>
             )}

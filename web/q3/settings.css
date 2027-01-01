@@ -49,8 +49,8 @@ dialog:has(.preferences) {
   padding: 8px 12px;
 }
 .tabs button[aria-pressed="true"] {
-  color: #1242db;
-  background: #ecf2ff;
+  color: var(--link);
+  background: var(--selected);
   font-weight: 680;
 }
 .preferences fieldset {
@@ -73,13 +73,13 @@ dialog:has(.preferences) {
   display: grid;
   min-width: 0;
   gap: 6px;
-  color: #40526e;
+  color: var(--label);
   font-size: 14px;
 }
 .preferences input,
 .preferences select {
   font-size: 15px;
-  color: #0b1a35;
+  color: var(--ink);
   margin: 0;
 }
 .preferences .check {
@@ -122,7 +122,7 @@ dialog:has(.preferences) {
 }
 .records .danger {
   font-size: 13px;
-  color: #ad332d;
+  color: var(--danger);
   padding: 6px;
 }
 .records .outline {
@@ -131,7 +131,7 @@ dialog:has(.preferences) {
 }
 .preferences .online {
   font-weight: 600;
-  color: #137354;
+  color: var(--success);
 }
 .key-row,
 .new-key {
@@ -165,7 +165,7 @@ dialog:has(.preferences) {
   font-size: 14px;
 }
 .preferences footer .error {
-  color: #a0362b;
+  color: var(--danger);
 }
 @media (max-width: 610px) {
   .preferences fieldset {
@@ -224,7 +224,7 @@ dialog:has(.preferences) {
 }
 .model-title {
   font-size: 14px;
-  color: #40526e;
+  color: var(--label);
   min-height: 24px;
 }
 .model-title .icon {
@@ -266,11 +266,12 @@ dialog:has(.preferences) {
 }
 
 .preferences textarea {
+  background: var(--field);
   width: 100%;
   padding: 8px 12px;
   border: 1px solid var(--line);
   border-radius: 10px;
-  color: #0b1a35;
+  color: var(--ink);
   resize: vertical;
 }
 .preferences textarea:focus {
@@ -281,4 +282,26 @@ dialog:has(.preferences) {
   gap: 12px;
   flex-wrap: wrap;
   align-items: center;
+}
+
+.theme-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  background: var(--subtle);
+  border-radius: 13px;
+  padding: 4px;
+  margin-bottom: 20px;
+}
+.theme-options button {
+  min-height: 38px;
+  font-size: 14px;
+  gap: 7px;
+  color: var(--muted);
+}
+.theme-options button[aria-pressed="true"] {
+  background: var(--surface);
+  box-shadow: 0 1px 4px light-dark(#21365119, #0003);
+  color: var(--link);
+  font-weight: 680;
 }

@@ -1,6 +1,15 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Check, Copy, Plus, RotateCw, Trash2 } from "lucide-react";
-import { api, errorMessage } from "./api";
+import {
+  Check,
+  Copy,
+  Plus,
+  RotateCw,
+  Trash2,
+  Monitor,
+  Moon,
+  Sun,
+} from "lucide-react";
+import { api, errorMessage, type Theme } from "./api";
 
 import {
   CatalogStatus,
@@ -110,6 +119,7 @@ type Config = {
     token_env?: string;
     idle_seconds: number;
     auto_skills?: boolean;
+    theme?: Theme;
   };
   Gateway: {
     enabled: boolean;
@@ -398,7 +408,7 @@ export function SettingsPanel({ locked, models, saved }: Props) {
   const removed = c.Remove ?? [];
   const errorText = error || c.ConfigError || c.ListenError;
   return (
-    <div className="preferences">
+    <div className="preferences" data-theme={s.theme || "system"}>
       <h2>환경 설정</h2>
       <div className="tabs">
         {tabs.map((x, i) => (
@@ -410,6 +420,30 @@ export function SettingsPanel({ locked, models, saved }: Props) {
       <fieldset key={tab} disabled={busy}>
         {tab === 0 && (
           <>
+            <h3 id="theme-title">화면 테마</h3>
+            <div
+              className="theme-options"
+              role="group"
+              aria-labelledby="theme-title"
+            >
+              {(
+                [
+                  ["system", "시스템", Monitor],
+                  ["light", "라이트", Sun],
+                  ["dark", "다크", Moon],
+                ] as const
+              ).map(([value, label, Icon]) => (
+                <button
+                  type="button"
+                  key={value}
+                  aria-pressed={(s.theme || "system") === value}
+                  onClick={() => search({ theme: value })}
+                >
+                  <Icon aria-hidden="true" />
+                  {label}
+                </button>
+              ))}
+            </div>
             <CatalogStatus catalog={catalog} />
             <h3>기본 모델</h3>
             <ModelPicker

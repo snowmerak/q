@@ -36,6 +36,7 @@ type Config struct {
 }
 
 type Q3Config struct {
+	Theme       string `json:"theme,omitempty"`
 	AutoSkills  bool   `json:"auto_skills,omitempty"`
 	IdleSeconds int    `json:"idle_seconds"`
 	Driver      string `json:"driver,omitempty"`

@@ -27,6 +27,7 @@ type view struct {
 	Window                                                  q3.Window
 	Compacted                                               int
 	Revision                                                uint64
+	Theme                                                   string
 	IdleSeconds                                             int
 	Agents                                                  []label
 	Agent, Model, MemoryModel, Embedding, Search, Decisions string
@@ -47,6 +48,7 @@ func (s *Server) view(r request) view {
 	v := view{Native: s.picker != nil, Status: s.status, Model: s.cfg.LLM.Roles.ChatModel, MemoryModel: s.cfg.LLM.Roles.MemoryModel, Search: q3.SearchSettings(s.cfg).Driver, Revision: s.revision}
 	if s.cfg.Q3 != nil {
 		v.IdleSeconds = s.cfg.Q3.IdleSeconds
+		v.Theme = s.cfg.Q3.Theme
 	}
 	if s.cfg.Embeddings.Enabled {
 		v.Embedding = s.cfg.Embeddings.Model

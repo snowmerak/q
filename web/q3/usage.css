@@ -1,7 +1,7 @@
 .usage nav {
   display: flex;
   gap: 4px;
-  background: #f0f4fa;
+  background: var(--subtle);
   border-radius: 12px;
   padding: 4px;
   margin: 18px 0;
@@ -13,14 +13,14 @@
   white-space: nowrap;
 }
 .usage nav [aria-pressed="true"] {
-  background: white;
-  color: #2757ae;
+  background: var(--surface);
+  color: var(--link);
   border-radius: 9px;
   box-shadow: 0 1px 4px #21365119;
 }
 .usage article,
 .usage details {
-  border-top: 1px solid #e1e7f0;
+  border-top: 1px solid var(--line);
   padding: 14px 0;
   font-size: 14px;
 }
@@ -36,12 +36,12 @@
   max-height: 230px;
   overflow: auto;
   white-space: pre-wrap;
-  background: #f3f6fa;
+  background: var(--subtle);
   padding: 12px;
 }
 .usage progress {
   width: 100%;
-  accent-color: #4872cd;
+  accent-color: var(--blue);
   height: 12px;
   margin-top: 12px;
 }

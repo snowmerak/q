@@ -10,13 +10,43 @@
     system-ui,
     sans-serif;
   letter-spacing: -0.025em;
-  color: #0b1a35;
-  background: white;
-  --blue: #164cff;
-  --line: #d7dfed;
-  --muted: #5d6b83;
-  --ice: #edf3fb;
+  color-scheme: light dark;
+  --canvas: light-dark(#fff, #111722);
+  --surface: light-dark(#fff, #1b2433);
+  --field: light-dark(#fff, #141d2b);
+  --ink: light-dark(#0b1a35, #e9effb);
+  --muted: light-dark(#5d6b83, #a6b5cd);
+  --label: light-dark(#40526e, #c5d1e5);
+  --line: light-dark(#d7dfed, #344155);
+  --ice: light-dark(#edf3fb, #0c121d);
+  --subtle: light-dark(#f1f5fa, #222e40);
+  --hover: light-dark(#dce7fa, #29384f);
+  --selected: light-dark(#dae6ff, #223a63);
+  --blue: light-dark(#164cff, #8db2ff);
+  --accent: light-dark(#164cff, #3965e3);
+  --accent-hover: light-dark(#083add, #2b54cc);
+  --link: light-dark(#1242db, #a0beff);
+  --success: light-dark(#137354, #7bdfb8);
+  --danger: light-dark(#a0362b, #ffa699);
+  --focus: light-dark(#8aabff, #749fff);
+  color: var(--ink);
+  background: var(--canvas);
+  accent-color: var(--accent);
 }
+/* The settings draft previews across the whole app. Closing without saving
+   restores the shell's persisted choice, including live OS changes. */
+:root:has(:where(.shell)[data-theme="light"]),
+:root:has(.preferences[data-theme="light"]) {
+  color-scheme: light;
+}
+:root:has(:where(.shell)[data-theme="dark"]),
+:root:has(.preferences[data-theme="dark"]) {
+  color-scheme: dark;
+}
+:root:has(.preferences[data-theme="system"]) {
+  color-scheme: light dark;
+}
+body,
 body,
 h1,
 h2,
@@ -55,15 +85,15 @@ button:disabled {
 }
 button:focus-visible,
 a:focus-visible {
-  outline: 3px solid #8faeff;
+  outline: 3px solid var(--focus);
   outline-offset: 2px;
 }
 button:not(:disabled):hover {
-  background: #dce7fa;
+  background: var(--hover);
 }
 input,
 select {
-  background: #fff;
+  background: var(--field);
   border-radius: 10px;
   border: 1px solid var(--line);
   min-height: 43px;
@@ -73,7 +103,7 @@ select {
 }
 select:focus,
 input:focus {
-  border-color: #8aabff;
+  border-color: var(--focus);
   box-shadow: 0 0 0 3px #144cff12;
 }
 textarea {
@@ -81,7 +111,7 @@ textarea {
   outline: none;
 }
 ::placeholder {
-  color: #6c7990;
+  color: var(--muted);
 }
 svg {
   stroke-width: 1.75;
@@ -159,7 +189,7 @@ header,
 .selector,
 .outline {
   border: 1px solid var(--line);
-  background: #fff;
+  background: var(--surface);
   box-shadow: 0 2px 4px #17355e09;
 }
 .selector {
@@ -185,7 +215,7 @@ nav span,
 .avatar {
   display: inline-grid;
   place-items: center;
-  background: var(--blue);
+  background: var(--accent);
   color: white;
   border-radius: 50%;
   width: 34px;
@@ -199,7 +229,7 @@ nav span,
 }
 .primary,
 .send {
-  background: var(--blue);
+  background: var(--accent);
   color: white;
 }
 .primary,
@@ -213,7 +243,7 @@ nav span,
 }
 .primary:not(:disabled):hover,
 .send:not(:disabled):hover {
-  background: #083add;
+  background: var(--accent-hover);
 }
 .new {
   min-height: 47px;
@@ -248,14 +278,14 @@ nav small {
 nav button small {
   font-size: 11px;
   padding: 0;
-  color: #974020;
+  color: var(--danger);
 }
 nav button.selected {
-  color: #1142d2;
-  background: #dae6ff;
+  color: var(--link);
+  background: var(--selected);
 }
 .settings {
-  border-top: 1px solid #d2dded;
+  border-top: 1px solid var(--line);
   border-radius: 0;
   font-weight: 600;
   margin: 0 0 10px;
@@ -279,7 +309,7 @@ nav button.selected {
 header {
   height: 65px;
   flex: none;
-  border-bottom: 1px solid #e4e9f2;
+  border-bottom: 1px solid var(--line);
   padding: 0 22px;
 }
 .context {
@@ -334,6 +364,15 @@ header small + .memory {
   display: block;
   aspect-ratio: 1;
   margin: 0 0 4px;
+  /* The original orb sits slightly above center on a white canvas. */
+  mask-image: radial-gradient(
+    circle closest-side at 50% 46.5%,
+    black 76%,
+    light-dark(black, transparent) 79%
+  );
+}
+.orb {
+  filter: drop-shadow(0 4px 24px light-dark(transparent, #4c87fc38));
 }
 h1 {
   font-size: clamp(28px, 2.67vw, 40px);
@@ -376,10 +415,10 @@ h1 {
   flex-direction: column;
   min-height: clamp(150px, 20vh, 208px);
   border-radius: 24px;
-  background: #fff;
-  border: 1px solid #ced9e9;
+  background: var(--surface);
+  border: 1px solid light-dark(#ced9e9, #394860);
   box-shadow:
-    0 10px 24px #22396312,
+    0 10px 24px light-dark(#22396312, #0002),
     0 2px 5px #22396305;
   padding: 18px 18px 16px 21px;
   gap: 13px;
@@ -388,7 +427,7 @@ h1 {
     border-color 0.2s;
 }
 .composer:focus-within {
-  border-color: #92b1ff;
+  border-color: var(--focus);
   box-shadow: 0 6px 26px #1552e814;
 }
 .composer textarea {
@@ -399,7 +438,7 @@ h1 {
   font-size: 17px;
   line-height: 1.65;
   padding: 0 2px;
-  background: white;
+  background: transparent;
 }
 .toolbar {
   gap: 15px;
@@ -432,7 +471,7 @@ h1 {
   stroke-width: 2;
 }
 .send:disabled {
-  opacity: 0.96;
+  opacity: 0.55;
 }
 .helper {
   text-align: center;
@@ -500,7 +539,7 @@ h1 {
   color: var(--blue);
 }
 .work-steps [data-state="failed"] {
-  color: #b14525;
+  color: var(--danger);
 }
 .trait-scope {
   display: block;
@@ -510,10 +549,10 @@ h1 {
   margin: 8px 0;
   padding-left: 10px;
   border-left: 2px solid var(--line);
-  color: #344762;
+  color: var(--label);
 }
 .bubble {
-  background: #ecf2ff;
+  background: light-dark(#ecf2ff, #233857);
   border-radius: 20px 20px 5px 20px;
   max-width: 82%;
   align-self: flex-end;
@@ -564,7 +603,7 @@ h1 {
 }
 pre,
 code {
-  background: #f1f5fa;
+  background: var(--subtle);
   border-radius: 7px;
   font-size: 0.92em;
   letter-spacing: 0;
@@ -604,18 +643,20 @@ pre {
   font-size: 14px;
 }
 dialog {
+  background: var(--surface);
+  outline: 1px solid light-dark(transparent, #354257);
   padding: 0;
   color: inherit;
   border-radius: 22px;
   border: none;
-  box-shadow: 0 24px 88px #07173726;
+  box-shadow: 0 24px 88px light-dark(#07173726, #0006);
   width: min(440px, 92vw);
   max-height: 88dvh;
   overflow: auto;
 }
 dialog::backdrop,
 .backdrop {
-  background: #0a1d393d;
+  background: light-dark(#0a1d393d, #04081399);
   backdrop-filter: blur(4px);
 }
 .sheet {
@@ -651,7 +692,7 @@ h3 {
   margin-top: 12px;
 }
 .link {
-  color: #1246df;
+  color: var(--link);
   min-height: 35px;
   font-size: 14px;
 }
@@ -690,7 +731,7 @@ dd {
 }
 .sheet .principle {
   color: inherit;
-  border-left: 3px solid #b5caff;
+  border-left: 3px solid var(--focus);
   padding-left: 12px;
 }
 .toast {
@@ -701,9 +742,9 @@ dd {
   left: 50%;
   transform: translateX(-50%);
   padding: 10px 15px;
-  background: #fff7f6;
+  background: light-dark(#fff7f6, #3b2428);
   border-radius: 12px;
-  box-shadow: 0 6px 22px #8d5c5326;
+  box-shadow: 0 6px 22px light-dark(#8d5c5326, #0003);
   display: flex;
   align-items: center;
   overflow: auto;
@@ -715,7 +756,7 @@ dd {
 .error,
 .first .error,
 .sheet .error {
-  color: #a0362b;
+  color: var(--danger);
 }
 @media (min-width: 1440px) {
   .compose-wrap,

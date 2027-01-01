@@ -20,6 +20,14 @@ import {
 } from "./api";
 import { Dialog } from "./panels";
 
+export function Orb() {
+  return (
+    <div className="orb">
+      <img src={new URL("./orb.png", import.meta.url).href} alt="" />
+    </div>
+  );
+}
+
 export function FirstAgent({
   create,
 }: {
@@ -30,7 +38,7 @@ export function FirstAgent({
   const [busy, setBusy] = useState(false);
   return (
     <div className="first">
-      <img src={new URL("./orb.png", import.meta.url).href} alt="" />
+      <Orb />
       <h1>첫 에이전트를 만들어 볼까요?</h1>
       <p>
         목록에 표시할 별칭을 정해 주세요.

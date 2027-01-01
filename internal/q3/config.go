@@ -85,6 +85,11 @@ func ValidateConfig(c config.Config) error {
 		return errors.New("Q3 설정을 확인하세요")
 	}
 	q := c.Q3
+	switch q.Theme {
+	case "", "system", "light", "dark":
+	default:
+		return errors.New("화면 테마는 시스템, 라이트, 다크 중 하나를 선택하세요")
+	}
 	if q.IdleSeconds < 0 || q.IdleSeconds > 86400 {
 		return errors.New("회고 대기 시간은 0~86400초입니다")
 	}
