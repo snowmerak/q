@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { lazy, memo, Suspense, useEffect, useRef, useState } from "react";
 import {
   ArrowUp,
   ChevronDown,
@@ -6,7 +6,7 @@ import {
   Square,
   Sparkle,
 } from "lucide-react";
-import Markdown from "react-markdown";
+import Markdown, { type Components } from "react-markdown";
 import breaks from "remark-breaks";
 import gfm from "remark-gfm";
 import {
@@ -76,22 +76,34 @@ export function FirstAgent({
   );
 }
 
+const MathMarkdown = lazy(() => import("./math-markdown"));
+const components: Components = {
+  img: ({ alt }) => <span>{alt}</span>,
+  a: ({ children, href }) => (
+    <span>
+      {children} {href}
+    </span>
+  ),
+};
+
 const Answer = memo(function Answer({ text }: { text: string }) {
+  const mayHaveMath =
+    text.indexOf("$") !== text.lastIndexOf("$") ||
+    /(?:`{3,}|~{3,})\s*math\b/.test(text);
+  const plain = (
+    <Markdown remarkPlugins={[gfm, breaks]} components={components}>
+      {text}
+    </Markdown>
+  );
   return (
     <div className="markdown">
-      <Markdown
-        remarkPlugins={[gfm, breaks]}
-        components={{
-          img: ({ alt }) => <span>{alt}</span>,
-          a: ({ children, href }) => (
-            <span>
-              {children} {href}
-            </span>
-          ),
-        }}
-      >
-        {text}
-      </Markdown>
+      {mayHaveMath ? (
+        <Suspense fallback={plain}>
+          <MathMarkdown text={text} components={components} />
+        </Suspense>
+      ) : (
+        plain
+      )}
     </div>
   );
 });

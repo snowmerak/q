@@ -4,6 +4,8 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export default defineConfig({
+  // The desktop and HTTP servers only allow fonts from the local origin.
+  build: { assetsInlineLimit: 0 },
   plugins: [
     react(),
     {

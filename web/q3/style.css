@@ -606,6 +606,16 @@ h1 {
 .markdown > p + p {
   margin-top: 12px;
 }
+.markdown .katex {
+  letter-spacing: normal;
+}
+.markdown .katex-display {
+  overflow-x: auto;
+  padding: 0.25em 0;
+}
+.markdown .katex-display > .katex {
+  min-width: max-content;
+}
 .markdown h1,
 .markdown h2,
 .markdown h3 {
