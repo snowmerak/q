@@ -43,7 +43,7 @@ export function FirstAgent({
       <p>
         목록에 표시할 별칭을 정해 주세요.
         <br />
-        에이전트의 이름은 대화에서 알려 줄 수 있어요.
+        이름은 나중에 직접 입력하거나 채팅으로 알려 주세요.
       </p>
       <form
         onSubmit={async (e) => {

@@ -203,6 +203,15 @@ function App() {
       setDraft("");
     void refresh({ ...blank, Agent: selection.Agent, ...next });
   }
+  async function saveName(id: string, text: string) {
+    const saved = await api<{ Name: string }>("agentName", {
+      Agent: id,
+      Text: text,
+    });
+    setView((v) =>
+      v?.Agent === id ? { ...v, Profile: { ...v.Profile, name: saved.Name } } : v,
+    );
+  }
   async function saveModels(id: string, models: AgentModels) {
     const saved = await api<AgentModels>("agentModels", {
       Agent: id,
@@ -414,6 +423,7 @@ function App() {
               open={setPanel}
               select={select}
               agent={agent}
+              saveName={saveName}
               saveModels={saveModels}
               setModel={setModel}
               close={close}

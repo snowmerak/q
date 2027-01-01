@@ -11,6 +11,48 @@ import (
 	llm "github.com/snowmerak/q/v3/pkg/llm"
 )
 
+func TestManualNameAndChatCorrectionsShareProfile(t *testing.T) {
+	dir := t.TempDir()
+	st, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := st.Create("private-label")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Session{TurnID: "first", Project: "project"}
+	if _, err := a.Remember(s, "넌 루나", "name", "루나", "넌 루나", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetName(a, "  하루  "); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetName(a, "하루"); err != nil {
+		t.Fatal(err)
+	}
+	st, err = Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a = st.Lookup("private-label")
+	if len(a.Facts) != 2 || a.Facts[0].Active || !a.Facts[1].Explicit || len(a.Sessions) != 0 {
+		t.Fatalf("unexpected manual edit: %+v", a.Facts)
+	}
+	l := Loop{Agent: a, Session: s}
+	prompt := l.system().Content
+	if !strings.Contains(prompt, `"name":"하루"`) || strings.Contains(prompt, a.Alias) || strings.Contains(prompt, "루나") {
+		t.Fatal(prompt)
+	}
+	s.TurnID = "next"
+	if _, err := a.Remember(s, "이제 넌 별이야", "name", "별", "넌 별이야", true); err != nil {
+		t.Fatal(err)
+	}
+	if a.Profile("general")["name"] != "별" || a.Facts[1].Active {
+		t.Fatal("chat correction did not replace the manual name")
+	}
+}
+
 type script []llm.Message
 
 func (m *script) Chat(_ context.Context, _ llm.ChatRequest) (*llm.ChatResponse, error) {

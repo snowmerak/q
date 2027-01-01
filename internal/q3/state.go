@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/snowmerak/q/v3/internal/fsutil"
@@ -128,6 +129,23 @@ func (s *State) Rename(a *Agent, alias string) error {
 	a.Alias = alias
 	return s.Save()
 }
+
+// SetName records direct user input in the same profile as a chat correction.
+// It does not create a conversation turn or an idle review.
+func (s *State) SetName(a *Agent, name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 512 || strings.IndexFunc(name, unicode.IsControl) >= 0 || strings.ContainsAny(name, "\u2028\u2029") {
+		return errors.New("이름은 512바이트 이내의 한 줄로 입력하세요")
+	}
+	if a.Profile("general")["name"] == name {
+		return nil
+	}
+	if _, err := a.remember("general", "manual:"+uuid.NewString(), name, "name", name, name, true); err != nil {
+		return err
+	}
+	return s.Save()
+}
+
 func (s *State) Create(alias string) (*Agent, error) {
 	alias = strings.TrimSpace(alias)
 	if err := s.checkAlias(alias); err != nil {

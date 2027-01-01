@@ -68,6 +68,13 @@ func (s *Server) start(r request) (any, error) {
 		s.state = state
 		return data{"Agent": a.ID}, nil
 	}
+	if r.Action == "agentName" {
+		if err := state.SetName(a, r.Text); err != nil {
+			return nil, err
+		}
+		s.state = state
+		return data{"Name": a.Profile("general")["name"]}, nil
+	}
 	if r.Action == "agentModels" {
 		if r.AgentModels == nil {
 			return nil, errors.New("기본 모델 설정을 확인하세요")

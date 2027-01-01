@@ -154,24 +154,84 @@ type PanelProps = Nav & {
   panel: Panel;
   model: string;
   agent: (a: "create" | "rename", v: string) => Promise<void>;
+  saveName: (id: string, name: string) => Promise<void>;
   saveModels: (id: string, models: AgentModels) => Promise<void>;
   setModel: (m: string) => void;
   close: () => void;
   start: (a: string, fields?: object) => Promise<void>;
 };
 const labels: Record<string, string> = {
-  name: "이름",
   address: "나를 부르는 호칭",
   style: "대화 방식",
   relationship: "관계",
   preference: "선호",
 };
+function AgentName({
+  value,
+  locked,
+  save,
+}: {
+  value: string;
+  locked: boolean;
+  save: (name: string) => Promise<void>;
+}) {
+  const [draft, setDraft] = useState(value);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const unchanged = draft.trim() === value;
+  return (
+    <form
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (locked || saving || unchanged || !draft.trim()) return;
+        setSaving(true);
+        try {
+          await save(draft.trim());
+        } catch (e) {
+          setError(errorMessage(e));
+        } finally {
+          setSaving(false);
+        }
+      }}
+    >
+      <h3>
+        <label htmlFor="agent-name">에이전트 이름</label>
+      </h3>
+      <div className="row">
+        <input
+          id="agent-name"
+          autoComplete="off"
+          placeholder="채팅으로 알려 줘도 돼요"
+          value={draft}
+          disabled={saving}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            setError("");
+          }}
+        />
+        <button
+          className="primary"
+          disabled={locked || saving || unchanged || !draft.trim()}
+        >
+          {saving ? "저장 중" : unchanged && value ? "저장됨" : "저장"}
+        </button>
+      </div>
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+    </form>
+  );
+}
+
 export function PanelContent({
   panel,
   view: v,
   model,
   locked,
   agent,
+  saveName,
   saveModels,
   select,
   setModel,
@@ -250,6 +310,14 @@ export function PanelContent({
       </button>
     </form>
   );
+  const agentName = current && (
+    <AgentName
+      key={current.ID + ":" + (v.Profile.name || "")}
+      value={v.Profile.name || ""}
+      locked={locked}
+      save={(name) => saveName(current.ID, name)}
+    />
+  );
   if (panel === "agents" && target)
     return (
       <AgentModelPanel
@@ -287,6 +355,8 @@ export function PanelContent({
             </div>
           ))}
         </div>
+        {agentName}
+        <p>{current?.Alias}의 모든 대화와 프로젝트에서 쓰는 이름이에요.</p>
         <button
           className="link"
           onClick={() => {
@@ -297,7 +367,7 @@ export function PanelContent({
           {rename ? "새 에이전트 만들기" : "현재 별칭 바꾸기"}
         </button>
         <h3>{rename ? "별칭 변경" : "새 에이전트"}</h3>
-        <p>별칭은 목록에서만 사용해요. 이름은 채팅으로 알려 주세요.</p>
+        <p>별칭은 목록에서 에이전트를 구분하는 데만 써요.</p>
         {entry("별칭", rename ? "변경하기" : "만들기")}
       </>
     );
@@ -328,6 +398,7 @@ export function PanelContent({
         {entry("폴더의 전체 경로", "프로젝트에서 새 대화", true)}
       </>
     );
+  const learned = Object.entries(v.Profile || {}).filter(([k]) => k !== "name");
   if (panel === "memory")
     return (
       <>
@@ -335,10 +406,11 @@ export function PanelContent({
         <p>
           {current?.Alias} · {v.Project ? name(v.Project) : "일반 대화"}
         </p>
+        {agentName}
         <h3>대화로 배운 것</h3>
-        {Object.keys(v.Profile).length ? (
+        {learned.length ? (
           <dl>
-            {Object.entries(v.Profile).map(([k, v]) => (
+            {learned.map(([k, v]) => (
               <div key={k}>
                 <dt>{labels[k] || k}</dt>
                 <dd>{v}</dd>
@@ -346,7 +418,7 @@ export function PanelContent({
             ))}
           </dl>
         ) : (
-          <p>이름이나 원하는 호칭을 대화에서 알려 주세요.</p>
+          <p>원하는 호칭이나 대화 방식을 채팅으로 알려 주세요.</p>
         )}
         {[
           ["persona", "나의 성격과 작업 방식"],

@@ -15,6 +15,30 @@ import (
 	llm "github.com/snowmerak/q/v3/pkg/llm"
 )
 
+func TestEditAgentName(t *testing.T) {
+	s := fixture(t, nil)
+	a := run(t, s, request{Action: "create", Text: "개발"}).(data)["Agent"].(string)
+	b := run(t, s, request{Action: "create", Text: "연구"}).(data)["Agent"].(string)
+	if got := run(t, s, request{Action: "agentName", Agent: a, Text: " 루나 "}).(data)["Name"]; got != "루나" {
+		t.Fatal(got)
+	}
+	for _, text := range []string{" ", "첫줄\n둘째줄", "a\x00b", strings.Repeat("x", 513)} {
+		if _, err := s.handle(t.Context(), request{Action: "agentName", Agent: a, Text: text}); err == nil {
+			t.Fatal("accepted an invalid name")
+		}
+	}
+	if _, err := s.handle(t.Context(), request{Action: "agentName", Agent: "개발", Text: "다른 이름"}); err == nil {
+		t.Fatal("accepted alias as agent ID")
+	}
+	v := run(t, s, request{Action: "view", Agent: a}).(view)
+	if v.Profile["name"] != "루나" || v.Agents[0].Alias != "개발" {
+		t.Fatal(v.Profile, v.Agents)
+	}
+	if other := run(t, s, request{Action: "view", Agent: b}).(view); other.Profile["name"] != "" {
+		t.Fatal("name leaked across agents")
+	}
+}
+
 type replies []llm.Message
 
 type modelRecorder struct {
