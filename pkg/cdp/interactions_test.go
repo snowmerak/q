@@ -144,7 +144,7 @@ func TestSnapshotRefInputWorkflow(t *testing.T) {
 	if _, err := p.Fill(t.Context(), qdriver.CSS("#editor"), "plain edit"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.Press(t.Context(), qdriver.CSS("#name"), "Control+A"); err != nil {
+	if _, err := p.Press(t.Context(), qdriver.CSS("#name"), selectAllShortcut()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := p.Press(t.Context(), qdriver.CSS("#name"), "Z"); err != nil {

@@ -130,7 +130,7 @@ func TestFrameSnapshotAndNativeInput(t *testing.T) {
 	if receipt, err := p.Fill(t.Context(), qdriver.ByRef(name), "OOPIF 안녕"); err != nil || !receipt.InputCompleted {
 		t.Fatalf("remote fill: %+v %v", receipt, err)
 	}
-	if _, err := p.Press(t.Context(), qdriver.ByRef(name), "Control+A"); err != nil {
+	if _, err := p.Press(t.Context(), qdriver.ByRef(name), selectAllShortcut()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := p.Press(t.Context(), qdriver.ByRef(name), "Z"); err != nil {

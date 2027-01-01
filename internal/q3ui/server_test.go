@@ -85,7 +85,10 @@ func fixture(t *testing.T, messages replies) *Server {
 	t.Helper()
 	t.Setenv("Q3_SEARCH_DRIVER", "")
 	t.Setenv("Q3_SEARCH_URL", "")
-	dir := t.TempDir()
+	dir, err := DataDirectory(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	state, err := q3.Load(dir)
 	if err != nil {
 		t.Fatal(err)

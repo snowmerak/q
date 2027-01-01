@@ -92,7 +92,7 @@ func TestSearchFilesIndexAndRefresh(t *testing.T) {
 		t.Fatalf("no cache: %v %v", entries, err)
 	}
 	guard, _ := newPathGuard(nil, call.DataDir, call.WorkDir)
-	paths, used := new(searchIndexCache).candidates(t.Context(), guard, call.WorkDir, "identifierUnique", nil)
+	paths, used := new(searchIndexCache).candidates(t.Context(), guard, guard.workDir, "identifierUnique", nil)
 	if !used || len(paths) != 1 || paths[0] != "one.go" {
 		t.Fatalf("expected selective index: %v %v", paths, used)
 	}

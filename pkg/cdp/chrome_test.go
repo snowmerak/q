@@ -77,6 +77,13 @@ func chromeExecutable(t *testing.T) string {
 	return ""
 }
 
+func selectAllShortcut() string {
+	if runtime.GOOS == "darwin" {
+		return "Meta+A"
+	}
+	return "Control+A"
+}
+
 func startChrome(t *testing.T) *chromeFixture {
 	return startChromeWithArgs(t)
 }
@@ -84,7 +91,22 @@ func startChrome(t *testing.T) *chromeFixture {
 func startChromeWithArgs(t *testing.T, extra ...string) *chromeFixture {
 	t.Helper()
 	executable := chromeExecutable(t)
-	profile := t.TempDir()
+	profile := filepath.Join(t.TempDir(), "profile")
+	t.Cleanup(func() {
+		// After a forced disconnect, Chrome helpers can still write to the profile.
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			err := os.RemoveAll(profile)
+			if err == nil {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Errorf("remove Chrome profile: %v", err)
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	})
 	logPath := filepath.Join(t.TempDir(), "chrome.log")
 	output, err := os.Create(logPath)
 	if err != nil {

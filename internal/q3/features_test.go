@@ -67,7 +67,11 @@ func TestWorkspaceRulesAndSkills(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	dir, project := t.TempDir(), t.TempDir()
+	dir := t.TempDir()
+	project, err := Project(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	st, _ := Load(dir)
 	a, _ := st.Create("label")
 	s, _ := a.Session("", project)
