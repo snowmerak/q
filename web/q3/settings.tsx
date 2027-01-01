@@ -78,6 +78,7 @@ type MCPStatus = {
   Servers?: { id: string; state: string; tools: number; error?: string }[];
 };
 type Config = {
+  TrayAvailable: boolean;
   MCP: MCPServer[] | null;
   LoomMaxArtifactBytes: number;
   LoomMaxStoreBytes: number;
@@ -120,6 +121,7 @@ type Config = {
     idle_seconds: number;
     auto_skills?: boolean;
     theme?: Theme;
+    quit_on_close?: boolean;
   };
   Gateway: {
     enabled: boolean;
@@ -475,6 +477,18 @@ export function SettingsPanel({ locked, models, saved }: Props) {
                 "공급자 기본값",
               )}
             </div>
+            {c.TrayAvailable && (
+              <>
+                <h3>백그라운드 실행</h3>
+                {toggle("창을 닫아도 Q3 계속 실행", !s.quit_on_close, (x) =>
+                  search({ quit_on_close: !x }),
+                )}
+                <p>
+                  작업과 유휴 회고, 게이트웨이가 계속 실행됩니다. 완전히
+                  종료하려면 트레이 메뉴에서 Q3 종료를 선택하세요.
+                </p>
+              </>
+            )}
             <h3>유휴 회고</h3>
             {number(
               "대기 시간(초) · 0이면 자동 회고 끄기",

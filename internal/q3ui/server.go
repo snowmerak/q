@@ -49,10 +49,29 @@ type Server struct {
 	mcpScope, mcpError       string
 	commands                 *task.CommandManager
 
-	mu     sync.Mutex
-	state  *q3.State // last committed state, read-only during an operation
-	active *operation
-	status status
+	mu      sync.Mutex
+	state   *q3.State // last committed state, read-only during an operation
+	active  *operation
+	status  status
+	desktop desktopState
+}
+
+// DataDirectory resolves the same profile for the desktop instance ID and file lock.
+func DataDirectory(dir string) (string, error) {
+	if dir == "" {
+		dir = os.Getenv("Q3_DATA_DIR")
+	}
+	if dir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		dir = filepath.Join(home, ".q3")
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", err
+	}
+	return q3.Project(dir)
 }
 
 func Open(parent context.Context, dir string, pick Picker) (*Server, error) {
@@ -60,20 +79,7 @@ func Open(parent context.Context, dir string, pick Picker) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	if dir == "" {
-		dir = os.Getenv("Q3_DATA_DIR")
-	}
-	if dir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return nil, err
-		}
-		dir = filepath.Join(home, ".q3")
-	}
-	if err = os.MkdirAll(dir, 0700); err != nil {
-		return nil, err
-	}
-	dir, err = q3.Project(dir)
+	dir, err = DataDirectory(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -130,6 +136,7 @@ func (s *Server) Close() {
 	}
 	_ = s.http.Close()
 	s.mu.Lock()
+	s.stopBackgroundTimerLocked()
 	active := s.active
 	if s.inference != nil {
 		_ = s.inference.Close()
@@ -234,7 +241,11 @@ func (s *Server) handle(ctx context.Context, r request) (any, error) {
 	case "settings":
 		return s.settings(), nil
 	case "revision":
-		return data{"Revision": s.revision, "Error": s.configError, "Listener": s.listenError}, nil
+		review := ""
+		if s.status.Action == "idle" {
+			review = s.status.ID
+		}
+		return data{"Revision": s.revision, "BackgroundReview": review, "Error": s.configError, "Listener": s.listenError}, nil
 	case "status":
 		return s.status, nil
 	case "project":
@@ -247,7 +258,17 @@ func (s *Server) handle(ctx context.Context, r request) (any, error) {
 		}
 		return data{"Path": path}, nil
 	case "view":
-		return s.view(r), nil
+		v := s.view(r)
+		if s.desktop.tray && !s.desktop.hidden {
+			s.desktop.agent = v.Agent
+		}
+		return v, nil
+	case "idle":
+		// A delayed web timer must never interrupt another review or start
+		// a second one while the tray owns the idle deadline.
+		if s.active != nil || s.desktop.hidden {
+			return s.status, nil
+		}
 	case "stop", "answer":
 		op := s.active
 		if op == nil || r.Agent != s.status.Agent {

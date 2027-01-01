@@ -3,6 +3,7 @@ module github.com/snowmerak/q/v3/desktop
 go 1.27.4
 
 require (
+	github.com/godbus/dbus/v5 v5.2.2
 	github.com/snowmerak/q/v3 v3.0.0
 	github.com/wailsapp/wails/v3 v3.1.0
 )
@@ -22,7 +23,6 @@ require (
 	github.com/go-json-experiment/json v0.0.0-20260213210345-44df1a37e875 // indirect
 	github.com/go-ole/go-ole v1.3.0 // indirect
 	github.com/go-sourcemap/sourcemap v2.1.3+incompatible // indirect
-	github.com/godbus/dbus/v5 v5.2.2 // indirect
 	github.com/google/jsonschema-go v0.4.3 // indirect
 	github.com/google/pprof v0.0.0-20260802141513-ef3492d7dac3 // indirect
 	github.com/google/uuid v1.6.0 // indirect

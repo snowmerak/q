@@ -36,6 +36,7 @@ type Config struct {
 }
 
 type Q3Config struct {
+	QuitOnClose bool   `json:"quit_on_close,omitempty"`
 	Theme       string `json:"theme,omitempty"`
 	AutoSkills  bool   `json:"auto_skills,omitempty"`
 	IdleSeconds int    `json:"idle_seconds"`

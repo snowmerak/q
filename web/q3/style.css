@@ -364,12 +364,6 @@ header small + .memory {
   display: block;
   aspect-ratio: 1;
   margin: 0 0 4px;
-  /* The original orb sits slightly above center on a white canvas. */
-  mask-image: radial-gradient(
-    circle closest-side at 50% 46.5%,
-    black 76%,
-    light-dark(black, transparent) 79%
-  );
 }
 .orb {
   filter: drop-shadow(0 4px 24px light-dark(transparent, #4c87fc38));

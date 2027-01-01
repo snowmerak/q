@@ -118,8 +118,13 @@ func TestConfigureLive(t *testing.T) {
 		}
 	}
 	addr := v.Gateway.Address()
+	s.EnableTray(false)
+	if !s.HideToTray() || !load().TrayAvailable {
+		t.Fatal("tray unavailable")
+	}
 	check(addr, "/v1/models", "other", http.StatusUnauthorized)
 	check(addr, "/v1/models", key, http.StatusOK)
+	s.Foreground()
 	check(addr, "/v1/decisions/models", key, http.StatusOK)
 	catalog := run(t, s, request{Action: "catalog"}).(modelCatalog)
 	if len(catalog.Models) == 0 || len(catalog.Judges) == 0 {

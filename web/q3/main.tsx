@@ -85,8 +85,15 @@ function App() {
     let live = true;
     const timer = window.setInterval(async () => {
       try {
-        const x = await api<{ Revision: number }>("revision");
-        if (live && x.Revision !== revision.current) void refresh(selection);
+        const x = await api<{ Revision: number; BackgroundReview: string }>(
+          "revision",
+        );
+        if (
+          live &&
+          (x.Revision !== revision.current ||
+            (x.BackgroundReview && x.BackgroundReview !== status?.ID))
+        )
+          void refresh(selection);
       } catch {
         /* Normal requests show a connection error if the server is down. */
       }
@@ -95,7 +102,7 @@ function App() {
       live = false;
       window.clearInterval(timer);
     };
-  }, [view, busy, sending, panel, refresh, selection]);
+  }, [view, busy, sending, panel, refresh, selection, status?.ID]);
   useEffect(() => {
     if (!busy) return;
     let live = true,

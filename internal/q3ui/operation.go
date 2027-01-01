@@ -128,7 +128,11 @@ func (s *Server) start(r request) (any, error) {
 
 	ctx, cancel := context.WithCancel(s.ctx)
 	op := &operation{cancel: cancel, done: make(chan struct{})}
+	s.stopBackgroundTimerLocked()
 	s.active = op
+	if s.desktop.tray {
+		s.desktop.agent = a.ID
+	}
 	s.status = status{ID: uuid.NewString(), Action: r.Action, Agent: a.ID, Session: r.Session, Busy: true}
 	if r.Action == "send" {
 		s.status.Text = r.Text
@@ -154,6 +158,9 @@ func (s *Server) start(r request) (any, error) {
 			s.status.Error = err.Error()
 		}
 		s.active = nil
+		if r.Action != "idle" && r.Action != "learn" && err == nil {
+			s.scheduleBackgroundLocked()
+		}
 		if s.pendingReload && s.ctx.Err() == nil {
 			s.reloadLocked()
 		}
