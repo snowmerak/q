@@ -193,6 +193,37 @@ func until(t *testing.T, s *Server, want func(status) bool) status {
 	}
 }
 
+func TestWindowProgressBetweenTools(t *testing.T) {
+	batch := call("ask_to_user", `{"question":"first?"}`)
+	second := call("ask_to_user", `{"question":"second?"}`).ToolCalls[0]
+	second.ID = "second"
+	batch.ToolCalls = append(batch.ToolCalls, second)
+	s := fixture(t, replies{batch, {Content: "finished"}})
+	a := run(t, s, request{Action: "create", Text: "A"}).(data)["Agent"].(string)
+	sent := run(t, s, request{Action: "send", Agent: a, Text: "begin"}).(status)
+	wait := func(st status) bool { return st.Prompt != nil }
+	first := until(t, s, wait)
+	if !first.Busy || first.Window.Used == 0 || first.Window.Limit == 0 || first.Window.Model != "test/chat" {
+		t.Fatal(first.Window)
+	}
+	answer := strings.Repeat("private-result", 256)
+	run(t, s, request{Action: "answer", Agent: a, ID: first.Prompt.ID, Text: answer})
+	next := until(t, s, wait)
+	if next.Session != sent.Session || next.Prompt.Question != "second?" || next.Window.Used < first.Window.Used+len(answer)/4 {
+		t.Fatalf("missing first result during batch: %+v -> %+v", first.Window, next.Window)
+	}
+	raw, err := json.Marshal(next)
+	if err != nil || strings.Contains(string(raw), "private-result") {
+		t.Fatal("tool body published with progress", err)
+	}
+	run(t, s, request{Action: "answer", Agent: a, ID: next.Prompt.ID, Text: answer})
+	done := until(t, s, func(st status) bool { return !st.Busy })
+	view := run(t, s, request{Action: "view", Agent: a, Session: sent.Session}).(view)
+	if done.Window.Limit != 0 || view.Window.Used < next.Window.Used+len(answer)/4 {
+		t.Fatalf("stale window after completion: %+v, %+v", done.Window, view.Window)
+	}
+}
+
 func TestPrivateServer(t *testing.T) {
 	s := fixture(t, nil)
 	h := s.handler(http.NotFoundHandler())
@@ -242,7 +273,12 @@ func TestScopedConversationAndConsent(t *testing.T) {
 			t.Fatal(ask)
 		}
 		run(t, s, request{Action: "answer", Agent: a, ID: ask.ID, Text: "y"})
-		consent := until(t, s, promptReady).Prompt
+		live := until(t, s, promptReady)
+		consent := live.Prompt
+		if len(live.Steps) != 2 || live.Steps[0].State != "done" || live.Steps[1].State != "running" ||
+			len(live.Steps[1].Details) != 1 || live.Steps[1].Details[0].Value != "example.txt" {
+			t.Fatal(live.Steps)
+		}
 		if consent.Tool != "write_file" || !strings.Contains(consent.Arguments, "example.txt") {
 			t.Fatal(consent)
 		}
@@ -266,6 +302,10 @@ func TestScopedConversationAndConsent(t *testing.T) {
 		if len(steps) != 2 || steps[0].Tool != "ask_to_user" || steps[1].Tool != "write_file" || (steps[1].State == "done") != approved {
 			t.Fatalf("%+v", v)
 		}
+		if live.Steps[1].State != "running" || len(steps[1].Details) != 1 || steps[1].Details[0] != live.Steps[1].Details[0] ||
+			!approved && !strings.Contains(steps[1].Result, "거절") {
+			t.Fatal(live.Steps, steps)
+		}
 		other := run(t, s, request{Action: "view", Agent: b, Session: sent.Session}).(view)
 		if len(other.Messages)+len(other.Sessions) != 0 {
 			t.Fatal("cross-agent session")
@@ -282,13 +322,15 @@ func TestStopAndResume(t *testing.T) {
 	done := func(st status) bool { return !st.Busy }
 	until(t, s, done)
 	r := request{Action: "view", Agent: id, Session: op.Session}
-	if !run(t, s, r).(view).Pending {
-		t.Fatal("lost interrupted turn")
+	paused := run(t, s, r).(view)
+	if !paused.Pending || len(paused.Messages) != 2 || paused.Messages[1].Role != "tool" || len(paused.Messages[1].Steps) != 1 ||
+		paused.Messages[1].Steps[0].State != "failed" {
+		t.Fatal("lost interrupted turn", paused.Messages)
 	}
 	run(t, s, request{Action: "resume", Agent: id, Session: op.Session})
 	until(t, s, done)
 	v := run(t, s, r).(view)
-	if v.Pending || len(v.Messages) != 2 || v.Messages[1].Text != "완료" {
+	if v.Pending || len(v.Messages) != 2 || v.Messages[1].Text != "완료" || len(v.Messages[1].Steps) != 1 {
 		t.Fatal(v.Messages)
 	}
 }

@@ -131,7 +131,9 @@ function App() {
       if (live)
         timer = window.setTimeout(
           poll,
-          ["send", "resume"].includes(status?.Action ?? "") ? 110 : 450,
+          ["send", "resume", "recover", "compact"].includes(status?.Action ?? "")
+            ? 110
+            : 450,
         );
     }
     timer = window.setTimeout(poll, 110);
@@ -267,6 +269,13 @@ function App() {
       </main>
     );
   const project = selection.Project;
+  const contextWindow =
+    status?.Busy &&
+    status.Agent === selection.Agent &&
+    status.Session === selection.Session &&
+    status.Window?.Limit
+      ? status.Window
+      : view.Window;
   const active = !!selection.Session || (busy && status?.Action === "send");
   const close = () => {
     setPanel("");
@@ -365,9 +374,10 @@ function App() {
             >
               <ChartNoAxesColumn size={18} />
               <span>
-                {view.Window?.Limit
-                  ? Math.round((view.Window.Used * 100) / view.Window.Limit) +
-                    "%"
+                {contextWindow?.Limit
+                  ? Math.round(
+                      (contextWindow.Used * 100) / contextWindow.Limit,
+                    ) + "%"
                   : "사용량"}
               </span>
             </button>
@@ -388,6 +398,7 @@ function App() {
             {active ? (
               <Chat
                 key={selection.Session}
+                scope={selection}
                 view={view}
                 status={status}
                 alias={current.Alias}
@@ -463,7 +474,7 @@ function App() {
           ) : panel === "usage" ? (
             <Usage
               scope={selection}
-              view={view}
+              view={{ ...view, Window: contextWindow }}
               showStatistics={showStatistics}
               locked={locked}
               compact={() => {

@@ -38,6 +38,7 @@ type settings struct {
 	Revision                                uint64
 	MCP                                     []config.MCPServerConfig
 	LoomMaxArtifactBytes, LoomMaxStoreBytes int64
+	LoomGC                                  config.LoomGCConfig
 	Roles                                   config.LLMRolesConfig
 	Providers                               []providerForm
 	Decisions                               decisions.Config
@@ -58,6 +59,7 @@ func (s *Server) settings() settings {
 	c := s.cfg
 	v := settings{
 		TrayAvailable: s.desktop.tray,
+		LoomGC:        c.Storage.Blob.LoomGC,
 		MCP:           c.Redact().Tools.MCPServers, LoomMaxArtifactBytes: c.Storage.Blob.LoomMaxArtifactBytes, LoomMaxStoreBytes: c.Storage.Blob.LoomMaxStoreBytes,
 		Revision: s.revision, Roles: c.LLM.Roles, Providers: []providerForm{}, Decisions: c.Decisions, Embedding: c.Embeddings,
 		Search: *c.Q3, Gateway: c.Server.Gateway, Running: s.inference != nil, Keys: []string{},
@@ -138,6 +140,7 @@ func (s *Server) candidate(v *settings) (config.Config, error) {
 	}
 	c.Storage.Blob.LoomMaxArtifactBytes = v.LoomMaxArtifactBytes
 	c.Storage.Blob.LoomMaxStoreBytes = v.LoomMaxStoreBytes
+	c.Storage.Blob.LoomGC = v.LoomGC
 	c.Q3 = &v.Search
 	c.Decisions, c.Embeddings = v.Decisions, v.Embedding
 	c.Tools.BrowserControl.Enabled = v.BrowserEnabled

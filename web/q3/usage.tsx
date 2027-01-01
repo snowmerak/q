@@ -1,9 +1,31 @@
 import { useEffect, useState } from "react";
-import { api, errorMessage, type Selection, type View } from "./api";
+import {
+  api,
+  errorMessage,
+  type Compaction,
+  type LoomGC,
+  type Selection,
+  type View,
+} from "./api";
+import { LoomPreview } from "./loom-preview";
 import "./usage.css";
 
 type Item = { ID: string; Tool: string; Time: number; Size: number };
-type Store = { Limit: number; Bytes: number; More: boolean; Entries?: Item[] };
+type Store = {
+  Limit: number;
+  Bytes: number;
+  More: boolean;
+  Entries?: Item[];
+  GC: LoomGC;
+  GCError?: string;
+};
+type Estimate = {
+  Plan: string;
+  Protected: number;
+  Pending: number;
+  ArtifactsRemoved: number;
+  BytesReclaimed: number;
+};
 const n = (x: number) => x.toLocaleString("ko-KR");
 const size = (x: number) =>
   x >= 1048576
@@ -17,50 +39,107 @@ export const labels: Record<string, string> = {
   decisions: "Decisions",
 };
 
-function Artifact({ item, scope }: { item: Item; scope: Selection }) {
-  const [text, setText] = useState("");
-  const [copied, setCopied] = useState(false);
-  const ref = "loom://" + item.ID;
+const modes: Record<string, string> = {
+  prefix: "대화에 이어 요약",
+  detached: "별도 요청으로 요약",
+  checkpoint: "작업 기억·요약 재사용",
+  excerpts: "발췌문 사용",
+};
+const elapsed = (ms: number) =>
+  ms < 1000 ? n(ms) + "ms" : n(ms / 1000) + "초";
+function counts(r: Pick<Compaction, "Input" | "CacheRead">) {
+  return `입력 ${r.Input ? n(r.Input) : "미제공"} · 캐시 읽기 ${r.CacheRead == null ? "미제공" : n(r.CacheRead)}`;
+}
+function CompactionLog({ rows }: { rows: Compaction[] }) {
   return (
-    <details
-      onToggle={(e) => {
-        if (e.currentTarget.open && !text)
-          void api<{ Preview: string; More: boolean }>("loom", {
-            ...scope,
-            ID: item.ID,
-          })
-            .then((r) =>
-              setText(
-                (r.Preview ?? "") + (r.More ? "\n… 앞 32 KiB만 표시" : ""),
-              ),
-            )
-            .catch((e) => setText(errorMessage(e)));
-      }}
-    >
+    <details className="compaction-log">
+      <summary>압축 기록 · {n(rows.length)}회</summary>
+      {rows
+        .slice()
+        .reverse()
+        .map((r, i) => (
+          <article key={rows.length - i}>
+            <small>
+              {new Date(r.At).toLocaleString("ko-KR")} ·{" "}
+              {r.Manual ? "수동" : "자동"}
+            </small>
+            <strong>
+              {modes[r.Mode] ?? r.Mode} · {elapsed(r.Millis)}
+            </strong>
+            <p>
+              입력 추정 {n(r.Before)} → {n(r.After)} 토큰
+            </p>
+            <small>{r.Model}</small>
+            <p>
+              압축{r.Calls > 1 && ` (${n(r.Calls)}회 합계)`} ·{" "}
+              {r.Calls ? counts(r) : "모델 호출 없음"}
+            </p>
+            {r.Replay && (
+              <>
+                {r.Replay.Model !== r.Model && <small>{r.Replay.Model}</small>}
+                <p>
+                  이후 첫 응답 · {elapsed(r.Replay.Millis)}
+                  <br />
+                  {counts(r.Replay)}
+                </p>
+              </>
+            )}
+          </article>
+        ))}
+    </details>
+  );
+}
+
+function Artifact({ item, scope }: { item: Item; scope: Selection }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>
         {item.Tool || "도구 결과"} · {size(item.Size)} ·{" "}
         {new Date(item.Time).toLocaleString("ko-KR")}
       </summary>
-      <button
-        className="outline"
-        onClick={() =>
-          void navigator.clipboard
-            .writeText(ref)
-            .then(() => setCopied(true))
-            .catch(() => setCopied(false))
-        }
-      >
-        {copied ? "복사했어요" : "참조 복사"}
-      </button>
-      <code>{ref}</code>
-      <pre>{text || "읽는 중…"}</pre>
+      {open && (
+        <>
+          <code>loom://{item.ID}</code>
+          <LoomPreview id={item.ID} scope={scope} />
+        </>
+      )}
     </details>
   );
 }
-function Loom({ scope }: { scope: Selection }) {
+function Loom({ scope, locked }: { scope: Selection; locked: boolean }) {
   const [page, setPage] = useState(0);
   const [store, setStore] = useState<Store>();
   const [err, setError] = useState("");
+  const [estimate, setEstimate] = useState<Estimate>();
+  const [running, setRunning] = useState(false);
+  const [message, setMessage] = useState("");
+  const [refresh, setRefresh] = useState(0);
+  async function collect(plan?: string) {
+    setRunning(true);
+    setMessage("");
+    setEstimate(undefined);
+    try {
+      const result = await api<Estimate>(plan ? "loomGC" : "loomGCPreview", {
+        ...scope,
+        ID: plan,
+      });
+      if (plan) {
+        setMessage(
+          `${n(result.ArtifactsRemoved)}건을 정리해 ${size(result.BytesReclaimed)}를 확보했어요.`,
+        );
+        setPage(0);
+        setRefresh((x) => x + 1);
+      } else {
+        setEstimate(result);
+      }
+    } catch (e) {
+      setMessage(errorMessage(e));
+      setRefresh((x) => x + 1);
+    } finally {
+      setRunning(false);
+    }
+  }
   useEffect(() => {
     let live = true;
     void api<Store>("loom", { ...scope, Offset: page * 50 })
@@ -73,7 +152,7 @@ function Loom({ scope }: { scope: Selection }) {
     return () => {
       live = false;
     };
-  }, [scope, page]);
+  }, [scope, page, refresh, locked]);
   if (err) return <p role="alert">{err}</p>;
   if (!store) return <p>저장소 확인 중…</p>;
   const left = Math.max(0, store.Limit - store.Bytes);
@@ -84,9 +163,71 @@ function Loom({ scope }: { scope: Selection }) {
       </h3>
       <progress value={store.Bytes} max={store.Limit} />
       <p>
-        {size(store.Bytes)} / {size(store.Limit)} · 기존 자료는 자동 삭제되지
-        않아요.
+        {size(store.Bytes)} / {size(store.Limit)} · 자동 GC{" "}
+        {store.GC.disabled
+          ? "꺼짐"
+          : `${n(store.GC.trigger_ratio * 100)}% 초과 시 ${n(store.GC.target_ratio * 100)}%까지`}
       </p>
+      <section className="loom-gc" aria-label="수동 GC">
+        <div className="row">
+          <strong>수동 GC</strong>
+          <button
+            className="outline"
+            disabled={running || locked}
+            onClick={() => void collect()}
+          >
+            {running ? "처리 중…" : "예상 회수량 조회"}
+          </button>
+        </div>
+        <p>
+          참조 중인 자료와 생성 후 {n(store.GC.grace_hours)}시간 이내의 자료는
+          보호해요.
+        </p>
+        {locked && <p>작업이 끝나면 정리할 수 있어요.</p>}
+        {store.GCError && <p role="alert">{store.GCError}</p>}
+        <div role="status">
+          {estimate && (
+            <p>
+              정리 대상 {n(estimate.ArtifactsRemoved)}건 · 보호{" "}
+              {n(estimate.Protected)}건 · 예상 회수량{" "}
+              <strong>{size(estimate.BytesReclaimed)}</strong>
+            </p>
+          )}
+          {message && <p>{message}</p>}
+        </div>
+        {estimate && estimate.ArtifactsRemoved > 0 && (
+          <>
+            <p>
+              이 저장소의 정리 대상 전체를 삭제해요. 삭제한 원문은 복구할 수
+              없어요.
+            </p>
+            <div className="row">
+              <button
+                className="outline"
+                onClick={() => setEstimate(undefined)}
+              >
+                취소
+              </button>
+              <button
+                className="delete-thread primary"
+                disabled={locked || running}
+                onClick={() => void collect(estimate.Plan)}
+              >
+                {n(estimate.ArtifactsRemoved)}건 삭제
+              </button>
+            </div>
+          </>
+        )}
+        {estimate && estimate.Pending > 0 && !estimate.ArtifactsRemoved && (
+          <button
+            className="outline"
+            disabled={locked || running}
+            onClick={() => void collect(estimate.Plan)}
+          >
+            이전에 삭제하지 못한 파일 정리 재시도
+          </button>
+        )}
+      </section>
       {left < store.Limit * 0.1 && (
         <p role="alert">
           저장소가 거의 찼어요. 환경 설정 → 도구에서 한도를 늘릴 수 있어요.
@@ -151,7 +292,7 @@ export function Usage({
         ))}
       </nav>
       {tab === 2 ? (
-        <Loom scope={scope} />
+        <Loom key={JSON.stringify(scope)} scope={scope} locked={locked} />
       ) : (
         <>
           {tab === 0 && (
@@ -170,12 +311,15 @@ export function Usage({
                 <>
                   <progress max={w.Limit} value={w.Used} />
                   <p>
-                    {w.Model} · 최근 입력 추정 {n(w.Used)} / {n(w.Limit)} 토큰 ·
-                    85%에서 자동 압축
+                    {w.Model} · 문맥 사용량 추정 {n(w.Used)} / {n(w.Limit)} 토큰
+                    · 85%에서 자동 압축
                   </p>
                 </>
               ) : (
                 <p>첫 대화 요청 후 문맥 사용량을 확인할 수 있어요.</p>
+              )}
+              {!!view.Compactions?.length && (
+                <CompactionLog rows={view.Compactions} />
               )}
             </>
           )}

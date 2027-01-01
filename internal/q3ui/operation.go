@@ -19,14 +19,9 @@ type prompt struct {
 	ID, Question, Tool, Arguments string
 	AutoGuard                     bool
 }
-type step struct{ Tool, State string }
-
-// Task boundaries control the loop, not progress notifications.
-func visibleTool(name string) bool {
-	return name != "" && name != "task_start" && name != "task_complete"
-}
 
 type status struct {
+	Window                                           q3.Window `json:",omitzero"`
 	Phase, Preview                                   string
 	Steps                                            []step
 	ID, Action, Agent, Session, Text, Error, Warning string
@@ -34,9 +29,10 @@ type status struct {
 	Prompt                                           *prompt
 }
 type operation struct {
-	cancel context.CancelFunc
-	done   chan struct{}
-	answer chan request
+	project string
+	cancel  context.CancelFunc
+	done    chan struct{}
+	answer  chan request
 }
 
 func within(parent, child string) bool {
@@ -141,6 +137,9 @@ func (s *Server) start(r request) (any, error) {
 
 	ctx, cancel := context.WithCancel(s.ctx)
 	op := &operation{cancel: cancel, done: make(chan struct{})}
+	if loop.Session != nil {
+		op.project = loop.Session.Project
+	}
 	s.stopBackgroundTimerLocked()
 	s.active = op
 	if s.desktop.tray {
@@ -155,6 +154,12 @@ func (s *Server) start(r request) (any, error) {
 		defer close(op.done)
 		defer cancel()
 		loop.Progress = s.progress
+		loop.ToolProgress = s.toolProgress
+		loop.WindowProgress = func(w q3.Window) {
+			s.mu.Lock()
+			s.status.Window = w
+			s.mu.Unlock()
+		}
 		err := s.execute(ctx, r, loop, op)
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -164,6 +169,7 @@ func (s *Server) start(r request) (any, error) {
 			err = loadErr
 		}
 		s.status.Busy = false
+		s.status.Window = q3.Window{}
 		s.status.Phase, s.status.Preview, s.status.Steps = "", "", nil
 		s.status.Prompt = nil
 		s.status.Text = ""
@@ -181,27 +187,15 @@ func (s *Server) start(r request) (any, error) {
 	return initial, nil
 }
 
-// Status snapshots can be encoded after unlocking. Never mutate a published slice.
 func (s *Server) progress(phase, value string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := &s.status
-	if (phase == "tool" || phase == "done" || phase == "failed") && !visibleTool(value) {
-		return
-	}
 	switch phase {
 	case "index":
 		st.Phase = phase
 	case "preview":
 		st.Preview = value
-	case "tool":
-		st.Phase = phase
-		st.Steps = append(st.Steps, step{value, "running"})
-	case "done", "failed":
-		if n := len(st.Steps); n > 0 {
-			st.Steps = append([]step(nil), st.Steps...)
-			st.Steps[n-1].State = phase
-		}
 	default:
 		st.Phase = phase
 		st.Preview = ""

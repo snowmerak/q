@@ -16,7 +16,7 @@ func TestLoomOnlySchema(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	var tables string
-	if err := db.db.QueryRowContext(ctx, "SELECT group_concat(name) FROM sqlite_master WHERE type='table'").Scan(&tables); err != nil || tables != "artifacts" {
+	if err := db.db.QueryRowContext(ctx, "SELECT group_concat(name) FROM (SELECT name FROM sqlite_master WHERE type='table' ORDER BY name)").Scan(&tables); err != nil || tables != "artifacts,loom_gc_pending" {
 		t.Fatalf("tables: %s, error: %v", tables, err)
 	}
 	a := domain.Artifact{ID: "test", Kind: domain.ArtifactKindLoom, ByteSize: 120}

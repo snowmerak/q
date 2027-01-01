@@ -49,11 +49,12 @@ type Server struct {
 	mcpScope, mcpError       string
 	commands                 *task.CommandManager
 
-	mu      sync.Mutex
-	state   *q3.State // last committed state, read-only during an operation
-	active  *operation
-	status  status
-	desktop desktopState
+	mu         sync.Mutex
+	state      *q3.State // last committed state, read-only during an operation
+	active     *operation
+	status     status
+	loomErrors map[string]string
+	desktop    desktopState
 }
 
 // DataDirectory resolves the same profile for the desktop instance ID and file lock.
@@ -116,6 +117,7 @@ func Open(parent context.Context, dir string, pick Picker) (*Server, error) {
 		return nil, err
 	}
 	ok = true
+	s.retired.Go(s.runLoomGC)
 	go func() { s.stopped <- s.http.Serve(listener) }()
 	go func() { <-ctx.Done(); _ = s.http.Close() }()
 	return s, nil
@@ -240,6 +242,11 @@ func (s *Server) handle(ctx context.Context, r request) (any, error) {
 		}
 		return data{"Now": time.Now().UnixMilli(), "Agents": rows}, nil
 	case "loom":
+		return s.loom(ctx, r)
+	case "loomGCPreview", "loomGC":
+		if s.active != nil {
+			return nil, errors.New("진행 중인 작업이 끝난 뒤 Loom을 정리하세요")
+		}
 		return s.loom(ctx, r)
 	case "mcpStatus":
 		return s.mcpStatus(), nil

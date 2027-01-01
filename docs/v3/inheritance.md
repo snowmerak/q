@@ -4,7 +4,7 @@
 
 **비교 기준은 Q3 `6f039da`다.** 아래 표와 ACP 설명은 그 시점의 기록이다. 이후 구현한 기능과 사용 방법은 [사용량과 복구](./preview.md#사용량과-복구), [ACP 연결](./preview.md#acp-연결), [프로젝트 지침과 스킬](./preview.md#프로젝트-지침과-스킬), [설치와 배포](./preview.md#설치와-배포)를 참고한다.
 
-현재는 사용량과 문맥, 양방향 ACP 텍스트 대화, 프로젝트 지침과 스킬 탐색, 수동 압축과 복구, 패키지와 아이콘, Loom 조회를 지원한다. Git 변경 검토 화면과 에이전트별 도구 허용 목록은 남아 있다. 아래 장기 검증 시나리오는 별도로 진행한다.
+현재는 사용량과 문맥, 양방향 ACP 텍스트 대화, 프로젝트 지침과 스킬 탐색, 수동 압축과 복구, 패키지와 아이콘, Loom 조회와 자동·수동 GC를 지원한다. Git 변경 검토 화면과 에이전트별 도구 허용 목록은 남아 있다. 아래 장기 검증 시나리오는 별도로 진행한다.
 
 ## 두 버전에 있었고 Q3에서 더 필요한 것
 
@@ -16,7 +16,7 @@
 | 수동 압축과 문맥 확인 · [Q1](https://github.com/snowmerak/q/blob/8ca975e6d0a01496ceaa21a53abaf6e3baa8437b/app/compaction_request.go), [Q2](https://github.com/snowmerak/q/blob/85048a8f267a5b6044f28116eb425b01867bdb49/pkg/app/http.go) | [자동 압축](../../internal/q3/context.go)은 약 85%에서 작동하고 원문과 요약을 따로 보존한다. 화면은 요약 여부를 표시한다. 수동 압축과 현재 잔여량 표시는 없다. | 한도에 도달하기 전 직접 압축하고 다시 열어도 최신 지시, 실행 중인 목표, 미결 질문과 원문이 유지된다. |
 | 도구 접근 범위 · [Q1 도구 범위](https://github.com/snowmerak/q/blob/8ca975e6d0a01496ceaa21a53abaf6e3baa8437b/README.md), [Q2 호출 시 재검사](https://github.com/snowmerak/q/blob/85048a8f267a5b6044f28116eb425b01867bdb49/pkg/runtime/tools_loop.go) | [Q3](../../internal/q3/loop.go)는 프로젝트 유무와 위험 등급으로 도구를 제한하고 MCP 호출마다 승인받는다. 에이전트별 허용 목록이나 서버별 배정은 없다. | 한 에이전트에만 허용한 도구가 다른 에이전트의 목록에 없고, 이름을 직접 지정해 호출해도 거절된다. |
 | 실패 후 이어가기 · [Q1](https://github.com/snowmerak/q/blob/8ca975e6d0a01496ceaa21a53abaf6e3baa8437b/app/chat_recovery.go), [Q2](https://github.com/snowmerak/q/blob/85048a8f267a5b6044f28116eb425b01867bdb49/pkg/app/http.go) | [작업 경계와 재개](../../internal/q3/loop.go)가 있다. 응답이 잘리면 멈추고 실행 결과가 불확실한 도구는 확인 후 취소해야 한다. | 응답 잘림, 승인 중 재시작, 외부 작업 직후 연결 끊김을 나눠 복구한다. 이미 실행한 파일 변경과 외부 도구 호출을 반복하지 않는다. |
-| Loom 운영 · [Q1](https://github.com/snowmerak/q/blob/8ca975e6d0a01496ceaa21a53abaf6e3baa8437b/loom/store.go), [Q2](https://github.com/snowmerak/q/blob/85048a8f267a5b6044f28116eb425b01867bdb49/pkg/app/http_media.go) | [보관·조회·평가](../../pkg/task/loom.go)와 [용량 한도 설정](../../web/q3/settings.tsx)은 있다. 사용량·잔여량과 보관 자료 목록을 볼 화면은 없다. | 한도 도달 전에 알리고 기존 참조와 원문은 유지한다. 자동 삭제는 이번 범위에서 제외한다. |
+| Loom 운영 · [Q1](https://github.com/snowmerak/q/blob/8ca975e6d0a01496ceaa21a53abaf6e3baa8437b/loom/store.go), [Q2](https://github.com/snowmerak/q/blob/85048a8f267a5b6044f28116eb425b01867bdb49/pkg/app/http_media.go) | [보관·조회·평가](../../pkg/task/loom.go), [자동·수동 GC](../../pkg/task/loom_gc.go), [용량과 GC 설정](../../web/q3/settings.tsx)을 지원한다. | [Loom 탭](../../web/q3/usage.tsx)에서 현재 범위의 원문과 예상 회수량을 확인하고 미참조 자료를 정리한다. |
 | 설치와 배포 · [Q1](https://github.com/snowmerak/q/blob/8ca975e6d0a01496ceaa21a53abaf6e3baa8437b/README.md), [Q2](https://github.com/snowmerak/q/blob/85048a8f267a5b6044f28116eb425b01867bdb49/.github/workflows/release.yml) | [CLI·데스크톱 빌드](../../Taskfile.yml)와 [CI](../../.github/workflows/ci.yml)가 있다. Q3 전용 설치 패키지와 릴리스 자동화는 없다. | 새 사용자 환경에서 설치·실행·업데이트하고 기존 `.q3` 데이터가 유지되는지 확인한다. |
 
 ## ACP는 어느 방향까지 연결됐나

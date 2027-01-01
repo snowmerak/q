@@ -14,11 +14,13 @@ import {
   name,
   type View,
   type Step,
+  type Selection,
   type Status,
   type Panel,
   type Prompt,
 } from "./api";
 import { Dialog } from "./panels";
+import { LoomPreview } from "./loom-preview";
 
 export function Orb() {
   return (
@@ -110,11 +112,16 @@ const Answer = memo(function Answer({ text }: { text: string }) {
 
 const toolLabels: Record<string, string> = {
   remember: "기억 저장",
+  memory_set_active_work: "작업 기록",
+  memory_complete_work: "작업 결과 기록",
+  memory_record_fact: "확인한 사실 기록",
+  memory_checkpoint: "작업 기억 확정",
   ask_to_user: "사용자에게 질문",
   search_archive: "기록 검색",
   get_archive_record: "원문 확인",
   search_skills: "스킬 검색",
   get_skill: "스킬 확인",
+  get_skill_resource: "스킬 자료 읽기",
   loom_inspect: "Loom 정보 확인",
   loom_read: "Loom 결과 읽기",
   loom_eval: "Loom 결과 분석",
@@ -132,13 +139,53 @@ const toolLabels: Record<string, string> = {
   wait: "실행 대기",
   browser_run: "브라우저 조작",
 };
-function Steps({
-  steps,
-  live = false,
-}: {
-  steps?: Step[] | null;
-  live?: boolean;
-}) {
+function ToolCall({ step, scope }: { step: Step; scope: Selection }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details
+      className="tool-call"
+      data-state={step.State}
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+    >
+      <summary>
+        <ChevronDown aria-hidden />
+        <span>{toolLabels[step.Tool] ?? step.Tool}</span>
+        <code>{step.Details?.[0]?.Value}</code>
+        <span className="tool-state">
+          {step.Loom && <small>Loom</small>}
+          {step.State === "running"
+            ? "진행 중"
+            : step.State === "done"
+              ? "완료"
+              : "미완료"}
+        </span>
+      </summary>
+      <dl>
+        <div>
+          <dt>도구</dt>
+          <dd>{step.Tool}</dd>
+        </div>
+        {step.Details?.map(({ Label, Value }) => (
+          <div key={Label}>
+            <dt>{Label}</dt>
+            <dd>{Value}</dd>
+          </div>
+        ))}
+        {step.Result && (
+          <div>
+            <dt>결과</dt>
+            <dd>{step.Result}</dd>
+          </div>
+        )}
+      </dl>
+      {open && step.Loom && (
+        <LoomPreview key={step.Loom} id={step.Loom} scope={scope} />
+      )}
+    </details>
+  );
+}
+
+function Steps({ steps, scope }: { steps?: Step[]; scope: Selection }) {
   if (!steps?.length) return null;
   const last = steps[steps.length - 1];
   const failures = steps.filter((s) => s.State === "failed").length;
@@ -146,22 +193,15 @@ function Steps({
     <details className="work-steps">
       <summary>
         작업 과정 · {steps.length}단계
-        {live && last.State === "running"
+        {last.State === "running"
           ? " · " + (toolLabels[last.Tool] ?? last.Tool)
           : ""}
         {failures > 0 ? " · 미완료 " + failures + "건" : ""}
       </summary>
       <ol>
         {steps.map((step, i) => (
-          <li key={i} data-state={step.State}>
-            <span>{toolLabels[step.Tool] || step.Tool}</span>
-            <span>
-              {step.State === "running"
-                ? "진행 중"
-                : step.State === "done"
-                  ? "완료"
-                  : "미완료"}
-            </span>
+          <li key={i}>
+            <ToolCall step={step} scope={scope} />
           </li>
         ))}
       </ol>
@@ -170,19 +210,32 @@ function Steps({
 }
 
 type ChatProps = {
+  scope: Selection;
   view: View;
   status?: Status;
   alias: string;
   locked: boolean;
   act: (action: string, extra?: object) => void;
 };
-export function Chat({ view, status, alias, locked, act }: ChatProps) {
+export function Chat({ view, scope, status, alias, locked, act }: ChatProps) {
   const scroll = useRef<HTMLDivElement>(null);
   const [report, setReport] = useState("");
   const stick = useRef(true);
-  const lines = view.Messages ?? [];
   const working =
     status?.Busy && ["send", "resume", "recover"].includes(status.Action);
+  // Keep the same disclosure elements mounted as live steps become history.
+  const lines = [...(view.Messages ?? [])];
+  if (working) {
+    if (status.Text) lines.push({ Role: "user", Text: status.Text });
+    const previous = lines.at(-1)?.Role === "tool" ? lines.pop() : undefined;
+    if (previous || status.Steps?.length || status.Preview) {
+      lines.push({
+        Role: "assistant",
+        Text: status.Preview,
+        Steps: [...(previous?.Steps ?? []), ...(status.Steps ?? [])],
+      });
+    }
+  }
   useEffect(() => {
     const el = scroll.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
@@ -204,29 +257,20 @@ export function Chat({ view, status, alias, locked, act }: ChatProps) {
             </div>
           ) : (
             <article key={i}>
-              <Steps steps={m.Steps} />
-              <strong className="by">
-                <span className="avatar">
-                  <Sparkle />
-                </span>
-                {view.Profile?.name || alias}
-              </strong>
-              <Answer text={m.Text} />
+              <Steps steps={m.Steps} scope={scope} />
+              {m.Text && (
+                <>
+                  <strong className="by">
+                    <span className="avatar">
+                      <Sparkle />
+                    </span>
+                    {view.Profile?.name || alias}
+                  </strong>
+                  <Answer text={m.Text} />
+                </>
+              )}
             </article>
           ),
-        )}
-        {working && status.Text && <div className="bubble">{status.Text}</div>}
-        {working && <Steps steps={status.Steps} live />}
-        {working && status.Preview && (
-          <article>
-            <strong className="by">
-              <span className="avatar">
-                <Sparkle />
-              </span>
-              {view.Profile?.name || alias}
-            </strong>
-            <Answer text={status.Preview} />
-          </article>
         )}
         {working && (
           <div className="wait" role="status">
@@ -442,8 +486,8 @@ export function Question({
       {prompt.Tool ? (
         <>
           <p>
-            {prompt.AutoGuard && "Auto Guard에서 자동 승인하지 않았어요. "}
-            이 작업을 한 번 허용할까요?
+            {prompt.AutoGuard && "Auto Guard에서 자동 승인하지 않았어요. "}이
+            작업을 한 번 허용할까요?
           </p>
           <strong>{prompt.Tool}</strong>
           <pre>{prompt.Arguments}</pre>

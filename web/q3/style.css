@@ -83,6 +83,7 @@ button:disabled {
   cursor: default;
 }
 button:focus-visible,
+.work-steps summary:focus-visible,
 a:focus-visible {
   outline: 3px solid var(--focus);
   outline-offset: 2px;
@@ -540,22 +541,120 @@ h1 {
 }
 .work-steps ol {
   list-style: none;
-  padding: 6px 0 6px 16px;
+  padding-left: 10px;
   margin: 6px 0 0 4px;
   border-left: 2px solid var(--line);
-  max-width: 380px;
 }
-.work-steps li {
+.tool-call summary {
+  display: grid;
+  grid-template-columns: 14px minmax(0, max-content) minmax(36px, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 7px;
+  color: var(--label);
+}
+.tool-call summary::-webkit-details-marker {
+  display: none;
+}
+.tool-call summary:hover,
+.tool-call[open] summary {
+  background: var(--subtle);
+}
+.tool-call svg {
+  width: 14px;
+  height: 14px;
+  transform: rotate(-90deg);
+}
+.tool-call[open] svg {
+  transform: none;
+}
+.tool-call code {
+  background: none;
+  padding: 0;
+  font-size: 12px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tool-state {
+  color: var(--muted);
+  white-space: nowrap;
+}
+.tool-state small {
+  margin-right: 8px;
+  color: var(--blue);
+  font-weight: 600;
+}
+.loom-preview {
+  margin: 8px 0 12px;
+  min-width: 0;
+  color: var(--label);
+  font-size: 13px;
+}
+.tool-call .loom-preview {
+  margin-left: 8px;
+}
+.loom-toolbar,
+.loom-paging {
   display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 2px 0;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
-.work-steps [data-state="running"] {
+.loom-toolbar span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.loom-toolbar button {
+  margin-left: auto;
+}
+.loom-preview button {
+  padding: 4px 8px;
   color: var(--blue);
 }
-.work-steps [data-state="failed"] {
+.loom-preview pre {
+  margin: 4px 0;
+  padding: 12px;
+  color: var(--ink);
+  max-height: min(38vh, 360px);
+  font: 12px/1.65 ui-monospace, Consolas, monospace;
+  word-break: normal;
+  overscroll-behavior: contain;
+  user-select: text;
+}
+.loom-paging {
+  justify-content: center;
+}
+.loom-paging button:disabled {
+  color: var(--muted);
+  opacity: 0.6;
+}
+.tool-call[data-state="running"] .tool-state {
+  color: var(--blue);
+}
+.tool-call[data-state="failed"] .tool-state {
   color: var(--danger);
+}
+.tool-call dl {
+  margin: 6px 8px 12px 30px;
+}
+.tool-call dl div {
+  display: grid;
+  font-size: inherit;
+  grid-template-columns: min(30%, 96px) minmax(0, 1fr);
+  gap: 10px;
+  padding: 2px 0;
+}
+.tool-call dd {
+  color: var(--ink);
+  text-align: left;
+  font-family: ui-monospace, Consolas, monospace;
+  letter-spacing: normal;
+  white-space: pre-wrap;
+  user-select: text;
 }
 .trait-scope {
   display: block;

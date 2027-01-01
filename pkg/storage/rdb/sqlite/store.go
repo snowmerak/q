@@ -61,6 +61,10 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("create Loom metadata: %w", err)
 	}
+	if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS loom_gc_pending (blob_key TEXT PRIMARY KEY)`); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("create Loom GC queue: %w", err)
+	}
 	return &Store{db: db}, nil
 }
 
@@ -73,7 +77,7 @@ func (s *Store) Close() error {
 
 func (r *Store) TotalBytes(ctx context.Context) (int64, error) {
 	var size int64
-	err := r.db.QueryRowContext(ctx, "SELECT COALESCE(SUM(byte_size),0) FROM artifacts WHERE kind = ?", domain.ArtifactKindLoom).Scan(&size)
+	err := r.db.QueryRowContext(ctx, "SELECT COALESCE(SUM(size),0) FROM (SELECT MAX(byte_size) AS size FROM artifacts WHERE kind=? GROUP BY blob_key)", domain.ArtifactKindLoom).Scan(&size)
 	return size, err
 }
 

@@ -86,8 +86,16 @@ type StorageConfig struct {
 }
 
 type BlobConfig struct {
-	LoomMaxArtifactBytes int64 `json:"loom_max_artifact_bytes,omitempty"`
-	LoomMaxStoreBytes    int64 `json:"loom_max_store_bytes,omitempty"`
+	LoomGC               LoomGCConfig `json:"loom_gc"`
+	LoomMaxArtifactBytes int64        `json:"loom_max_artifact_bytes,omitempty"`
+	LoomMaxStoreBytes    int64        `json:"loom_max_store_bytes,omitempty"`
+}
+
+type LoomGCConfig struct {
+	Disabled     bool    `json:"disabled"`
+	TriggerRatio float64 `json:"trigger_ratio"`
+	TargetRatio  float64 `json:"target_ratio"`
+	GraceHours   int     `json:"grace_hours"`
 }
 
 type LLMConfig struct {
@@ -155,6 +163,7 @@ func Default() Config {
 		},
 		Storage: StorageConfig{
 			Blob: BlobConfig{
+				LoomGC:               LoomGCConfig{TriggerRatio: 0.8, TargetRatio: 0.6, GraceHours: 1},
 				LoomMaxArtifactBytes: 64 << 20,
 				LoomMaxStoreBytes:    256 << 20,
 			},
@@ -267,6 +276,16 @@ func (c Config) withDefaults() Config {
 	if c.Storage.Blob.LoomMaxStoreBytes == 0 {
 		c.Storage.Blob.LoomMaxStoreBytes = def.Storage.Blob.LoomMaxStoreBytes
 	}
+	gc := &c.Storage.Blob.LoomGC
+	if gc.TriggerRatio == 0 {
+		gc.TriggerRatio = def.Storage.Blob.LoomGC.TriggerRatio
+	}
+	if gc.TargetRatio == 0 {
+		gc.TargetRatio = def.Storage.Blob.LoomGC.TargetRatio
+	}
+	if gc.GraceHours == 0 {
+		gc.GraceHours = def.Storage.Blob.LoomGC.GraceHours
+	}
 	if strings.TrimSpace(c.LLM.ModelCacheRefreshInterval) == "" {
 		c.LLM.ModelCacheRefreshInterval = def.LLM.ModelCacheRefreshInterval
 	}
@@ -299,6 +318,13 @@ func (c Config) Validate() error {
 	}
 	if c.Storage.Blob.LoomMaxArtifactBytes > c.Storage.Blob.LoomMaxStoreBytes {
 		return errors.New("config: storage.blob.loom_max_artifact_bytes cannot exceed loom_max_store_bytes")
+	}
+	gc := c.Storage.Blob.LoomGC
+	if !(gc.TargetRatio > 0 && gc.TargetRatio < gc.TriggerRatio && gc.TriggerRatio < 1) {
+		return errors.New("목표 사용률은 0%보다 크고 시작 사용률보다 낮아야 하며, 시작 사용률은 100% 미만이어야 합니다")
+	}
+	if gc.GraceHours < 1 || gc.GraceHours > 24*365 {
+		return errors.New("자료 보호 시간은 1~8760시간으로 지정하세요")
 	}
 	if err := c.Decisions.Validate(); err != nil {
 		return fmt.Errorf("config: decisions: %w", err)

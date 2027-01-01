@@ -29,6 +29,7 @@ type line struct {
 }
 type view struct {
 	Usage, SessionUsage                                     []q3.Metric
+	Compactions                                             []q3.Compaction
 	Window                                                  q3.Window
 	Compacted                                               int
 	Revision                                                uint64
@@ -105,6 +106,7 @@ func (s *Server) view(r request) view {
 		selected := session.ID == r.Session
 		if selected {
 			v.SessionUsage = session.Usage
+			v.Compactions = session.Compactions
 			v.Window = session.Window
 			v.Compacted = session.Digest.Through
 			v.Recall = a.Recollections(session)
@@ -112,38 +114,50 @@ func (s *Server) view(r request) view {
 		}
 		titled := false
 		var steps []step
-		tools := map[string]string{}
+		// Calls and replies are adjacent in history. Keep unfinished calls
+		// visible even if the turn stops before a final assistant message.
+		indices := map[string]int{}
+		flush := func() {
+			if len(steps) > 0 {
+				v.Messages = append(v.Messages, line{Role: "tool", Steps: steps})
+				steps = nil
+				clear(indices)
+			}
+		}
 		for _, m := range session.History {
-			if selected {
-				for _, call := range m.ToolCalls {
-					tools[call.ID] = call.Function.Name
-				}
-				if m.Role == llm.RoleTool && visibleTool(tools[m.ToolCallID]) {
-					outcome := "done"
-					if strings.HasPrefix(m.Content, "Error:") || strings.HasPrefix(m.Content, "tool failed:") || strings.HasPrefix(m.Content, "Interrupted;") {
-						outcome = "failed"
-					}
-					steps = append(steps, step{tools[m.ToolCallID], outcome})
-				}
-				if m.Role == llm.RoleUser {
-					steps = nil
-				}
-			}
-			if m.Role != llm.RoleUser && m.Role != llm.RoleAssistant || m.Content == "" {
-				continue
-			}
-			if !titled && m.Role == llm.RoleUser {
+			if !titled && m.Role == llm.RoleUser && m.Content != "" {
 				t.Title, _ = memory.TruncateRunes(strings.TrimSpace(strings.SplitN(m.Content, "\n", 2)[0]), 80)
 				titled = true
 			}
-			if !selected && titled {
-				break
+			if !selected {
+				if titled {
+					break
+				}
+				continue
 			}
-			if selected {
+			if m.Role == llm.RoleTool {
+				if i, ok := indices[m.ToolCallID]; ok {
+					steps[i].finish("done", m.Content)
+					delete(indices, m.ToolCallID)
+				}
+				continue
+			}
+			if m.Role == llm.RoleUser {
+				flush()
+			}
+			if (m.Role == llm.RoleAssistant || m.Role == llm.RoleUser) && m.Content != "" {
 				v.Messages = append(v.Messages, line{string(m.Role), m.Content, steps})
 				steps = nil
+				clear(indices)
+			}
+			for _, call := range m.ToolCalls {
+				if visibleTool(call.Function.Name) {
+					indices[call.ID] = len(steps)
+					steps = append(steps, describeCall(call, "failed"))
+				}
 			}
 		}
+		flush()
 		v.Sessions = append(v.Sessions, t)
 	}
 	scope := q3.Scope(v.Project)

@@ -9,7 +9,7 @@ import {
   Moon,
   Sun,
 } from "lucide-react";
-import { api, errorMessage, type Theme } from "./api";
+import { api, errorMessage, type LoomGC, type Theme } from "./api";
 
 import {
   CatalogStatus,
@@ -86,6 +86,7 @@ type Config = {
   MCP: MCPServer[] | null;
   LoomMaxArtifactBytes: number;
   LoomMaxStoreBytes: number;
+  LoomGC: LoomGC;
   Revision: number;
   Running: boolean;
   ConfigError: string;
@@ -587,7 +588,8 @@ export function SettingsPanel({ locked, models, saved }: Props) {
                         }),
                     )}
                     <p>
-                      현재 사용자가 로그인하면 창을 열지 않고 트레이에서 시작해요.
+                      현재 사용자가 로그인하면 창을 열지 않고 트레이에서
+                      시작해요.
                     </p>
                   </>
                 )}
@@ -614,9 +616,9 @@ export function SettingsPanel({ locked, models, saved }: Props) {
             <p>
               검색 서버가 연결되면 대화할 때마다 ~/.agents/skills와 Q3 데이터
               폴더의 skills를 확인해요. 프로젝트에서는 Git 루트와 작업 폴더의
-              .agents/skills, 작업 폴더의 .q3/skills도 확인해요.
-              각 스킬의 SKILL.md 원문은 검색·임베딩 서버에 전송하며 참조 파일은
-              요청할 때만 읽어요.
+              .agents/skills, 작업 폴더의 .q3/skills도 확인해요. 각 스킬의
+              SKILL.md 원문은 검색·임베딩 서버에 전송하며 참조 파일은 요청할
+              때만 읽어요.
             </p>
             <div className="form-grid">
               {toggle("브라우저 제어", c.BrowserEnabled, (x) =>
@@ -1083,6 +1085,9 @@ function ToolSettings({
   locked: boolean;
 }) {
   const mode = c.Search.tool_approval || "request";
+  const gc = c.LoomGC;
+  const editGC = (values: Partial<LoomGC>) =>
+    patch({ LoomGC: { ...gc, ...values } });
   const [status, setStatus] = useState<MCPStatus>();
   const [error, fail] = useState("");
   const [pending, wait] = useState(false);
@@ -1345,10 +1350,7 @@ function ToolSettings({
         },
       )}
       <h3>Loom 저장소</h3>
-      <p>
-        16 KiB를 넘는 도구 결과는 에이전트와 프로젝트별로 보관해요. 저장 한도에
-        도달해도 기존 자료는 지우지 않아요.
-      </p>
+      <p>16 KiB를 넘는 도구 결과는 에이전트와 프로젝트별로 보관해요.</p>
       <div className="form-grid">
         {number(
           "결과 하나의 한도 (MiB)",
@@ -1359,6 +1361,32 @@ function ToolSettings({
           patch({ LoomMaxStoreBytes: Math.round(x * 1048576) }),
         )}
       </div>
+      {toggle("Loom 자동 GC", !gc.disabled, (enabled) =>
+        editGC({ disabled: !enabled }),
+      )}
+      <p>
+        시작 사용률을 넘으면 목표 사용률까지 오래된 미참조 자료부터 정리해요.
+        대화에서 참조하는 자료와 보호 시간 안에 생성한 자료는 수동 정리에서도
+        유지해요.
+      </p>
+      <div className="form-grid">
+        {number(
+          "시작 사용률 (%)",
+          Number((gc.trigger_ratio * 100).toFixed(4)),
+          (x) => editGC({ trigger_ratio: x / 100 }),
+        )}
+        {number(
+          "목표 사용률 (%)",
+          Number((gc.target_ratio * 100).toFixed(4)),
+          (x) => editGC({ target_ratio: x / 100 }),
+        )}
+        {number("보호 시간 (시간)", gc.grace_hours, (grace_hours) =>
+          editGC({ grace_hours }),
+        )}
+      </div>
+      <p>
+        예상 회수량 조회와 수동 정리는 사용량과 저장소 → Loom에서 할 수 있어요.
+      </p>
     </>
   );
 }

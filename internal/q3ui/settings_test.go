@@ -78,6 +78,15 @@ func TestConfigureLive(t *testing.T) {
 	}
 	save := func(v settings) settings { return run(t, s, request{Action: "configure", Settings: &v}).(settings) }
 	v := load()
+	if v.LoomGC.Disabled || v.LoomGC.TriggerRatio != 0.8 || v.LoomGC.TargetRatio != 0.6 || v.LoomGC.GraceHours != 1 {
+		t.Fatal(v.LoomGC)
+	}
+	badGC := v
+	badGC.LoomGC.TargetRatio = badGC.LoomGC.TriggerRatio
+	if _, err := s.candidate(&badGC); err == nil {
+		t.Fatal("invalid collection target accepted")
+	}
+	v.LoomGC = config.LoomGCConfig{Disabled: true, TriggerRatio: 0.9, TargetRatio: 0.7, GraceHours: 24}
 	v.Search.Theme = "dark"
 	v.Roles.ChatModel = "test/test"
 	v.Gateway.Enabled = true
@@ -91,6 +100,9 @@ func TestConfigureLive(t *testing.T) {
 		t.Fatalf("theme missing: %q", got)
 	}
 	stored, err := q3.LoadConfig(s.dir)
+	if err != nil || stored.Storage.Blob.LoomGC != v.LoomGC {
+		t.Fatal("GC settings not persisted", err)
+	}
 	if err != nil || stored.Q3.Theme != "dark" {
 		t.Fatal("theme not persisted", err)
 	}

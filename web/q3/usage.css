@@ -60,6 +60,39 @@
 .usage article p {
   margin: 4px 0;
 }
+.compaction-log article {
+  margin-top: 10px;
+  padding: 12px 14px;
+  background: var(--subtle);
+  border: 0;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.compaction-log strong {
+  display: block;
+  margin-top: 4px;
+}
+.compaction-log small {
+  color: var(--label);
+}
+.loom-gc {
+  margin: 16px 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--subtle);
+}
+.loom-gc p {
+  margin: 6px 0;
+  color: var(--label);
+  font-size: 13px;
+}
+.loom-gc .row {
+  flex-wrap: wrap;
+}
+.loom-gc [role="status"] strong {
+  color: var(--blue);
+}
 header .metrics {
   margin-left: auto;
   gap: 6px;

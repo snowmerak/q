@@ -1,4 +1,10 @@
 export type Theme = "system" | "light" | "dark";
+export type LoomGC = {
+  disabled: boolean;
+  trigger_ratio: number;
+  target_ratio: number;
+  grace_hours: number;
+};
 export type Prompt = {
   ID: string;
   AutoGuard?: boolean;
@@ -6,8 +12,16 @@ export type Prompt = {
   Question: string;
   Arguments: string;
 };
-export type Step = { Tool: string; State: string };
+export type Step = {
+  Tool: string;
+  State: "running" | "done" | "failed";
+  Details?: { Label: string; Value: string }[];
+  Result?: string;
+  Loom?: string;
+};
+type ContextWindow = { Used: number; Limit: number; Model: string };
 export type Status = {
+  Window?: ContextWindow;
   Phase: string;
   Preview: string;
   Steps: Step[] | null;
@@ -48,9 +62,25 @@ export type Metric = {
   Total: number;
   Millis: number;
 };
+type RequestUsage = {
+  Model: string;
+  Millis: number;
+  Input: number;
+  CacheRead: number | null;
+};
+export type Compaction = RequestUsage & {
+  At: number;
+  Mode: string;
+  Manual: boolean;
+  Before: number;
+  After: number;
+  Calls: number;
+  Replay: RequestUsage | null;
+};
 export type View = {
-  Window: { Used: number; Limit: number; Model: string };
+  Window: ContextWindow;
   SessionUsage: Metric[] | null;
+  Compactions: Compaction[] | null;
   Usage: Metric[] | null;
   Revision: number;
   Theme: Theme | "";

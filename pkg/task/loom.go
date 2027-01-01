@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/dop251/goja"
+	"github.com/snowmerak/q/v3/pkg/app/config"
 	"github.com/snowmerak/q/v3/pkg/domain"
 	"github.com/snowmerak/q/v3/pkg/storage"
 )
@@ -40,6 +41,8 @@ type LoomStore struct {
 type LoomOptions struct {
 	MaxArtifactBytes int64
 	MaxStoreBytes    int64
+	GC               config.LoomGCConfig
+	Roots            func() LoomRoots
 }
 
 func NewLoomStore(rdb storage.ArtifactStore, blob storage.BlobStore, maxArtifactBytes int64) *LoomStore {
@@ -74,6 +77,15 @@ func (l *LoomStore) Put(ctx context.Context, content, mediaType string, meta map
 		currentBytes, err := l.rdb.TotalBytes(ctx)
 		if err != nil {
 			return domain.Artifact{}, err
+		}
+		if l.needsGC(currentBytes + incoming) {
+			// Reserve enough space for this write, even for a large artifact.
+			target := min(l.targetBytes(), opts.MaxStoreBytes-incoming)
+			result, err := l.collect(ctx, target, false, "")
+			if err != nil {
+				return domain.Artifact{}, err
+			}
+			currentBytes -= result.BytesReclaimed
 		}
 		if currentBytes+incoming > opts.MaxStoreBytes {
 			return domain.Artifact{}, fmt.Errorf("loom: store size %d + %d exceeds max_store_bytes %d", currentBytes, incoming, opts.MaxStoreBytes)
@@ -134,6 +146,8 @@ func NormalizeLoomID(ref string) string {
 }
 
 func (l *LoomStore) ReadAll(ctx context.Context, ref string) (domain.Artifact, []byte, error) {
+	loomFiles.RLock()
+	defer loomFiles.RUnlock()
 	id := NormalizeLoomID(ref)
 
 	art, err := l.rdb.Get(ctx, id)
@@ -157,6 +171,8 @@ func (l *LoomStore) ReadAll(ctx context.Context, ref string) (domain.Artifact, [
 }
 
 func (l *LoomStore) ReadRange(ctx context.Context, ref string, offset, limit int64) (domain.Artifact, string, bool, error) {
+	loomFiles.RLock()
+	defer loomFiles.RUnlock()
 	id := NormalizeLoomID(ref)
 
 	art, err := l.rdb.Get(ctx, id)
@@ -179,7 +195,11 @@ func (l *LoomStore) ReadRange(ctx context.Context, ref string, offset, limit int
 	defer rc.Close()
 
 	if offset > 0 {
-		if _, err := io.CopyN(io.Discard, rc, offset); err != nil && err != io.EOF {
+		if seeker, ok := rc.(io.Seeker); ok {
+			if _, err := seeker.Seek(offset, io.SeekStart); err != nil {
+				return domain.Artifact{}, "", false, err
+			}
+		} else if _, err := io.CopyN(io.Discard, rc, offset); err != nil && err != io.EOF {
 			return domain.Artifact{}, "", false, err
 		}
 	}
@@ -245,8 +265,8 @@ func registerLoomTools(r *Registry, loom *LoomStore) {
 			"type": "object",
 			"properties": map[string]any{
 				"id":     map[string]any{"type": "string"},
-				"offset": map[string]any{"type": "integer"},
-				"limit":  map[string]any{"type": "integer"},
+				"offset": map[string]any{"type": "integer", "minimum": 0},
+				"limit":  map[string]any{"type": "integer", "minimum": 0, "maximum": maxLoomReadBytes},
 			},
 			"required": []string{"id"},
 		},
