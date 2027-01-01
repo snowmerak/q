@@ -1,7 +1,7 @@
 # Go build & test outputs
 /bin/
-/q
-/q.exe
+/q3
+/q3.exe
 *.exe
 *.test
 *.out
@@ -9,17 +9,18 @@ go.work.sum
 
 # Local runtime & secrets
 .q/
+.q3/
 .env
 .env.local
 config/*.local.json
 config/*.local.yaml
 
 # Frontend (React / Vite)
-web/node_modules/
-web/dist/*
-!web/dist/.gitkeep
+web/q3/dist/*
+!web/q3/dist/.gitkeep
+node_modules/
 web/.vite/
-web/test-results/
+test-results/
 web/playwright-report/
 
 # Desktop (Wails v3)
@@ -27,9 +28,7 @@ desktop/build/bin/
 desktop/*.exe
 desktop/desktop
 
-# Codex worker handoff logs
-docs/handoff/.codex_last.log
-
 .vscode
-studio/frontend/node_modules
-studio/frontend/test-results/
+*.log
+web/dist/
+/q.exe

@@ -1,0 +1,390 @@
+import { useState, useRef, useEffect, useCallback } from "react";
+import { createRoot } from "react-dom/client";
+import { Brain, ChevronDown, Folder, Menu, X } from "lucide-react";
+import {
+  api,
+  blank,
+  errorMessage,
+  name,
+  type AgentModels,
+  type Panel,
+  type Selection,
+  type Status,
+  type View,
+} from "./api";
+import { Sidebar, PanelContent, Dialog } from "./panels";
+import { Chat, Composer, FirstAgent, Question } from "./chat";
+import { SettingsPanel } from "./settings";
+import "./style.css";
+import "./settings.css";
+
+function App() {
+  const [view, setView] = useState<View>();
+  const [selection, setSelection] = useState<Selection>(blank);
+  const [panel, setPanel] = useState<Panel>("");
+  const [status, setStatus] = useState<Status>();
+  const [error, setError] = useState("");
+  const [model, setModel] = useState("");
+  const delay = view?.IdleSeconds ?? 30;
+  const revision = useRef(0);
+  const [collapsed, setCollapsed] = useState(false);
+  const [mobile, setMobile] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [draft, setDraft] = useState("");
+  const serial = useRef(0);
+  const submitted = useRef("");
+  const refresh = useCallback(async (sel: Selection, initial = false) => {
+    const id = ++serial.current;
+    try {
+      let v = await api<View>("view", sel);
+      if (initial && v.Status.Busy) {
+        sel = { ...blank, Agent: v.Status.Agent, Session: v.Status.Session };
+        v = await api<View>("view", sel);
+      }
+      if (id !== serial.current) return;
+      const exists = v.Sessions?.some((s) => s.ID === sel.Session);
+      const inflight = v.Status.Busy && v.Status.Session === sel.Session;
+      setSelection({
+        Agent: v.Agent,
+        Session: exists || inflight ? sel.Session : "",
+        Project: v.Project,
+      });
+      if (sel.Session && !exists && !inflight && submitted.current) {
+        const text = submitted.current;
+        setDraft((d) => d || text);
+      }
+      if (!inflight) submitted.current = "";
+      setView(v);
+      if (revision.current !== v.Revision) {
+        setModel("");
+        revision.current = v.Revision;
+      }
+      setStatus(v.Status);
+    } catch (e) {
+      if (id === serial.current) setError(errorMessage(e));
+    }
+  }, []);
+  useEffect(() => {
+    const init = window.setTimeout(() => void refresh(blank, true), 0);
+    return () => window.clearTimeout(init);
+  }, [refresh]);
+  const busy = !!status?.Busy;
+  const locked = sending || (busy && status?.Action !== "idle");
+  const current = view?.Agents?.find((a) => a.ID === selection.Agent);
+  const pollID = status?.ID;
+  useEffect(() => {
+    if (!view || busy || sending || panel) return;
+    let live = true;
+    const timer = window.setInterval(async () => {
+      try {
+        const x = await api<{ Revision: number }>("revision");
+        if (live && x.Revision !== revision.current) void refresh(selection);
+      } catch {
+        /* Normal requests show a connection error if the server is down. */
+      }
+    }, 2500);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+    };
+  }, [view, busy, sending, panel, refresh, selection]);
+  useEffect(() => {
+    if (!busy) return;
+    let live = true,
+      timer: number;
+    async function poll() {
+      try {
+        const next = await api<Status>("status");
+        if (!live) return;
+        if (!next.Busy) {
+          await refresh(selection);
+          if (live) {
+            setError(next.Error || next.Warning);
+            if (!next.Error && ["index", "learn"].includes(next.Action))
+              setPanel("memory");
+          }
+          return;
+        }
+        setStatus(next);
+      } catch (e) {
+        if (live) setError(errorMessage(e));
+      }
+      if (live)
+        timer = window.setTimeout(
+          poll,
+          ["send", "resume"].includes(status?.Action ?? "") ? 110 : 450,
+        );
+    }
+    timer = window.setTimeout(poll, 110);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, [pollID, busy, selection, refresh, status?.Action]);
+  const start = useCallback(
+    async (action: string, extra: object = {}) => {
+      const idle = action === "idle";
+      if (!idle) {
+        setSending(true);
+        setError("");
+      }
+      try {
+        const next = await api<Status>(action, {
+          ...selection,
+          Model: model,
+          ...extra,
+        });
+        setStatus(next);
+        if (action === "send") {
+          submitted.current = String("Text" in extra ? extra.Text : "");
+          setSelection((s) => ({ ...s, Session: next.Session }));
+          setDraft("");
+        }
+      } catch (e) {
+        if (!idle) setError(errorMessage(e));
+      } finally {
+        if (!idle) setSending(false);
+      }
+    },
+    [selection, model],
+  );
+  const lastIdle = useRef("");
+  useEffect(() => {
+    if (
+      !delay ||
+      !view?.CanLearn ||
+      busy ||
+      sending ||
+      draft ||
+      panel ||
+      !current
+    )
+      return;
+    const marker =
+      current.ID +
+      "-" +
+      view.Reviews +
+      "-" +
+      (view.Sessions?.length ?? 0) +
+      "-" +
+      (view.Messages?.length ?? 0);
+    if (lastIdle.current === marker) return;
+    const timer = window.setTimeout(() => {
+      lastIdle.current = marker;
+      void start("idle");
+    }, delay * 1000);
+    return () => window.clearTimeout(timer);
+  }, [delay, view, current, busy, sending, draft, panel, start]);
+  function select(next: Partial<Selection>) {
+    if (locked) return;
+    if (next.Agent && next.Agent !== selection.Agent) setModel("");
+    setMobile(false);
+    setPanel("");
+    setError("");
+    if (
+      panel !== "project" &&
+      !(panel === "agents" && selection.Agent === next.Agent)
+    )
+      setDraft("");
+    void refresh({ ...blank, Agent: selection.Agent, ...next });
+  }
+  async function saveModels(id: string, models: AgentModels) {
+    const saved = await api<AgentModels>("agentModels", {
+      Agent: id,
+      AgentModels: models,
+    });
+    setView((v) =>
+      v?.Agents
+        ? {
+            ...v,
+            Agents: v.Agents.map((a) =>
+              a.ID === id ? { ...a, Models: saved } : a,
+            ),
+          }
+        : v,
+    );
+    if (id === current?.ID && current.Models.Chat !== saved.Chat) setModel("");
+  }
+  async function agent(action: "create" | "rename", Text: string) {
+    const r = await api<{ Agent: string }>(action, {
+      Agent: selection.Agent,
+      Text,
+    });
+    select(
+      action === "rename"
+        ? { ...selection, Agent: r.Agent }
+        : { Agent: r.Agent },
+    );
+  }
+  async function respond(Action: string, fields: object = {}) {
+    try {
+      await api(Action, {
+        Agent: status?.Agent,
+        ID: Action === "stop" ? status?.ID : status?.Prompt?.ID,
+        ...fields,
+      });
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }
+  if (!view)
+    return (
+      <main className="loading">
+        {error || "Q3를 여는 중…"}
+        {error && (
+          <button onClick={() => void refresh(blank, true)}>다시 연결</button>
+        )}
+      </main>
+    );
+  const project = selection.Project;
+  const active = !!selection.Session || (busy && status?.Action === "send");
+  const close = () => setPanel("");
+  return (
+    <div
+      className={
+        "shell" + (collapsed ? " collapsed" : "") + (mobile ? " mobile" : "")
+      }
+    >
+      {mobile && (
+        <button
+          className="backdrop"
+          aria-label="목록 닫기"
+          onClick={() => setMobile(false)}
+        />
+      )}
+      <Sidebar
+        view={view}
+        alias={current?.Alias}
+        locked={locked}
+        selected={selection.Session}
+        select={select}
+        open={(p) => {
+          setPanel(p);
+          setMobile(false);
+        }}
+        collapse={() => {
+          setCollapsed(true);
+          setMobile(false);
+        }}
+      />
+      <main className="workspace">
+        <header>
+          <button
+            className="icon menu"
+            aria-label="대화 목록"
+            onClick={() => {
+              setCollapsed(false);
+              setMobile(window.matchMedia("(max-width: 760px)").matches);
+            }}
+          >
+            <Menu />
+          </button>
+          <button
+            className="context"
+            disabled={!current || locked}
+            title={project || "일반 대화"}
+            onClick={() => setPanel("project")}
+          >
+            <Folder />
+            <span>{project ? name(project) : "일반 대화"}</span>
+            <ChevronDown size={16} />
+          </button>
+          {busy &&
+            status &&
+            ["idle", "learn", "index"].includes(status.Action) && (
+              <small role="status">
+                {status.Action === "index" ? "색인 중" : "회고 중"}
+              </small>
+            )}
+          <button
+            className="memory outline"
+            disabled={!current}
+            onClick={() => setPanel("memory")}
+          >
+            <Brain />
+            기억
+          </button>
+        </header>
+        {!current ? (
+          <FirstAgent create={(v) => agent("create", v)} />
+        ) : (
+          <section className={"stage" + (active ? " active" : " empty")}>
+            {active ? (
+              <Chat
+                key={selection.Session}
+                view={view}
+                status={status}
+                alias={current.Alias}
+                locked={locked}
+                act={start}
+              />
+            ) : (
+              <div className="welcome">
+                <img src={new URL("./orb.png", import.meta.url).href} alt="" />
+                <h1>어떤 이야기를 나눌까요?</h1>
+              </div>
+            )}
+            <Composer
+              model={model || current.Models.Chat || view.Model}
+              project={project}
+              open={setPanel}
+              active={active}
+              locked={locked}
+              pending={view.Pending}
+              draft={draft}
+              change={setDraft}
+              stop={() => void respond("stop")}
+              send={() => void start("send", { Text: draft })}
+            />
+          </section>
+        )}
+        {error && (
+          <div className="error toast" role="alert">
+            {error}
+            <button
+              className="icon"
+              aria-label="닫기"
+              onClick={() => setError("")}
+            >
+              <X />
+            </button>
+          </div>
+        )}
+      </main>
+      {panel && !status?.Prompt && (
+        <Dialog key={panel} close={close}>
+          {panel === "settings" ? (
+            <SettingsPanel
+              locked={locked}
+              models={view.Models}
+              saved={() => refresh(selection)}
+            />
+          ) : (
+            <PanelContent
+              panel={panel}
+              view={view}
+              locked={locked}
+              model={model}
+              open={setPanel}
+              select={select}
+              agent={agent}
+              saveModels={saveModels}
+              setModel={setModel}
+              close={close}
+              start={start}
+            />
+          )}
+        </Dialog>
+      )}
+      {status?.Prompt && (
+        <Question
+          key={status.Prompt.ID}
+          prompt={status.Prompt}
+          respond={respond}
+        />
+      )}
+    </div>
+  );
+}
+
+createRoot(document.getElementById("root")!).render(<App />);

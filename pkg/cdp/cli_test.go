@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	qdriver "github.com/snowmerak/q/v2/pkg/cdp"
+	qdriver "github.com/snowmerak/q/v3/pkg/cdp"
 )
 
 type cliReply struct {
@@ -38,7 +38,7 @@ type cliFixture struct {
 func buildCLI(t *testing.T) *cliFixture {
 	t.Helper()
 	f := &cliFixture{binary: filepath.Join(t.TempDir(), "cdp-q-driver.exe"), state: filepath.Join(t.TempDir(), "session.json")}
-	command := exec.CommandContext(t.Context(), "go", "build", "-o", f.binary, "github.com/snowmerak/q/v2/cmd/cdp-q-driver")
+	command := exec.CommandContext(t.Context(), "go", "build", "-o", f.binary, "github.com/snowmerak/q/v3/cmd/cdp-q-driver")
 	hideWindow(command)
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("build CLI: %v\n%s", err, output)

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	qdriver "github.com/snowmerak/q/v2/pkg/cdp"
+	qdriver "github.com/snowmerak/q/v3/pkg/cdp"
 )
 
 func (s *service) arm(ctx context.Context, p *managedPage, kind qdriver.EventKind) (any, error) {

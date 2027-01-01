@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	llmprovider "github.com/snowmerak/q/v2/pkg/llm"
+	llmprovider "github.com/snowmerak/q/v3/pkg/llm"
 )
 
 // RPCError is an error response returned by Codex App Server.

@@ -7,13 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/dop251/goja"
-	"github.com/snowmerak/q/v2/pkg/domain"
-	"github.com/snowmerak/q/v2/pkg/storage"
+	"github.com/snowmerak/q/v3/pkg/domain"
+	"github.com/snowmerak/q/v3/pkg/storage"
 )
 
 const (
@@ -22,79 +24,36 @@ const (
 	maxLoomReadBytes            = 1 << 20
 	defaultMaxArtifactBytes     = 64 << 20
 	defaultMaxStoreBytes        = 256 << 20
-	defaultGCTriggerRatio       = 0.80
-	defaultGCTargetRatio        = 0.60
-	defaultGCGracePeriod        = 1 * time.Hour
-	defaultGCInterval           = 15 * time.Minute
-	transientReadLeaseTTL       = 2 * time.Minute
 	loomEvalTimeout             = 2 * time.Second
 	loomEvalMaxOutputBytes      = 64 << 10
 )
 
 type LoomStore struct {
-	rdb             storage.RDBStore
+	rdb             storage.ArtifactStore
 	blob            storage.BlobStore
 	inlineThreshold int
 
-	opMu   sync.Mutex
-	leases map[string]transientLease
-	nowFn  func() time.Time
-
-	cfgMu sync.RWMutex
-	opts  LoomOptions
-
-	gcMu     sync.Mutex
-	gcCancel context.CancelFunc
-	gcWG     sync.WaitGroup
+	opMu sync.Mutex
+	opts LoomOptions
 }
 
-// NewLoomStore constructs a LoomStore with the given single-artifact cap and default store/GC options.
-func NewLoomStore(rdb storage.RDBStore, blob storage.BlobStore, maxArtifactBytes int64) *LoomStore {
-	if maxArtifactBytes <= 0 {
-		maxArtifactBytes = defaultMaxArtifactBytes
-	}
-	maxStore := int64(defaultMaxStoreBytes)
-	if maxArtifactBytes > maxStore {
-		maxStore = maxArtifactBytes
-	}
-	return NewLoomStoreWithOptions(rdb, blob, LoomOptions{
-		MaxArtifactBytes: maxArtifactBytes,
-		MaxStoreBytes:    maxStore,
-		AutoGC:           true,
-		GCTriggerRatio:   defaultGCTriggerRatio,
-		GCTargetRatio:    defaultGCTargetRatio,
-		GCGracePeriod:    defaultGCGracePeriod,
-	})
+type LoomOptions struct {
+	MaxArtifactBytes int64
+	MaxStoreBytes    int64
 }
 
-// NewLoomStoreWithOptions constructs a LoomStore configured with explicit limits and GC settings.
-func NewLoomStoreWithOptions(rdb storage.RDBStore, blob storage.BlobStore, opts LoomOptions) *LoomStore {
-	return &LoomStore{
-		rdb:             rdb,
-		blob:            blob,
-		inlineThreshold: defaultInlineThresholdBytes,
-		leases:          make(map[string]transientLease),
-		nowFn:           func() time.Time { return time.Now().UTC() },
-		opts:            normalizeLoomOptions(opts),
-	}
+func NewLoomStore(rdb storage.ArtifactStore, blob storage.BlobStore, maxArtifactBytes int64) *LoomStore {
+	return NewLoomStoreWithOptions(rdb, blob, LoomOptions{MaxArtifactBytes: maxArtifactBytes})
 }
 
-// Configure updates store limits and GC behavior dynamically for hot-reload.
-func (l *LoomStore) Configure(opts LoomOptions) {
-	if l == nil {
-		return
+func NewLoomStoreWithOptions(rdb storage.ArtifactStore, blob storage.BlobStore, opts LoomOptions) *LoomStore {
+	if opts.MaxArtifactBytes <= 0 {
+		opts.MaxArtifactBytes = defaultMaxArtifactBytes
 	}
-	normalized := normalizeLoomOptions(opts)
-	l.cfgMu.Lock()
-	l.opts = normalized
-	l.cfgMu.Unlock()
-}
-
-func (l *LoomStore) currentOptions() LoomOptions {
-	l.cfgMu.RLock()
-	opts := l.opts
-	l.cfgMu.RUnlock()
-	return opts
+	if opts.MaxStoreBytes <= 0 {
+		opts.MaxStoreBytes = max(defaultMaxStoreBytes, opts.MaxArtifactBytes)
+	}
+	return &LoomStore{rdb: rdb, blob: blob, inlineThreshold: defaultInlineThresholdBytes, opts: opts}
 }
 
 func (l *LoomStore) Put(ctx context.Context, content, mediaType string, meta map[string]any) (domain.Artifact, error) {
@@ -105,29 +64,16 @@ func (l *LoomStore) Put(ctx context.Context, content, mediaType string, meta map
 	l.opMu.Lock()
 	defer l.opMu.Unlock()
 
-	opts := l.currentOptions()
+	opts := l.opts
 	incoming := int64(len(content))
 	if incoming > opts.MaxArtifactBytes {
 		return domain.Artifact{}, fmt.Errorf("loom: content size %d exceeds max %d", incoming, opts.MaxArtifactBytes)
 	}
 
 	if opts.MaxStoreBytes > 0 {
-		artifacts, err := l.rdb.Artifacts().ListByKind(ctx, domain.ArtifactKindLoom)
+		currentBytes, err := l.rdb.TotalBytes(ctx)
 		if err != nil {
 			return domain.Artifact{}, err
-		}
-		stats := summarizeLoomArtifacts(artifacts, opts.MaxStoreBytes)
-		currentBytes := stats.Bytes
-		triggerBytes := int64(float64(opts.MaxStoreBytes) * opts.GCTriggerRatio)
-		if opts.AutoGC && currentBytes+incoming > triggerBytes {
-			targetBytes := int64(float64(opts.MaxStoreBytes) * opts.GCTargetRatio)
-			gcRes, err := l.collectLocked(ctx, opts, LoomGCOptions{
-				TargetBytes: targetBytes,
-			})
-			if err != nil {
-				return domain.Artifact{}, fmt.Errorf("loom: auto-gc failed: %w", err)
-			}
-			currentBytes = gcRes.After.Bytes
 		}
 		if currentBytes+incoming > opts.MaxStoreBytes {
 			return domain.Artifact{}, fmt.Errorf("loom: store size %d + %d exceeds max_store_bytes %d", currentBytes, incoming, opts.MaxStoreBytes)
@@ -144,7 +90,7 @@ func (l *LoomStore) Put(ctx context.Context, content, mediaType string, meta map
 		return domain.Artifact{}, err
 	}
 	metaBytes, _ := json.Marshal(meta)
-	now := l.nowFn().UTC().UnixMilli()
+	now := time.Now().UTC().UnixMilli()
 	art := domain.Artifact{
 		ID:             id,
 		Kind:           domain.ArtifactKindLoom,
@@ -156,7 +102,7 @@ func (l *LoomStore) Put(ctx context.Context, content, mediaType string, meta map
 		CreatedAt:      now,
 		LastAccessedAt: now,
 	}
-	if err := l.rdb.Artifacts().Create(ctx, art); err != nil {
+	if err := l.rdb.Create(ctx, art); err != nil {
 		_ = l.blob.Delete(ctx, blobKey)
 		return domain.Artifact{}, err
 	}
@@ -189,10 +135,8 @@ func NormalizeLoomID(ref string) string {
 
 func (l *LoomStore) ReadAll(ctx context.Context, ref string) (domain.Artifact, []byte, error) {
 	id := NormalizeLoomID(ref)
-	lease := l.AcquireLease(transientReadLeaseTTL, id)
-	defer lease.Release()
 
-	art, err := l.rdb.Artifacts().Get(ctx, id)
+	art, err := l.rdb.Get(ctx, id)
 	if err != nil {
 		return domain.Artifact{}, nil, err
 	}
@@ -201,20 +145,21 @@ func (l *LoomStore) ReadAll(ctx context.Context, ref string) (domain.Artifact, [
 		return domain.Artifact{}, nil, err
 	}
 	defer rc.Close()
-	data, err := io.ReadAll(io.LimitReader(rc, maxLoomReadBytes*8))
+	data, err := io.ReadAll(io.LimitReader(rc, maxLoomReadBytes*8+1))
 	if err != nil {
 		return domain.Artifact{}, nil, err
 	}
-	_ = l.rdb.Artifacts().Touch(ctx, art.ID, l.nowFn().UTC().UnixMilli())
+	if len(data) > maxLoomReadBytes*8 {
+		return domain.Artifact{}, nil, errors.New("loom_eval input exceeds 8 MiB; use loom_read with offset and limit")
+	}
+	_ = l.rdb.Touch(ctx, art.ID, time.Now().UTC().UnixMilli())
 	return art, data, nil
 }
 
 func (l *LoomStore) ReadRange(ctx context.Context, ref string, offset, limit int64) (domain.Artifact, string, bool, error) {
 	id := NormalizeLoomID(ref)
-	lease := l.AcquireLease(transientReadLeaseTTL, id)
-	defer lease.Release()
 
-	art, err := l.rdb.Artifacts().Get(ctx, id)
+	art, err := l.rdb.Get(ctx, id)
 	if err != nil {
 		return domain.Artifact{}, "", false, err
 	}
@@ -246,7 +191,7 @@ func (l *LoomStore) ReadRange(ctx context.Context, ref string, offset, limit int
 	if truncated {
 		buf = buf[:limit]
 	}
-	_ = l.rdb.Artifacts().Touch(ctx, art.ID, l.nowFn().UTC().UnixMilli())
+	_ = l.rdb.Touch(ctx, art.ID, time.Now().UTC().UnixMilli())
 	return art, string(buf), truncated, nil
 }
 
@@ -409,4 +354,26 @@ func evalLoomJS(ctx context.Context, content, script string, timeout time.Durati
 		return val.String(), nil
 	}
 	return string(b), nil
+}
+
+var loomRefPattern = regexp.MustCompile(`(?i)loom://([0-9a-f]{32})`)
+
+// ExtractLoomRefs returns sorted, deduplicated 32-hex artifact IDs referenced via loom:// URIs.
+func ExtractLoomRefs(values ...string) []string {
+	seen := make(map[string]struct{})
+	for _, value := range values {
+		for _, match := range loomRefPattern.FindAllStringSubmatch(value, -1) {
+			if len(match) < 2 {
+				continue
+			}
+			id := strings.ToLower(match[1])
+			seen[id] = struct{}{}
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for id := range seen {
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	return out
 }

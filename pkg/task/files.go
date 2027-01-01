@@ -10,13 +10,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 
-	"github.com/snowmerak/q/v2/internal/fsutil"
-	"github.com/snowmerak/q/v2/pkg/domain"
+	"github.com/snowmerak/q/v3/internal/fsutil"
+	"github.com/snowmerak/q/v3/pkg/domain"
 )
 
 const lineAnchorAlphabet = "ZPMQVRWSNKTXJBYH"
@@ -166,21 +165,7 @@ func (g *pathGuard) isProtectedInternal(target string) bool {
 		return false
 	}
 	rel, err := filepath.Rel(g.dataDir, target)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return false
-	}
-	norm := filepath.ToSlash(rel)
-	top, _, _ := strings.Cut(norm, "/")
-	if runtime.GOOS == "windows" {
-		top = strings.ToLower(top)
-	}
-	switch {
-	case top == "index" || top == "blobs" || top == "chatgpt" || top == "browser" || top == "work-sessions" || top == "instance.lock" || top == "config.json":
-		return true
-	case strings.HasPrefix(top, "q.sqlite"):
-		return true
-	}
-	return false
+	return err == nil && (rel == "." || filepath.IsLocal(rel))
 }
 
 func evalSymlinksWithMissingTail(abs string) (string, error) {

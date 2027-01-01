@@ -9,7 +9,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	llmprovider "github.com/snowmerak/q/v2/pkg/llm"
+	llmprovider "github.com/snowmerak/q/v3/pkg/llm"
 )
 
 func TestListModelsAcceptsFlatCapabilityNames(t *testing.T) {

@@ -1,0 +1,11 @@
+name: q3
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.21.0
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:17333:6333"
+    volumes:
+      - qdrant-data:/qdrant/storage
+volumes:
+  qdrant-data:

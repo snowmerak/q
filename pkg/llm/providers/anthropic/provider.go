@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	llmprovider "github.com/snowmerak/q/v2/pkg/llm"
+	llmprovider "github.com/snowmerak/q/v3/pkg/llm"
 )
 
 const (

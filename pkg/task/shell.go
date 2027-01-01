@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/snowmerak/q/v2/pkg/domain"
+	"github.com/snowmerak/q/v3/pkg/domain"
 )
 
 const (

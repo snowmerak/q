@@ -3,7 +3,6 @@ package domain
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -30,16 +29,4 @@ func HashInput(parts ...string) string {
 		_, _ = h.Write([]byte(part))
 	}
 	return hex.EncodeToString(h.Sum(nil))
-}
-
-// HashBytes computes a lowercase hex SHA-256 digest of data.
-func HashBytes(data []byte) string {
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])
-}
-
-// TrimNonEmpty validates and trims a required string identifier or name.
-func TrimNonEmpty(v string) (string, bool) {
-	trimmed := strings.TrimSpace(v)
-	return trimmed, trimmed != ""
 }

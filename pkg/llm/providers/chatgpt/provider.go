@@ -10,8 +10,8 @@ import (
 	"sort"
 	"strings"
 
-	llmprovider "github.com/snowmerak/q/v2/pkg/llm"
-	"github.com/snowmerak/q/v2/pkg/llm/providers/openai"
+	llmprovider "github.com/snowmerak/q/v3/pkg/llm"
+	"github.com/snowmerak/q/v3/pkg/llm/providers/openai"
 )
 
 func (p *Provider) transport(ctx context.Context) (*openai.Provider, error) {

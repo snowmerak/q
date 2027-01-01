@@ -10,8 +10,8 @@ import (
 	"strings"
 
 	sdk "github.com/snowmerak/decisions"
-	llmprovider "github.com/snowmerak/q/v2/pkg/llm"
-	"github.com/snowmerak/q/v2/pkg/llm/decisions"
+	llmprovider "github.com/snowmerak/q/v3/pkg/llm"
+	"github.com/snowmerak/q/v3/pkg/llm/decisions"
 )
 
 // The dedicated catalog includes protocol metadata and the configured default.

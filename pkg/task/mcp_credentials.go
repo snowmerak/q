@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/snowmerak/q/v2/pkg/app/config"
+	"github.com/snowmerak/q/v3/pkg/app/config"
 	"github.com/zalando/go-keyring"
 )
 

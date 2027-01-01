@@ -13,14 +13,14 @@ import (
 	"sync"
 	"time"
 
-	llmprovider "github.com/snowmerak/q/v2/pkg/llm"
-	"github.com/snowmerak/q/v2/pkg/llm/decisions"
-	"github.com/snowmerak/q/v2/pkg/llm/providers/acp"
-	"github.com/snowmerak/q/v2/pkg/llm/providers/anthropic"
-	"github.com/snowmerak/q/v2/pkg/llm/providers/chatgpt"
-	"github.com/snowmerak/q/v2/pkg/llm/providers/codex"
-	"github.com/snowmerak/q/v2/pkg/llm/providers/gemini"
-	"github.com/snowmerak/q/v2/pkg/llm/providers/openai"
+	llmprovider "github.com/snowmerak/q/v3/pkg/llm"
+	"github.com/snowmerak/q/v3/pkg/llm/decisions"
+	"github.com/snowmerak/q/v3/pkg/llm/providers/acp"
+	"github.com/snowmerak/q/v3/pkg/llm/providers/anthropic"
+	"github.com/snowmerak/q/v3/pkg/llm/providers/chatgpt"
+	"github.com/snowmerak/q/v3/pkg/llm/providers/codex"
+	"github.com/snowmerak/q/v3/pkg/llm/providers/gemini"
+	"github.com/snowmerak/q/v3/pkg/llm/providers/openai"
 )
 
 var defaultRequestHeaders = []string{
@@ -438,6 +438,11 @@ func (g *Gateway) Models(ctx context.Context) ([]llmprovider.Model, error) {
 		models = append(models, groupModel(id))
 	}
 	return models, nil
+}
+
+// DecisionModels returns the same filtered catalog as /v1/decisions/models.
+func (g *Gateway) DecisionModels() []decisions.ModelInfo {
+	return g.decisions.ListModels()
 }
 
 // RefreshModels forces an immediate model discovery pass and returns the

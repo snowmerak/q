@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/snowmerak/q/v2/pkg/llm/gateway"
+	"github.com/snowmerak/q/v3/pkg/llm/gateway"
 )
 
 func main() {

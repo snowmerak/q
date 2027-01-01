@@ -1,0 +1,221 @@
+package q3ui
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/snowmerak/q/v3/internal/q3"
+	llm "github.com/snowmerak/q/v3/pkg/llm"
+)
+
+type replies []llm.Message
+
+type modelRecorder struct {
+	models []string
+}
+
+func (m *modelRecorder) Chat(_ context.Context, req llm.ChatRequest) (*llm.ChatResponse, error) {
+	m.models = append(m.models, req.Model)
+	return &llm.ChatResponse{Choices: []llm.Choice{{Message: llm.Message{Role: llm.RoleAssistant, Content: "[]"}}}}, nil
+}
+
+func TestAgentModels(t *testing.T) {
+	s := fixture(t, nil)
+	recorder := &modelRecorder{}
+	s.client = recorder
+	s.cfg.LLM.Roles.MemoryModel = "global/review"
+	a := run(t, s, request{Action: "create", Text: "A"}).(data)["Agent"].(string)
+	b := run(t, s, request{Action: "create", Text: "B"}).(data)["Agent"].(string)
+	models := q3.AgentModels{Chat: "studio/org/chat", Review: "group:reflect", Decisions: "judge-alias"}
+	run(t, s, request{Action: "agentModels", Agent: a, AgentModels: &models})
+	run(t, s, request{Action: "rename", Agent: a, Text: "renamed"})
+	if _, err := s.handle(t.Context(), request{Action: "agentModels", Agent: a, AgentModels: &q3.AgentModels{Chat: "bad\nid"}}); err == nil {
+		t.Fatal("accepted invalid models")
+	}
+	v := run(t, s, request{Action: "view", Agent: b}).(view)
+	if v.Agents[0].Models != models || v.Agents[1].Models != (q3.AgentModels{}) || v.Model != "test/chat" {
+		t.Fatal(v.Agents, v.Model)
+	}
+	check := func(id, action, override, want string) {
+		t.Helper()
+		recorder.models = nil
+		run(t, s, request{Action: action, Agent: id, Text: "hello", Model: override})
+		until(t, s, func(st status) bool { return !st.Busy })
+		if len(recorder.models) != 1 || recorder.models[0] != want {
+			t.Fatalf("%s %s: got %v, want %s", id, action, recorder.models, want)
+		}
+	}
+	check(a, "send", "", models.Chat)
+	check(a, "idle", "", models.Review)
+	check(b, "send", "", "test/chat")
+	check(b, "learn", "", "global/review")
+	check(a, "send", "temp/chat", "temp/chat")
+	check(a, "learn", "", models.Review)
+	s.cfg.LLM.Roles.MemoryModel = ""
+	run(t, s, request{Action: "agentModels", Agent: a, AgentModels: &q3.AgentModels{Chat: models.Chat}})
+	check(a, "send", "", models.Chat)
+	check(a, "idle", "", models.Chat)
+	s.cfg.LLM.Roles.ChatModel = "new/global"
+	run(t, s, request{Action: "agentModels", Agent: a, AgentModels: &q3.AgentModels{}})
+	check(a, "send", "", "new/global")
+}
+
+func (r *replies) Chat(ctx context.Context, _ llm.ChatRequest) (*llm.ChatResponse, error) {
+	if len(*r) == 0 {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	m := (*r)[0]
+	*r = (*r)[1:]
+	return &llm.ChatResponse{Choices: []llm.Choice{{Message: m}}}, nil
+}
+
+func call(name, args string) llm.Message {
+	return llm.Message{ToolCalls: []llm.ToolCall{{ID: name, Type: llm.ToolTypeFunction, Function: llm.FunctionCall{Name: name, Arguments: args}}}}
+}
+
+func fixture(t *testing.T, messages replies) *Server {
+	t.Helper()
+	t.Setenv("Q3_SEARCH_DRIVER", "")
+	t.Setenv("Q3_SEARCH_URL", "")
+	dir := t.TempDir()
+	state, err := q3.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	t.Cleanup(cancel)
+	s := &Server{dir: dir, ctx: ctx, host: "127.0.0.1:8741", key: "test-key", state: state, client: &messages}
+	s.cfg.LLM.Roles.ChatModel = "test/chat"
+	return s
+}
+
+func run(t *testing.T, s *Server, r request) any {
+	t.Helper()
+	v, err := s.handle(t.Context(), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func until(t *testing.T, s *Server, want func(status) bool) status {
+	t.Helper()
+	for {
+		got := run(t, s, request{Action: "status"}).(status)
+		if got.Error != "" || s.ctx.Err() != nil {
+			t.Fatalf("failed waiting for operation: %+v", got)
+		}
+		if want(got) {
+			return got
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestPrivateServer(t *testing.T) {
+	s := fixture(t, nil)
+	h := s.handler(http.NotFoundHandler())
+	for _, bad := range []string{"host", "origin", "key", "method", ""} {
+		r := httptest.NewRequest(http.MethodPost, "http://"+s.host+"/api", strings.NewReader(`{"Action":"view"}`))
+		r.Header.Set("Origin", "http://"+s.host)
+		r.Header.Set("Authorization", "Bearer "+s.key)
+		want := http.StatusForbidden
+		switch bad {
+		case "host":
+			r.Host = "elsewhere"
+		case "origin":
+			r.Header.Set("Origin", "http://elsewhere")
+		case "key":
+			r.Header.Del("Authorization")
+		case "method":
+			r.Method = http.MethodGet
+		default:
+			want = http.StatusOK
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want || strings.Contains(w.Body.String(), s.key) {
+			t.Fatal(bad, w.Code, w.Body)
+		}
+	}
+}
+
+func TestScopedConversationAndConsent(t *testing.T) {
+	for _, approved := range []bool{false, true} {
+		s := fixture(t, replies{
+			call("task_start", `{"objective":"test"}`), call("ask_to_user", `{"question":"which?"}`),
+			call("write_file", `{"path":"example.txt","content":"hello"}`),
+			call("task_complete", `{"outcome":"succeeded","summary":"internal","reply":"끝"}`),
+		})
+		project := t.TempDir()
+		a := run(t, s, request{Action: "create", Text: "개발"}).(data)["Agent"].(string)
+		b := run(t, s, request{Action: "create", Text: "연구"}).(data)["Agent"].(string)
+		run(t, s, request{Action: "rename", Agent: a, Text: "테스트"})
+		if _, err := s.handle(t.Context(), request{Action: "send", Agent: a, Text: "secret", Project: s.dir}); err == nil {
+			t.Fatal("allowed data folder")
+		}
+		sent := run(t, s, request{Action: "send", Agent: a, Project: project, Text: "시작"}).(status)
+		promptReady := func(st status) bool { return st.Prompt != nil }
+		ask := until(t, s, promptReady).Prompt
+		if ask.Question != "which?" || ask.Tool != "" {
+			t.Fatal(ask)
+		}
+		run(t, s, request{Action: "answer", Agent: a, ID: ask.ID, Text: "y"})
+		consent := until(t, s, promptReady).Prompt
+		if consent.Tool != "write_file" || !strings.Contains(consent.Arguments, "example.txt") {
+			t.Fatal(consent)
+		}
+		if _, err := s.handle(t.Context(), request{Action: "answer", Agent: b, ID: consent.ID, Approved: true}); err == nil {
+			t.Fatal("accepted cross-agent approval")
+		}
+		if _, err := s.handle(t.Context(), request{Action: "answer", Agent: a, ID: ask.ID, Approved: true}); err == nil {
+			t.Fatal("accepted stale approval")
+		}
+		run(t, s, request{Action: "answer", Agent: a, ID: consent.ID, Text: "y", Approved: approved})
+		until(t, s, func(st status) bool { return !st.Busy })
+		contents, err := os.ReadFile(filepath.Join(project, "example.txt"))
+		if approved && string(contents) != "hello" || !approved && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(approved, err, string(contents))
+		}
+		v := run(t, s, request{Action: "view", Agent: a, Session: sent.Session}).(view)
+		if v.Pending || len(v.Messages) != 2 || v.Messages[1].Text != "끝" || v.Agents[0].Alias != "테스트" {
+			t.Fatalf("%+v", v)
+		}
+		steps := v.Messages[1].Steps
+		if len(steps) != 2 || steps[0].Tool != "ask_to_user" || steps[1].Tool != "write_file" || (steps[1].State == "done") != approved {
+			t.Fatalf("%+v", v)
+		}
+		other := run(t, s, request{Action: "view", Agent: b, Session: sent.Session}).(view)
+		if len(other.Messages)+len(other.Sessions) != 0 {
+			t.Fatal("cross-agent session")
+		}
+	}
+}
+
+func TestStopAndResume(t *testing.T) {
+	s := fixture(t, replies{call("ask_to_user", `{"question":"test"}`), {Content: "완료"}})
+	id := run(t, s, request{Action: "create", Text: "개발"}).(data)["Agent"].(string)
+	op := run(t, s, request{Action: "send", Agent: id, Text: "질문"}).(status)
+	until(t, s, func(st status) bool { return st.Prompt != nil })
+	run(t, s, request{Action: "stop", Agent: id, ID: op.ID})
+	done := func(st status) bool { return !st.Busy }
+	until(t, s, done)
+	r := request{Action: "view", Agent: id, Session: op.Session}
+	if !run(t, s, r).(view).Pending {
+		t.Fatal("lost interrupted turn")
+	}
+	run(t, s, request{Action: "resume", Agent: id, Session: op.Session})
+	until(t, s, done)
+	v := run(t, s, r).(view)
+	if v.Pending || len(v.Messages) != 2 || v.Messages[1].Text != "완료" {
+		t.Fatal(v.Messages)
+	}
+}

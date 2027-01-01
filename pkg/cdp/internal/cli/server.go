@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	qdriver "github.com/snowmerak/q/v2/pkg/cdp"
+	qdriver "github.com/snowmerak/q/v3/pkg/cdp"
 )
 
 func randomID(bytes int) (string, error) {

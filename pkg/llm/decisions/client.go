@@ -1,4 +1,4 @@
-// Package decisions wraps github.com/snowmerak/decisions with Q v2's
+// Package decisions wraps github.com/snowmerak/decisions with Q3's
 // multi-provider configuration, model discovery, and environment-backed auth.
 package decisions
 

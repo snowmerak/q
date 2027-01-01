@@ -1,0 +1,315 @@
+// Package q3ui serves the Q3 application on a private loopback listener.
+package q3ui
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/snowmerak/q/v3/internal/fsutil"
+	"github.com/snowmerak/q/v3/internal/q3"
+	"github.com/snowmerak/q/v3/pkg/app/config"
+	"github.com/snowmerak/q/v3/pkg/task"
+	q3web "github.com/snowmerak/q/v3/web/q3"
+)
+
+type Picker func(directory bool) (string, error)
+
+type Server struct {
+	ctx            context.Context
+	cancel         context.CancelFunc
+	lock           *fsutil.InstanceLock
+	dir, host, key string
+	http           *http.Server
+	stopped        chan error
+	picker         Picker
+	cfg            config.Config
+	// Only the worker accesses these services. Gateway initialization is lazy
+	// so creating an agent doesn't require a reachable model provider.
+	client                   q3.ChatClient
+	providers                *providers
+	inference                *http.Server
+	watcher                  *config.Watcher
+	revision                 uint64
+	listenError, configError string
+	pendingReload            bool
+	retired                  sync.WaitGroup
+	library                  *q3.Library
+	mcp                      *task.MCPManager
+	mcpReady                 chan struct{}
+	mcpScope, mcpError       string
+	commands                 *task.CommandManager
+
+	mu     sync.Mutex
+	state  *q3.State // last committed state, read-only during an operation
+	active *operation
+	status status
+}
+
+func Open(parent context.Context, dir string, pick Picker) (*Server, error) {
+	assets, err := q3web.Assets()
+	if err != nil {
+		return nil, err
+	}
+	if dir == "" {
+		dir = os.Getenv("Q3_DATA_DIR")
+	}
+	if dir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, err
+		}
+		dir = filepath.Join(home, ".q3")
+	}
+	if err = os.MkdirAll(dir, 0700); err != nil {
+		return nil, err
+	}
+	dir, err = q3.Project(dir)
+	if err != nil {
+		return nil, err
+	}
+	lock, err := fsutil.AcquireInstanceLock(filepath.Join(dir, "q3.lock"))
+	if err != nil {
+		return nil, fmt.Errorf("Q3 데이터 폴더를 열 수 없습니다. 다른 Q3 창이나 CLI를 확인하세요. %w", err)
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			_ = lock.Release()
+		}
+	}()
+	cfg, err := q3.LoadConfig(dir)
+	if err != nil {
+		return nil, err
+	}
+	state, err := q3.Load(dir)
+	if err != nil {
+		return nil, err
+	}
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithCancel(parent)
+	s := &Server{ctx: ctx, cancel: cancel, lock: lock, dir: dir, cfg: cfg, state: state, picker: pick, host: listener.Addr().String(), key: uuid.NewString(), stopped: make(chan error, 1)}
+	s.commands = task.NewCommandManager(2 * time.Minute)
+	s.http = &http.Server{Handler: s.handler(http.FileServerFS(assets)), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: time.Minute}
+	if err = s.startConfig(); err != nil {
+		_ = listener.Close()
+		s.Close()
+		ok = true
+		return nil, err
+	}
+	ok = true
+	go func() { s.stopped <- s.http.Serve(listener) }()
+	go func() { <-ctx.Done(); _ = s.http.Close() }()
+	return s, nil
+}
+
+func (s *Server) URL() string { return "http://" + s.host + "/#" + s.key }
+func (s *Server) Wait() error {
+	err := <-s.stopped
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
+}
+func (s *Server) Close() {
+	s.cancel()
+	if s.watcher != nil {
+		_ = s.watcher.Close()
+	}
+	_ = s.http.Close()
+	s.mu.Lock()
+	active := s.active
+	if s.inference != nil {
+		_ = s.inference.Close()
+		s.inference = nil
+	}
+	s.mu.Unlock()
+	if active != nil {
+		<-active.done
+	}
+	s.commands.Close()
+	s.providers.close()
+	s.retired.Wait()
+	s.mcp.Close()
+	s.library.Close()
+	_ = s.lock.Release()
+}
+
+type request struct {
+	Revision                                               uint64
+	AgentModels                                            *q3.AgentModels
+	Settings                                               *settings
+	Action, Agent, Session, Project, Model, Text, ID, Kind string
+	Directory, Approved, Refresh                           bool
+}
+type data = map[string]any
+
+func (s *Server) handler(files http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'")
+		if r.Host != s.host {
+			http.Error(w, "invalid host", http.StatusForbidden)
+			return
+		}
+		if r.URL.Path != "/api" {
+			files.ServeHTTP(w, r)
+			return
+		}
+		if r.Method != "POST" || r.Header.Get("Authorization") != "Bearer "+s.key || r.Header.Get("Origin") != "http://"+s.host {
+			http.Error(w, "접속 주소를 다시 열어 주세요.", http.StatusForbidden)
+			return
+		}
+		var req request
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&req); err != nil {
+			http.Error(w, "invalid request", http.StatusBadRequest)
+			return
+		}
+		result, err := s.handle(r.Context(), req)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(result)
+	})
+}
+
+func (s *Server) handle(ctx context.Context, r request) (any, error) {
+	if r.Action == "catalog" {
+		return s.catalog(ctx, r.Refresh)
+	}
+	if r.Action == "embeddingModels" {
+		s.mu.Lock()
+		cfg := s.cfg.Embeddings
+		s.mu.Unlock()
+		if r.Settings != nil {
+			cfg = r.Settings.Embedding
+		}
+		return standaloneModels(ctx, cfg)
+	}
+	if r.Action == "probe" {
+		s.mu.Lock()
+		c, err := s.candidate(r.Settings)
+		s.mu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+		ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+		defer cancel()
+		name, err := q3.ProbeSearch(ctx, s.dir, c)
+		return data{"Index": name}, err
+	}
+	if r.Action == "pick" && s.picker != nil {
+		path, err := s.picker(r.Directory)
+		return data{"Path": path}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ctx.Err() != nil {
+		return nil, context.Canceled
+	}
+	switch r.Action {
+	case "mcpStatus":
+		return s.mcpStatus(), nil
+	case "mcpAction":
+		return s.mcpActionLocked(r)
+	case "settings":
+		return s.settings(), nil
+	case "revision":
+		return data{"Revision": s.revision, "Error": s.configError, "Listener": s.listenError}, nil
+	case "status":
+		return s.status, nil
+	case "project":
+		path, err := q3.Project(r.Project)
+		if err != nil {
+			return nil, errors.New("열 수 있는 프로젝트 폴더를 선택하세요")
+		}
+		if path == "" || within(s.dir, path) || within(path, s.dir) {
+			return nil, errors.New("프로젝트와 Q3 데이터 폴더는 겹칠 수 없습니다")
+		}
+		return data{"Path": path}, nil
+	case "view":
+		return s.view(r), nil
+	case "stop", "answer":
+		op := s.active
+		if op == nil || r.Agent != s.status.Agent {
+			return nil, errors.New("이미 끝난 작업입니다")
+		}
+		if r.Action == "stop" && r.ID == s.status.ID {
+			op.cancel()
+			return data{}, nil
+		}
+		if r.Action == "answer" && s.status.Prompt != nil && r.ID == s.status.Prompt.ID {
+			op.answer <- r
+			s.status.Prompt = nil
+			return data{}, nil
+		}
+		return nil, errors.New("대기 중인 요청이 바뀌었습니다")
+	}
+	if s.active != nil && s.status.Action == "idle" {
+		op := s.active
+		op.cancel()
+		s.mu.Unlock()
+		select {
+		case <-op.done:
+		case <-ctx.Done():
+		}
+		s.mu.Lock()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+	}
+	if s.active != nil {
+		return nil, errors.New("진행 중인 작업이 있습니다")
+	}
+	if s.ctx.Err() != nil {
+		return nil, context.Canceled
+	}
+	if r.Action == "configure" {
+		return s.saveSettings(r.Settings)
+	}
+	return s.start(r)
+}
+
+func (s *Server) services(ctx context.Context, loop *q3.Loop, needLibrary bool) error {
+	loop.Client = s.client
+	if loop.Client == nil {
+		g, err := s.providers.get(s.ctx, s.cfg)
+		if err != nil {
+			return err
+		}
+		loop.Client = g
+	}
+	if s.client == nil {
+		if m, err := s.providers.gw.Model(ctx, loop.Model); err == nil {
+			loop.ChatWindow = int(m.ContextLength)
+		}
+		if m, err := s.providers.gw.Model(ctx, loop.ReviewModel); err == nil {
+			loop.ReviewWindow = int(m.ContextLength)
+		}
+	}
+	if needLibrary && s.library == nil {
+		lib, err := q3.NewLibrary(ctx, s.dir, s.cfg, io.Discard)
+		if err != nil {
+			s.warn("검색 연결 실패 · " + err.Error())
+		}
+		s.library = lib
+	}
+	loop.Library = s.library
+	return nil
+}

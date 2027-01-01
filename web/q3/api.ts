@@ -1,0 +1,105 @@
+export type Prompt = {
+  ID: string;
+  Tool: string;
+  Question: string;
+  Arguments: string;
+};
+export type Step = { Tool: string; State: string };
+export type Status = {
+  Phase: string;
+  Preview: string;
+  Steps: Step[] | null;
+  ID: string;
+  Agent: string;
+  Session: string;
+  Action: string;
+  Text: string;
+  Error: string;
+  Warning: string;
+  Busy: boolean;
+  Prompt: Prompt | null;
+};
+export type Message = { Role: string; Text: string; Steps?: Step[] };
+export type Thread = {
+  ID: string;
+  Title: string;
+  Project: string;
+  Pending: boolean;
+};
+export type AgentModels = { Chat: string; Review: string; Decisions: string };
+export type AgentLabel = { ID: string; Alias: string; Models: AgentModels };
+export type View = {
+  Revision: number;
+  IdleSeconds: number;
+  Agents: AgentLabel[] | null;
+  Agent: string;
+  Sessions: Thread[] | null;
+  Recall: { ID: string; Source: string; Text: string }[] | null;
+  Messages: Message[] | null;
+  Status: Status;
+  Native: boolean;
+  Model: string;
+  Models: string[];
+  Profile: Record<string, string>;
+  Compacted: number;
+  Traits:
+    | {
+        ID: string;
+        Kind: string;
+        Project: boolean;
+        Text: string;
+        Evidence: string[] | null;
+      }[]
+    | null;
+  Reviews: number;
+  Skills: number;
+  Knowledge: number;
+  LastReview: string;
+  CanLearn: boolean;
+  Project: string;
+  Objective: string;
+  Executing: string;
+  Pending: boolean;
+  MemoryModel: string;
+  Decisions: string;
+  Search: string;
+  Embedding: string;
+};
+export type Selection = { Agent: string; Session: string; Project: string };
+export type Panel =
+  | "agents"
+  | "project"
+  | "memory"
+  | "settings"
+  | "model"
+  | "documents"
+  | "";
+export const blank: Selection = { Agent: "", Session: "", Project: "" };
+const key = location.hash.slice(1) || sessionStorage.getItem("q3-key") || "";
+if (location.hash) {
+  sessionStorage.setItem("q3-key", key);
+  history.replaceState(null, "", location.pathname);
+}
+export async function api<T>(Action: string, params: object = {}): Promise<T> {
+  const r = await fetch("/api", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: "Bearer " + key,
+    },
+    body: JSON.stringify({ Action, ...params }),
+  });
+  if (!r.ok) throw new Error((await r.text()).trim());
+  return r.json();
+}
+export function name(path: string) {
+  return path.split(/[\\/]/).filter(Boolean).pop() || path;
+}
+export function errorMessage(err: unknown) {
+  const message = err instanceof Error ? err.message : String(err);
+  if (message.includes("unique, nonempty alias"))
+    return "쓸 수 없는 별칭이거나 이미 사용 중입니다.";
+  if (message.includes("Failed to fetch"))
+    return "Q3에 연결할 수 없습니다. 실행 중인지 확인해 주세요.";
+  return message;
+}

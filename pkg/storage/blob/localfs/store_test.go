@@ -4,9 +4,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/snowmerak/q/v2/pkg/storage"
-	"github.com/snowmerak/q/v2/pkg/storage/blob/localfs"
-	"github.com/snowmerak/q/v2/pkg/storage/contracttest"
+	"github.com/snowmerak/q/v3/pkg/storage"
+	"github.com/snowmerak/q/v3/pkg/storage/blob/localfs"
+	"github.com/snowmerak/q/v3/pkg/storage/contracttest"
 )
 
 func TestLocalFSBlobContract(t *testing.T) {

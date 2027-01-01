@@ -13,7 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	qdriver "github.com/snowmerak/q/v2/pkg/cdp"
+	qdriver "github.com/snowmerak/q/v3/pkg/cdp"
 )
 
 type managedPage struct {

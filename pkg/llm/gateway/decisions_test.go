@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	sdk "github.com/snowmerak/decisions"
-	"github.com/snowmerak/q/v2/pkg/llm/decisions"
+	"github.com/snowmerak/q/v3/pkg/llm/decisions"
 )
 
 func TestDecisionsProtocolBridge(t *testing.T) {

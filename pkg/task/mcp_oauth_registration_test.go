@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
-	"github.com/snowmerak/q/v2/pkg/app/config"
+	"github.com/snowmerak/q/v3/pkg/app/config"
 )
 
 func oauthTestResponse(code int, body string) *http.Response {

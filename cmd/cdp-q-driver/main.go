@@ -7,7 +7,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/snowmerak/q/v2/pkg/cdp/cli"
+	"github.com/snowmerak/q/v3/pkg/cdp/cli"
 )
 
 func main() {

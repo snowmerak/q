@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	qdriver "github.com/snowmerak/q/v2/pkg/cdp"
+	qdriver "github.com/snowmerak/q/v3/pkg/cdp"
 )
 
 func nextEvent(t *testing.T, s *qdriver.Subscription) qdriver.Event {

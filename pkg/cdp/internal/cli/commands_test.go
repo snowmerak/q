@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	qdriver "github.com/snowmerak/q/v2/pkg/cdp"
+	qdriver "github.com/snowmerak/q/v3/pkg/cdp"
 )
 
 func TestCommandValidationBeforeDispatch(t *testing.T) {

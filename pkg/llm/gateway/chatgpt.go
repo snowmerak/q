@@ -9,7 +9,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/snowmerak/q/v2/pkg/llm/providers/chatgpt"
+	"github.com/snowmerak/q/v3/pkg/llm/providers/chatgpt"
 )
 
 // Authentication management is local-only. Q additionally wraps this surface

@@ -8,7 +8,7 @@ import (
 	"maps"
 	"net/http"
 
-	llmprovider "github.com/snowmerak/q/v2/pkg/llm"
+	llmprovider "github.com/snowmerak/q/v3/pkg/llm"
 )
 
 func applyModelBehavior(behaviors map[string]ModelBehavior, externalModel string, req llmprovider.ChatRequest) (llmprovider.ChatRequest, ModelBehavior) {

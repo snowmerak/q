@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	llmprovider "github.com/snowmerak/q/v2/pkg/llm"
+	llmprovider "github.com/snowmerak/q/v3/pkg/llm"
 )
 
 const maxCachedSessions = 64
@@ -37,7 +37,7 @@ var (
 func New(options ...Option) *Provider {
 	p := &Provider{config: config{
 		initTimeout: 15 * time.Second,
-		clientInfo:  implementation{Name: "q", Version: "2.6.0"},
+		clientInfo:  implementation{Name: "q", Version: "3.0.0"},
 	}}
 	for _, option := range options {
 		option(p)

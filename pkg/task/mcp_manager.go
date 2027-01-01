@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/snowmerak/q/v2/pkg/app/config"
+	"github.com/snowmerak/q/v3/pkg/app/config"
 )
 
 type MCPStatus struct {

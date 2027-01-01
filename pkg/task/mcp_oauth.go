@@ -18,7 +18,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
-	"github.com/snowmerak/q/v2/pkg/app/config"
+	"github.com/snowmerak/q/v3/pkg/app/config"
 	"golang.org/x/oauth2"
 )
 

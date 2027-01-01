@@ -11,22 +11,28 @@ tasks:
     cmds:
       - pnpm --dir web typecheck
 
-  web:test:
-    desc: Run Vitest unit tests in web/
+  web:lint:
     cmds:
-      - pnpm --dir web test
+      - pnpm --dir web lint
 
-  web:build:
-    desc: Build web/dist bundle for Go //go:embed
+  web:q3:
+    run: once
+    desc: Build the independent Q3 React UI
     cmds:
-      - pnpm --dir web build
+      - pnpm --dir web build:q3
 
-  build:q:
-    desc: Build unified q server CLI binary (embeds web/dist)
-    deps:
-      - web:build
+  build:q3:
+    desc: Build the Q3 CLI and browser server
+    deps: [web:q3]
     cmds:
-      - go build -o bin/q{{exeExt}} ./cmd/q
+      - go build -o bin/q3{{exeExt}} ./cmd/q3
+
+  build:q3-desktop:
+    desc: Build the Q3 Wails 3 desktop application
+    deps: [web:q3]
+    dir: desktop
+    cmds:
+      - cmd: go build {{if eq OS "windows"}}-ldflags "-H windowsgui" {{end}}-o ../bin/q3-desktop{{exeExt}} ./q3
 
   build:llm-provider:
     desc: Build standalone llm-provider CLI binary
@@ -38,80 +44,23 @@ tasks:
     cmds:
       - go build -o bin/cdp-q-driver{{exeExt}} ./cmd/cdp-q-driver
 
-  build:desktop:
-    desc: Build Wails v3 desktop shell binary (embeds web/dist via pkg/app)
-    deps:
-      - web:build
-    dir: desktop
-    cmds:
-      - cmd: go build {{if eq OS "windows"}}-ldflags "-H windowsgui" {{end}}-o ../bin/q-desktop{{exeExt}} .
-
-  package:windows:
-    desc: Build and package Windows NSIS installer via makensis
-    vars:
-      TARGET_ARCH:
-        sh: go env GOARCH
-    deps:
-      - build:desktop
-    cmds:
-      - mkdir -p bin/nsis
-      - wails3 generate webview2bootstrapper -dir bin/nsis
-      - makensis -DPRODUCT_ARCH={{.TARGET_ARCH}} desktop/packaging/windows-wails.nsi
-
-  package:darwin:
-    desc: Stage macOS .app bundle contents using desktop/packaging/darwin-Info.plist
-    deps:
-      - build:desktop
-    cmds:
-      - mkdir -p bin/Q.app/Contents/MacOS bin/Q.app/Contents/Resources
-      - cp bin/q-desktop bin/Q.app/Contents/MacOS/q-desktop
-      - cp desktop/packaging/darwin-Info.plist bin/Q.app/Contents/Info.plist
-      - cp desktop/packaging/icons.icns bin/Q.app/Contents/Resources/icons.icns
-
-  package:linux:
-    desc: Package Linux DEB and RPM bundles using desktop/packaging/nfpm.yaml
-    deps:
-      - build:desktop
-    dir: desktop/packaging
-    cmds:
-      - nfpm pkg -p deb -f nfpm.yaml -t ../../bin/
-      - nfpm pkg -p rpm -f nfpm.yaml -t ../../bin/
-
   build:all:
-    desc: Build all Q v2 CLI and desktop binaries
-    deps:
-      - build:q
-      - build:llm-provider
-      - build:cdp-q-driver
-      - build:desktop
+    deps: [build:q3, build:q3-desktop, build:llm-provider, build:cdp-q-driver]
 
   test:go:
-    desc: Run Go unit and integration tests
+    deps: [web:q3]
     cmds:
       - go test ./...
 
   test:desktop:
-    desc: Run desktop shell Go tests
-    dir: desktop
+    deps: [web:q3]
     cmds:
-      - go test ./...
+      - go -C desktop test ./...
 
   test:all:
-    desc: Run frontend and Go checks and tests
-    deps:
-      - web:typecheck
-      - web:test
-      - test:desktop
-    cmds:
-      - go vet ./...
-      - go test ./...
+    deps: [web:lint, test:go, test:desktop]
 
   dev:server:
-    desc: Start q v2 server in development mode
+    deps: [build:q3]
     cmds:
-      - go run ./cmd/q serve
-
-  dev:web:
-    desc: Start Vite development server (proxies /api to 127.0.0.1:17070)
-    cmds:
-      - pnpm --dir web dev
+      - ./bin/q3{{exeExt}} serve

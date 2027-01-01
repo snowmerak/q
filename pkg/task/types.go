@@ -1,11 +1,10 @@
-// Package task implements Q v2's 7 built-in tool categories, 3-mode
-// ApprovalGate, Loom large-output artifacts, MCP bridges, and browser control.
+// Package task implements Q3 file, shell, Loom, MCP and browser tools.
 package task
 
 import (
 	"context"
 
-	"github.com/snowmerak/q/v2/pkg/domain"
+	"github.com/snowmerak/q/v3/pkg/domain"
 )
 
 type RiskClass string
@@ -18,32 +17,24 @@ const (
 )
 
 type ToolOutput struct {
-	Content      string
-	IsError      bool
-	ArtifactID   string
-	PauseKind    string // "" | "awaiting_user"
-	UserQuestion *domain.UserQuestion
+	Content    string
+	IsError    bool
+	ArtifactID string
 }
 
 type CallContext struct {
-	RoomID       string
+	SessionID    string
 	TurnID       string
-	ActorID      string
-	ActorName    string
-	UserRequest  string
-	ApprovalMode domain.ApprovalMode
 	AllowedRoots []string
 	WorkDir      string
 	DataDir      string
-	ProgressFn   func(message string)
 }
 
 type ToolSpec struct {
-	Name             string
-	Description      string
-	Source           domain.ToolSource
-	Risk             RiskClass
-	Parameters       map[string]any
-	SkipApprovalGate bool
-	Handler          func(ctx context.Context, call CallContext, argsJSON string) (ToolOutput, error)
+	Name        string
+	Description string
+	Source      domain.ToolSource
+	Risk        RiskClass
+	Parameters  map[string]any
+	Handler     func(ctx context.Context, call CallContext, argsJSON string) (ToolOutput, error)
 }

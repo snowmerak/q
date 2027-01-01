@@ -1,0 +1,179 @@
+package q3ui
+
+import (
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/snowmerak/q/v3/internal/q3"
+	"github.com/snowmerak/q/v3/pkg/app/config"
+	"github.com/snowmerak/q/v3/pkg/llm/decisions"
+	"github.com/snowmerak/q/v3/pkg/llm/gateway"
+)
+
+func freePort(t *testing.T) int {
+	t.Helper()
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	return l.Addr().(*net.TCPAddr).Port
+}
+
+func TestConfigureLive(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer q3-") {
+			t.Error("forwarded client key")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"data":[{"id":"test"}]}`)
+	}))
+	defer upstream.Close()
+	s := fixture(t, nil)
+	s.cfg = config.Default()
+	s.cfg.Q3 = &config.Q3Config{IdleSeconds: 30}
+	s.cfg.LLM.Providers = []gateway.ProviderConfig{{ID: "test", Enabled: true, Type: "openai-compatible", BaseURL: upstream.URL + "/v1", APIKey: "keep-private", Headers: map[string]string{"X-Auth": "private-header"}}}
+	s.cfg.Decisions = decisions.Config{Providers: []decisions.ProviderConfig{{ID: "judge", Protocol: "openai", BaseURL: upstream.URL + "/v1"}}, DefaultModelID: "judge/test"}
+	path := filepath.Join(s.dir, config.FileName)
+	if err := config.Save(path, s.cfg); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	s.cfg, err = q3.LoadConfig(s.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.startConfig(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = s.watcher.Close()
+		s.mu.Lock()
+		if s.inference != nil {
+			_ = s.inference.Close()
+			s.inference = nil
+		}
+		s.mu.Unlock()
+		s.providers.close()
+		s.retired.Wait()
+	}()
+	load := func() settings {
+		b, _ := json.Marshal(run(t, s, request{Action: "settings"}))
+		if strings.Contains(string(b), "private") || strings.Contains(string(b), "api_key_hashes") {
+			t.Fatal("exposed credential")
+		}
+		var v settings
+		if err := json.Unmarshal(b, &v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	save := func(v settings) settings { return run(t, s, request{Action: "configure", Settings: &v}).(settings) }
+	v := load()
+	v.Roles.ChatModel = "test/test"
+	v.Gateway.Enabled = true
+	v.Gateway.Port = freePort(t)
+	v.Generate = true
+	v = save(v)
+	if !v.Running || len(v.Keys) != 1 || v.IssuedKey == "" {
+		t.Fatal("gateway offline")
+	}
+	key := v.IssuedKey
+	check := func(address, path, key string, want int) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+address+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+key)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		body, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != want {
+			t.Fatalf("%s: %d %s", path, resp.StatusCode, body)
+		}
+	}
+	addr := v.Gateway.Address()
+	check(addr, "/v1/models", "other", http.StatusUnauthorized)
+	check(addr, "/v1/models", key, http.StatusOK)
+	check(addr, "/v1/decisions/models", key, http.StatusOK)
+	catalog := run(t, s, request{Action: "catalog"}).(modelCatalog)
+	if len(catalog.Models) == 0 || len(catalog.Judges) == 0 {
+		t.Fatalf("missing models: %+v", catalog)
+	}
+	check(addr, "/v1/providers/test/chatgpt", key, http.StatusNotFound)
+	stored, err := q3.LoadConfig(s.dir)
+	if err != nil || stored.LLM.Providers[0].APIKey != "keep-private" || stored.LLM.Providers[0].Headers["X-Auth"] != "private-header" {
+		t.Fatal("lost provider settings", err)
+	}
+	bytes, _ := os.ReadFile(path)
+	if strings.Contains(string(bytes), key) {
+		t.Fatal("stored raw gateway key")
+	}
+	busy, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = busy.Close() }()
+	next := load()
+	next.Gateway.Port = busy.Addr().(*net.TCPAddr).Port
+	if _, err = s.handle(t.Context(), request{Action: "configure", Settings: &next}); err == nil {
+		t.Fatal("accepted port conflict")
+	}
+	check(addr, "/v1/models", key, http.StatusOK)
+	next = load()
+	next.Remove = next.Keys
+	next.Generate = true
+	v = save(next)
+	check(addr, "/v1/models", key, http.StatusUnauthorized)
+	check(addr, "/v1/models", v.IssuedKey, http.StatusOK)
+	next = load()
+	next.Gateway.Port = freePort(t)
+	v = save(next)
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		t.Fatal("old listener still bound", err)
+	}
+	_ = ln.Close()
+	stored, err = q3.LoadConfig(s.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored.Server.Gateway.Enabled = false
+	stored.Q3.IdleSeconds = 99
+	if err = config.Save(path, stored); err != nil {
+		t.Fatal(err)
+	}
+	for current := load(); current.Running || current.Search.IdleSeconds != 99; current = load() {
+		if s.ctx.Err() != nil {
+			t.Fatal("watcher did not apply edit")
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if _, err = s.handle(t.Context(), request{Action: "configure", Settings: &v}); err == nil {
+		t.Fatal("stale edit overwrote config")
+	}
+	if err = os.WriteFile(path, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for load().ConfigError == "" {
+		if s.ctx.Err() != nil {
+			t.Fatal("missing validation error")
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if load().Search.IdleSeconds != 99 {
+		t.Fatal("invalid config replaced working settings")
+	}
+}

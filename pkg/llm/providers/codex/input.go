@@ -3,7 +3,7 @@ package codex
 import (
 	"fmt"
 
-	llmprovider "github.com/snowmerak/q/v2/pkg/llm"
+	llmprovider "github.com/snowmerak/q/v3/pkg/llm"
 )
 
 // turnInput preserves the order of text and images in a user message.

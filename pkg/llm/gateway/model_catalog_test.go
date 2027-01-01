@@ -7,8 +7,8 @@ import (
 	"reflect"
 	"testing"
 
-	llmprovider "github.com/snowmerak/q/v2/pkg/llm"
-	"github.com/snowmerak/q/v2/pkg/llm/decisions"
+	llmprovider "github.com/snowmerak/q/v3/pkg/llm"
+	"github.com/snowmerak/q/v3/pkg/llm/decisions"
 )
 
 func TestSharedModelCatalog(t *testing.T) {

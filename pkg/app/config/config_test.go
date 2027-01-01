@@ -8,8 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snowmerak/q/v2/pkg/domain"
-	"github.com/snowmerak/q/v2/pkg/llm/gateway"
+	"github.com/snowmerak/q/v3/pkg/llm/gateway"
 )
 
 func TestLoadDefaultWhenMissingAndSaveRoundTrip(t *testing.T) {
@@ -21,7 +20,6 @@ func TestLoadDefaultWhenMissingAndSaveRoundTrip(t *testing.T) {
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("Validate default: %v", err)
 	}
-	cfg.Tools.ApprovalMode = domain.ApprovalRequest
 	cfg.LLM.Providers = []gateway.ProviderConfig{
 		{ID: "local", Type: "openai-compatible", Prefix: "local", Enabled: true, BaseURL: "http://127.0.0.1:11888/v1", APIKey: "inline-secret"},
 	}
@@ -32,9 +30,6 @@ func TestLoadDefaultWhenMissingAndSaveRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load saved: %v", err)
 	}
-	if loaded.Tools.ApprovalMode != domain.ApprovalRequest {
-		t.Fatalf("ApprovalMode = %q, want request", loaded.Tools.ApprovalMode)
-	}
 	redacted := loaded.Redact()
 	if redacted.LLM.Providers[0].APIKey != "" {
 		t.Fatalf("expected redacted APIKey to be empty")
@@ -42,12 +37,12 @@ func TestLoadDefaultWhenMissingAndSaveRoundTrip(t *testing.T) {
 }
 
 func TestGatewayConfig(t *testing.T) {
-	cfg, err := Parse([]byte(`{"version":2}`))
+	cfg, err := Parse([]byte(`{"version":3}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	g := &cfg.Server.Gateway
-	if g.Enabled || g.NoAuth || g.Address() != "127.0.0.1:17072" {
+	if g.Enabled || g.NoAuth || g.Address() != "127.0.0.1:17372" {
 		t.Fatalf("unsafe defaults: %+v", g)
 	}
 	g.Enabled = true
@@ -63,14 +58,13 @@ func TestGatewayConfig(t *testing.T) {
 		t.Fatal("accepted malformed hash")
 	}
 	g.APIKeyHashes = nil
-	cfg.Server.MobileWeb.Enabled = true
-	for _, port := range []int{-1, 65536, 17070, 17071} {
+	for _, port := range []int{-1, 65536} {
 		g.Port = port
 		if cfg.Validate() == nil {
 			t.Errorf("accepted invalid or conflicting port %d", port)
 		}
 	}
-	g.Port = 17072
+	g.Port = 17372
 	g.ListenIP = "invalid"
 	if cfg.Validate() == nil {
 		t.Fatal("accepted invalid gateway IP")
@@ -78,24 +72,9 @@ func TestGatewayConfig(t *testing.T) {
 }
 
 func TestParseRejectsUnknownFields(t *testing.T) {
-	_, err := Parse([]byte(`{"version":2,"unknown_top_level":true}`))
+	_, err := Parse([]byte(`{"version":3,"unknown_top_level":true}`))
 	if err == nil {
 		t.Fatal("expected error for unknown field")
-	}
-}
-
-func TestDiffRestartRequired(t *testing.T) {
-	a := Default()
-	b := Default()
-	b.Tools.ApprovalMode = domain.ApprovalBypass
-	if fields := DiffRestartRequired(a, b); len(fields) != 0 {
-		t.Fatalf("expected no restart fields, got %v", fields)
-	}
-	b.Server.Listen = "127.0.0.1:19090"
-	b.Storage.RDB.Driver = "postgres"
-	fields := DiffRestartRequired(a, b)
-	if len(fields) != 2 {
-		t.Fatalf("expected 2 restart fields, got %v", fields)
 	}
 }
 
@@ -130,13 +109,13 @@ func TestWatcherRetainsPreviousConfigOnInvalidWrite(t *testing.T) {
 	if errored.Load() == 0 {
 		t.Fatal("expected watcher error callback on invalid JSON")
 	}
-	if got := w.Current().Tools.ApprovalMode; got != domain.ApprovalAutoDetection {
-		t.Fatalf("expected previous valid config preserved, got %q", got)
+	if got := w.Current().Server.Gateway.Port; got != 17372 {
+		t.Fatalf("expected previous valid config preserved, got %d", got)
 	}
 
 	// Valid update must apply cleanly.
 	updated := Default()
-	updated.Tools.ApprovalMode = domain.ApprovalBypass
+	updated.Server.Gateway.Port = 18001
 	if err := Save(path, updated); err != nil {
 		t.Fatalf("Save updated: %v", err)
 	}
@@ -144,8 +123,8 @@ func TestWatcherRetainsPreviousConfigOnInvalidWrite(t *testing.T) {
 	for time.Now().Before(deadline) && changed.Load() == 0 {
 		time.Sleep(50 * time.Millisecond)
 	}
-	if changed.Load() == 0 || w.Current().Tools.ApprovalMode != domain.ApprovalBypass {
-		t.Fatalf("expected hot-reload to apply ApprovalBypass, changed=%d current=%q", changed.Load(), w.Current().Tools.ApprovalMode)
+	if changed.Load() == 0 || w.Current().Server.Gateway.Port != 18001 {
+		t.Fatalf("expected hot-reload to apply gateway port, changed=%d current=%d", changed.Load(), w.Current().Server.Gateway.Port)
 	}
 }
 
@@ -187,85 +166,6 @@ func TestValidateEmbeddingsProviderID(t *testing.T) {
 	}
 }
 
-func TestValidateASRConfig(t *testing.T) {
-	def := Default()
-	if def.ASR.TimeoutMS != 240000 || def.ASR.VoiceSendMode != "draft" || def.ASR.VADMode != "rms" || def.ASR.SilenceMS != 1500 || def.ASR.Enabled {
-		t.Fatalf("unexpected default ASR config: %+v", def.ASR)
-	}
-
-	parsed, err := Parse([]byte(`{"version":2,"asr":{"enabled":true,"base_url":"http://192.168.219.119/v1","api_key_env":"TIINY_API_KEY","model":"Qwen/Qwen3-ASR-1.7B","voice_send_mode":"draft","vad_mode":"silero","silence_ms":2200}}`))
-	if err != nil {
-		t.Fatalf("expected valid standalone ASR config, got %v", err)
-	}
-	if parsed.ASR.TimeoutMS != 240000 || parsed.ASR.VoiceSendMode != "draft" || parsed.ASR.VADMode != "silero" || parsed.ASR.SilenceMS != 2200 {
-		t.Fatalf("unexpected parsed ASR defaults: %+v", parsed.ASR)
-	}
-
-	base := Default()
-	base.LLM.Providers = []gateway.ProviderConfig{
-		{ID: "openai", Type: "openai-compatible", Prefix: "openai", Enabled: true, BaseURL: "https://api.openai.com/v1"},
-		{ID: "anthropic", Type: "anthropic", Prefix: "anthropic", Enabled: true, BaseURL: "https://api.anthropic.com"},
-	}
-	base.ASR = ASRConfig{
-		Enabled:    true,
-		ProviderID: "openai",
-		Model:      "whisper-1",
-	}
-	base = base.withDefaults()
-	if err := base.Validate(); err != nil {
-		t.Fatalf("expected valid provider_id ASR config, got %v", err)
-	}
-
-	badMode := base
-	badMode.ASR.VoiceSendMode = "instant"
-	if err := badMode.Validate(); err == nil {
-		t.Fatal("expected error for invalid asr.voice_send_mode")
-	}
-
-	badVAD := base
-	badVAD.ASR.VADMode = "webrtc"
-	if err := badVAD.Validate(); err == nil {
-		t.Fatal("expected error for invalid asr.vad_mode")
-	}
-
-	offVAD := base
-	offVAD.ASR.VADMode = "off"
-	if err := offVAD.Validate(); err != nil {
-		t.Fatalf("expected valid off asr.vad_mode, got %v", err)
-	}
-
-	shortSilence := base
-	shortSilence.ASR.SilenceMS = 100
-	if err := shortSilence.Validate(); err == nil {
-		t.Fatal("expected error for too small asr.silence_ms")
-	}
-
-	longSilence := base
-	longSilence.ASR.SilenceMS = 20000
-	if err := longSilence.Validate(); err == nil {
-		t.Fatal("expected error for too large asr.silence_ms")
-	}
-
-	missingModel := base
-	missingModel.ASR.Model = ""
-	if err := missingModel.Validate(); err == nil {
-		t.Fatal("expected error when enabled asr has empty model")
-	}
-
-	unsupportedType := base
-	unsupportedType.ASR.ProviderID = "anthropic"
-	if err := unsupportedType.Validate(); err == nil {
-		t.Fatal("expected error when asr.provider_id points to anthropic provider")
-	}
-
-	missingEndpoint := base
-	missingEndpoint.ASR.ProviderID = ""
-	missingEndpoint.ASR.BaseURL = ""
-	if err := missingEndpoint.Validate(); err == nil {
-		t.Fatal("expected error when neither asr.provider_id nor base_url is set")
-	}
-}
-
 func TestValidateRoleReasoningEfforts(t *testing.T) {
 	cfg := Default()
 	cfg.LLM.Roles = LLMRolesConfig{
@@ -287,32 +187,6 @@ func TestValidateRoleReasoningEfforts(t *testing.T) {
 		if err := bad.Validate(); err == nil {
 			t.Fatalf("expected surrounding whitespace validation error for %s reasoning_effort", name)
 		}
-	}
-}
-
-func TestParseIgnoresRemovedSubagentAndDelegationFields(t *testing.T) {
-	raw := []byte(`{
-		"version": 2,
-		"llm": {
-			"roles": {
-				"chat_model": "openai/gpt-5",
-				"subagent_model": "openai/gpt-5-mini",
-				"subagent_reasoning_effort": "high"
-			}
-		},
-		"tools": {
-			"max_delegation_depth": 2
-		}
-	}`)
-	cfg, err := Parse(raw)
-	if err != nil {
-		t.Fatalf("expected legacy subagent/delegation fields to load cleanly, got %v", err)
-	}
-	if cfg.LLM.Roles.ChatModel != "openai/gpt-5" {
-		t.Fatalf("unexpected chat_model: %q", cfg.LLM.Roles.ChatModel)
-	}
-	if _, err := Parse([]byte(`{"version":2,"unknown_top_level":true}`)); err == nil {
-		t.Fatal("expected unknown top-level field to remain rejected")
 	}
 }
 
@@ -348,163 +222,22 @@ func TestValidateModelBehaviors(t *testing.T) {
 	}
 }
 
-func TestLoomGCConfigDefaultsValidationAndReload(t *testing.T) {
-	cfg := Default()
-	if cfg.Storage.Blob.LoomGC.Disabled {
-		t.Fatal("expected default LoomGC.Disabled to be false")
+func TestPreviewSettingsRoundTrip(t *testing.T) {
+	cfg, err := Parse([]byte(`{"version":2,"q3":{"idle_seconds":42},"llm":{"roles":{"chat_model":"local/test"}},"server":{"gateway":{"port":17376},"mobile_web":{}},"storage":{"blob":{"loom_max_store_bytes":1073741824},"rdb":{}},"asr":{},"tools":{"approval_mode":"bypass"}}`))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if cfg.Storage.Blob.LoomGC.TriggerRatio != 0.80 || cfg.Storage.Blob.LoomGC.TargetRatio != 0.60 || cfg.Storage.Blob.LoomGC.GraceHours != 1 {
-		t.Fatalf("unexpected default LoomGC: %+v", cfg.Storage.Blob.LoomGC)
+	if cfg.Version != Version || cfg.Q3.IdleSeconds != 42 || cfg.LLM.Roles.ChatModel != "local/test" || cfg.Server.Gateway.Port != 17376 || cfg.Storage.Blob.LoomMaxStoreBytes != 1073741824 {
+		t.Fatal("lost preview settings")
 	}
-
 	path := filepath.Join(t.TempDir(), FileName)
-	cfg.Storage.Blob.LoomGC.Disabled = true
-	cfg.Storage.Blob.LoomGC.TriggerRatio = 0.85
-	cfg.Storage.Blob.LoomGC.TargetRatio = 0.55
-	cfg.Storage.Blob.LoomGC.GraceHours = 6
 	if err := Save(path, cfg); err != nil {
-		t.Fatalf("Save LoomGC config: %v", err)
+		t.Fatal(err)
 	}
-	loaded, err := Load(path)
-	if err != nil {
-		t.Fatalf("Load LoomGC config: %v", err)
+	if _, err := Load(path); err != nil {
+		t.Fatal(err)
 	}
-	if !loaded.Storage.Blob.LoomGC.Disabled || loaded.Storage.Blob.LoomGC.TriggerRatio != 0.85 || loaded.Storage.Blob.LoomGC.TargetRatio != 0.55 || loaded.Storage.Blob.LoomGC.GraceHours != 6 {
-		t.Fatalf("unexpected loaded LoomGC: %+v", loaded.Storage.Blob.LoomGC)
-	}
-
-	cases := []struct {
-		name   string
-		mutate func(*Config)
-	}{
-		{"artifact_gt_store", func(c *Config) {
-			c.Storage.Blob.LoomMaxArtifactBytes = 100
-			c.Storage.Blob.LoomMaxStoreBytes = 50
-		}},
-		{"target_non_positive", func(c *Config) { c.Storage.Blob.LoomGC.TargetRatio = -0.1 }},
-		{"trigger_lte_target", func(c *Config) {
-			c.Storage.Blob.LoomGC.TargetRatio = 0.70
-			c.Storage.Blob.LoomGC.TriggerRatio = 0.70
-		}},
-		{"trigger_gte_one", func(c *Config) { c.Storage.Blob.LoomGC.TriggerRatio = 1.0 }},
-		{"grace_too_low", func(c *Config) { c.Storage.Blob.LoomGC.GraceHours = -1 }},
-		{"grace_too_high", func(c *Config) { c.Storage.Blob.LoomGC.GraceHours = 8761 }},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			c := Default()
-			tc.mutate(&c)
-			if err := c.Validate(); err == nil {
-				t.Fatalf("expected validation error for %s", tc.name)
-			}
-		})
-	}
-
-	prev := Default()
-	next := Default()
-	next.Storage.Blob.MaxUploadBytes = 40 << 20
-	next.Storage.Blob.LoomMaxArtifactBytes = 32 << 20
-	next.Storage.Blob.LoomMaxStoreBytes = 128 << 20
-	next.Storage.Blob.LoomGC.Disabled = true
-	next.Storage.Blob.LoomGC.GraceHours = 4
-	if fields := DiffRestartRequired(prev, next); len(fields) != 0 {
-		t.Fatalf("expected hot-reloadable blob/loom fields not to require restart, got %v", fields)
-	}
-
-	nextDriver := Default()
-	nextDriver.Storage.Blob.Driver = "s3"
-	if fields := DiffRestartRequired(prev, nextDriver); len(fields) != 1 || fields[0] != "storage.blob" {
-		t.Fatalf("expected driver change to require storage.blob restart, got %v", fields)
-	}
-}
-
-func TestMaxToolRoundsConfig(t *testing.T) {
-	cfg := Default()
-	if cfg.Tools.MaxToolRounds != 120 {
-		t.Fatalf("expected default MaxToolRounds=120, got %d", cfg.Tools.MaxToolRounds)
-	}
-	parsed, err := Parse([]byte(`{"version":2,"tools":{"approval_mode":"auto-detection","max_tool_rounds":250}}`))
-	if err != nil {
-		t.Fatalf("Parse valid max_tool_rounds: %v", err)
-	}
-	if parsed.Tools.MaxToolRounds != 250 {
-		t.Fatalf("expected parsed MaxToolRounds=250, got %d", parsed.Tools.MaxToolRounds)
-	}
-	if fields := DiffRestartRequired(cfg, parsed); len(fields) != 0 {
-		t.Fatalf("expected tools.max_tool_rounds hot-reloadable, got restart fields %v", fields)
-	}
-	for _, bad := range []int{-1, 1001} {
-		invalid := Default()
-		invalid.Tools.MaxToolRounds = bad
-		if err := invalid.Validate(); err == nil {
-			t.Fatalf("expected validation error for max_tool_rounds=%d", bad)
-		}
-	}
-}
-
-func TestMobileWebAndStartAtLoginConfig(t *testing.T) {
-	cfg := Default()
-	if cfg.Server.MobileWeb.Enabled {
-		t.Fatal("expected default MobileWeb.Enabled=false")
-	}
-	if cfg.Server.MobileWeb.ListenIP != "0.0.0.0" || cfg.Server.MobileWeb.Port != 17071 {
-		t.Fatalf("unexpected default MobileWeb: %+v", cfg.Server.MobileWeb)
-	}
-	if cfg.Server.EffectiveStartAtLogin() {
-		t.Fatal("expected EffectiveStartAtLogin=false when StartAtLogin is nil and MobileWeb is disabled")
-	}
-
-	cfg.Server.MobileWeb.Enabled = true
-	if !cfg.Server.EffectiveStartAtLogin() {
-		t.Fatal("expected EffectiveStartAtLogin=true when StartAtLogin is nil and MobileWeb is enabled")
-	}
-	disabled := false
-	cfg.Server.StartAtLogin = &disabled
-	if cfg.Server.EffectiveStartAtLogin() {
-		t.Fatal("expected explicit StartAtLogin=false to override MobileWeb.Enabled=true")
-	}
-
-	path := filepath.Join(t.TempDir(), FileName)
-	cfg.Server.MobileWeb = MobileWebConfig{Enabled: true, ListenIP: "127.0.0.1", Port: 18080}
-	if err := Save(path, cfg); err != nil {
-		t.Fatalf("Save mobile web config: %v", err)
-	}
-	loaded, err := Load(path)
-	if err != nil {
-		t.Fatalf("Load mobile web config: %v", err)
-	}
-	if !loaded.Server.MobileWeb.Enabled || loaded.Server.MobileWeb.ListenIP != "127.0.0.1" || loaded.Server.MobileWeb.Port != 18080 {
-		t.Fatalf("unexpected loaded MobileWeb: %+v", loaded.Server.MobileWeb)
-	}
-	if loaded.Server.StartAtLogin == nil || *loaded.Server.StartAtLogin {
-		t.Fatalf("expected loaded StartAtLogin=false, got %v", loaded.Server.StartAtLogin)
-	}
-
-	prev := Default()
-	next := Default()
-	next.Server.MobileWeb = MobileWebConfig{Enabled: true, ListenIP: "0.0.0.0", Port: 19090}
-	enabled := true
-	next.Server.StartAtLogin = &enabled
-	if fields := DiffRestartRequired(prev, next); len(fields) != 0 {
-		t.Fatalf("expected mobile_web and start_at_login to hot-reload without restart, got %v", fields)
-	}
-
-	badIP := Default()
-	badIP.Server.MobileWeb.ListenIP = "not-an-ip"
-	if err := badIP.Validate(); err == nil {
-		t.Fatal("expected invalid listen_ip error")
-	}
-
-	badPort := Default()
-	badPort.Server.MobileWeb.Port = 70000
-	if err := badPort.Validate(); err == nil {
-		t.Fatal("expected invalid port error")
-	}
-
-	conflict := Default()
-	conflict.Server.Listen = "127.0.0.1:17070"
-	conflict.Server.MobileWeb = MobileWebConfig{Enabled: true, ListenIP: "0.0.0.0", Port: 17070}
-	if err := conflict.Validate(); err == nil {
-		t.Fatal("expected conflict error with server.listen")
+	if _, err := Parse([]byte(`{"version":2,"server":{}}`)); err == nil {
+		t.Fatal("accepted unrelated settings")
 	}
 }

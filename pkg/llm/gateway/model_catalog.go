@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"net/http"
 
-	llmprovider "github.com/snowmerak/q/v2/pkg/llm"
-	"github.com/snowmerak/q/v2/pkg/llm/decisions"
+	llmprovider "github.com/snowmerak/q/v3/pkg/llm"
+	"github.com/snowmerak/q/v3/pkg/llm/decisions"
 )
 
 // Combine catalogs only for public discovery. Q's chat model picker continues

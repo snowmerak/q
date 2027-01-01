@@ -7,7 +7,7 @@ import (
 	"io"
 	"net/http"
 
-	llmprovider "github.com/snowmerak/q/v2/pkg/llm"
+	llmprovider "github.com/snowmerak/q/v3/pkg/llm"
 )
 
 func (g *Gateway) handleEmbeddings(writer http.ResponseWriter, request *http.Request) {

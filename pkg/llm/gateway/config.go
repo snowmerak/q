@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	llmprovider "github.com/snowmerak/q/v2/pkg/llm"
-	"github.com/snowmerak/q/v2/pkg/llm/decisions"
+	llmprovider "github.com/snowmerak/q/v3/pkg/llm"
+	"github.com/snowmerak/q/v3/pkg/llm/decisions"
 )
 
 const defaultOpenRouterBaseURL = "https://openrouter.ai/api/v1"
@@ -203,6 +203,9 @@ func expandAny(value any) any {
 		return value
 	}
 }
+
+// Validate checks static provider settings without starting a provider.
+func (p ProviderConfig) Validate() error { return p.validate() }
 
 func (p ProviderConfig) validate() error {
 	if !p.Enabled {

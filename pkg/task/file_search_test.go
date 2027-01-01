@@ -34,7 +34,7 @@ func runFileSearch(t *testing.T, r *Registry, call CallContext, raw string) stri
 func TestSearchFilesTool(t *testing.T) {
 	r := NewRegistry(RegistryDeps{})
 	spec, ok := r.Lookup("search_files")
-	if !ok || spec.Risk != RiskRead || spec.SkipApprovalGate {
+	if !ok || spec.Risk != RiskRead {
 		t.Fatal("expected normal read tool")
 	}
 	call := CallContext{WorkDir: t.TempDir(), DataDir: t.TempDir()}

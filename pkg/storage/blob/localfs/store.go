@@ -12,8 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/snowmerak/q/v2/internal/fsutil"
-	"github.com/snowmerak/q/v2/pkg/storage"
+	"github.com/snowmerak/q/v3/internal/fsutil"
+	"github.com/snowmerak/q/v3/pkg/storage"
 )
 
 type Store struct {

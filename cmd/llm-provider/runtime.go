@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"sync"
 
-	"github.com/snowmerak/q/v2/pkg/llm/gateway"
+	"github.com/snowmerak/q/v3/pkg/llm/gateway"
 )
 
 var errRuntimeClosed = errors.New("gateway runtime is closed")

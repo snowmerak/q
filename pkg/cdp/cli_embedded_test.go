@@ -9,7 +9,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/snowmerak/q/v2/pkg/cdp/cli"
+	"github.com/snowmerak/q/v3/pkg/cdp/cli"
 )
 
 func TestMain(m *testing.M) {

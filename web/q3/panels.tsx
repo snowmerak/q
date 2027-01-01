@@ -1,0 +1,483 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  ArrowLeftToLine,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Folder,
+  MessageCircle,
+  Plus,
+  Search,
+  Settings,
+  Sparkle,
+  X,
+} from "lucide-react";
+import {
+  api,
+  errorMessage,
+  name,
+  type AgentModels,
+  type Panel,
+  type View,
+  type Selection,
+} from "./api";
+
+import { AgentModelPanel, ChatModelPanel } from "./models";
+
+type Nav = {
+  view: View;
+  locked: boolean;
+  select: (s: Partial<Selection>) => void;
+  open: (p: Panel) => void;
+};
+export function Sidebar({
+  view,
+  alias,
+  locked,
+  selected,
+  select,
+  open,
+  collapse,
+}: Nav & { alias?: string; selected: string; collapse: () => void }) {
+  const [find, setFind] = useState(false);
+  const [query, setQuery] = useState("");
+  const items = (view.Sessions ?? []).filter(
+    (s) =>
+      !find ||
+      (s.Title + " " + s.Project).toLowerCase().includes(query.toLowerCase()),
+  );
+  return (
+    <aside>
+      <div className="brand">
+        <b>Q3</b>
+        <button className="icon" aria-label="목록 접기" onClick={collapse}>
+          <ArrowLeftToLine />
+        </button>
+      </div>
+      <button
+        className="selector"
+        disabled={locked || !alias}
+        onClick={() => open("agents")}
+      >
+        <span className="avatar">
+          <Sparkle />
+        </span>
+        <span>{alias || "에이전트 선택"}</span>
+        <ChevronDown />
+      </button>
+      <button
+        className="primary new"
+        disabled={locked || !alias}
+        onClick={() => select({})}
+      >
+        <Plus />새 대화
+      </button>
+      <div className="recent">
+        <b>최근 대화</b>
+        <button
+          className="icon"
+          aria-label="대화 검색"
+          onClick={() => setFind(!find)}
+        >
+          {find ? <X /> : <Search />}
+        </button>
+      </div>
+      {find && (
+        <input
+          autoFocus
+          aria-label="대화 검색어"
+          placeholder="제목 또는 프로젝트"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+      )}
+      <nav>
+        {items.map((t) => (
+          <button
+            key={t.ID}
+            disabled={locked}
+            className={selected === t.ID ? "selected" : ""}
+            title={t.Title + " " + t.Project}
+            onClick={() => select({ Session: t.ID, Project: t.Project })}
+          >
+            {t.Project ? <Folder /> : <MessageCircle />}
+            <span>{t.Title}</span>
+            {t.Pending && <small>중단</small>}
+          </button>
+        ))}
+        {!items.length && (
+          <small>{find ? "검색 결과가 없어요" : "아직 대화가 없어요"}</small>
+        )}
+      </nav>
+      <button className="settings" onClick={() => open("settings")}>
+        <Settings />
+        환경 설정
+      </button>
+    </aside>
+  );
+}
+export function Dialog({
+  children,
+  close,
+}: {
+  children: ReactNode;
+  close: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = ref.current!;
+    d.showModal();
+    return () => d.close();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      aria-label="Q3"
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) close();
+      }}
+    >
+      <div className="sheet">
+        <button className="icon exit" aria-label="닫기" onClick={close}>
+          <X />
+        </button>
+        {children}
+      </div>
+    </dialog>
+  );
+}
+type PanelProps = Nav & {
+  panel: Panel;
+  model: string;
+  agent: (a: "create" | "rename", v: string) => Promise<void>;
+  saveModels: (id: string, models: AgentModels) => Promise<void>;
+  setModel: (m: string) => void;
+  close: () => void;
+  start: (a: string, fields?: object) => Promise<void>;
+};
+const labels: Record<string, string> = {
+  name: "이름",
+  address: "나를 부르는 호칭",
+  style: "대화 방식",
+  relationship: "관계",
+  preference: "선호",
+};
+export function PanelContent({
+  panel,
+  view: v,
+  model,
+  locked,
+  agent,
+  saveModels,
+  select,
+  setModel,
+  open,
+  close,
+  start,
+}: PanelProps) {
+  const current = v.Agents?.find((a) => a.ID === v.Agent);
+  const [editing, edit] = useState("");
+  const target = v.Agents?.find((a) => a.ID === editing);
+  const [rename, setRename] = useState(false);
+  const [value, set] = useState(panel === "project" ? v.Project : "");
+  const [kind, setKind] = useState("knowledge");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  async function submit() {
+    if (saving || !value.trim()) return;
+    setSaving(true);
+    try {
+      if (panel === "agents")
+        await agent(rename ? "rename" : "create", value.trim());
+      if (panel === "project") {
+        const p = await api<{ Path: string }>("project", {
+          Project: value.trim(),
+        });
+        select({ Project: p.Path });
+      }
+      if (panel === "documents") {
+        await start("index", { Text: value.trim(), Kind: kind });
+        close();
+      }
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+  async function pick() {
+    try {
+      const r = await api<{ Path: string }>("pick", {
+        Directory: panel === "project",
+      });
+      if (r.Path) set(r.Path);
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }
+  const entry = (placeholder: string, action: string, choose = false) => (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        void submit();
+      }}
+    >
+      <div className="row">
+        <input
+          autoFocus
+          autoComplete="off"
+          aria-label={placeholder}
+          placeholder={placeholder}
+          value={value}
+          onChange={(e) => set(e.target.value)}
+        />
+        {choose && v.Native && (
+          <button className="outline" type="button" onClick={() => void pick()}>
+            찾아보기
+          </button>
+        )}
+      </div>
+      {error && <p className="error">{error}</p>}
+      <button
+        className="primary full"
+        disabled={!value.trim() || saving || locked}
+      >
+        {action}
+      </button>
+    </form>
+  );
+  if (panel === "agents" && target)
+    return (
+      <AgentModelPanel
+        key={target.ID}
+        agent={target}
+        view={v}
+        locked={locked}
+        back={() => edit("")}
+        save={(models) => saveModels(target.ID, models)}
+      />
+    );
+  if (panel === "agents")
+    return (
+      <>
+        <h2>에이전트</h2>
+        <div className="list">
+          {v.Agents?.map((a) => (
+            <div key={a.ID} className="agent-row">
+              <button
+                onClick={() =>
+                  a.ID === v.Agent ? close() : select({ Agent: a.ID })
+                }
+              >
+                <Sparkle />
+                {a.Alias}
+                {a.ID === v.Agent && <Check />}
+              </button>
+              <button
+                className="link"
+                aria-label={a.Alias + " 기본 모델"}
+                onClick={() => edit(a.ID)}
+              >
+                기본 모델
+              </button>
+            </div>
+          ))}
+        </div>
+        <button
+          className="link"
+          onClick={() => {
+            setRename(!rename);
+            set(rename ? "" : current?.Alias || "");
+          }}
+        >
+          {rename ? "새 에이전트 만들기" : "현재 별칭 바꾸기"}
+        </button>
+        <h3>{rename ? "별칭 변경" : "새 에이전트"}</h3>
+        <p>별칭은 목록에서만 사용해요. 이름은 채팅으로 알려 주세요.</p>
+        {entry("별칭", rename ? "변경하기" : "만들기")}
+      </>
+    );
+  if (panel === "project")
+    return (
+      <>
+        <h2>대화 공간</h2>
+        <p>
+          폴더를 선택하면 해당 프로젝트에서 새 대화를 시작해요. 파일 변경과 명령
+          실행은 먼저 승인을 받아요.
+        </p>
+        <div className="list">
+          <button onClick={() => select({})}>
+            <MessageCircle />
+            일반 대화
+          </button>
+          {[...new Set(v.Sessions?.map((s) => s.Project).filter(Boolean))].map(
+            (p) => (
+              <button title={p} key={p} onClick={() => set(p)}>
+                <Folder />
+                {name(p)}
+                {p === value && <Check />}
+              </button>
+            ),
+          )}
+        </div>
+        <h3>프로젝트 연결</h3>
+        {entry("폴더의 전체 경로", "프로젝트에서 새 대화", true)}
+      </>
+    );
+  if (panel === "memory")
+    return (
+      <>
+        <h2>기억</h2>
+        <p>
+          {current?.Alias} · {v.Project ? name(v.Project) : "일반 대화"}
+        </p>
+        <h3>대화로 배운 것</h3>
+        {Object.keys(v.Profile).length ? (
+          <dl>
+            {Object.entries(v.Profile).map(([k, v]) => (
+              <div key={k}>
+                <dt>{labels[k] || k}</dt>
+                <dd>{v}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : (
+          <p>이름이나 원하는 호칭을 대화에서 알려 주세요.</p>
+        )}
+        {[
+          ["persona", "나의 성격과 작업 방식"],
+          ["relationship", "함께 일하는 방식"],
+          ["value", "판단 원칙"],
+        ].map(([kind, label]) => {
+          const traits = v.Traits?.filter((t) => t.Kind === kind);
+          if (!traits?.length) return null;
+          return (
+            <section key={kind}>
+              <h3>{label}</h3>
+              {traits.map((t) => (
+                <div className="principle" key={t.ID}>
+                  {t.Text}
+                  <small className="trait-scope">
+                    {t.Project ? "이 프로젝트" : "에이전트 공통"}
+                  </small>
+                  {!!t.Evidence?.length && (
+                    <details className="evidence">
+                      <summary>근거가 된 말 {t.Evidence.length}건</summary>
+                      {t.Evidence.map((q, i) => (
+                        <blockquote key={i}>{q}</blockquote>
+                      ))}
+                    </details>
+                  )}
+                </div>
+              ))}
+            </section>
+          );
+        })}
+        {!v.Traits?.length && (
+          <>
+            <h3>성격과 판단 원칙</h3>
+            <p>
+              여러 대화에서 확인한 경험을 바탕으로 성격과 관계, 판단 원칙을
+              조금씩 배워요.
+            </p>
+          </>
+        )}
+        {v.Compacted > 0 && (
+          <p>
+            이 대화의 앞부분은 요약해 참고하고 있어요. 원문은 대화에 남아
+            있어요.
+          </p>
+        )}
+        {!!v.Recall?.length && (
+          <>
+            <h3>최근 응답에 참고한 대화</h3>
+            {v.Recall.map((ref) => {
+              const source = v.Sessions?.find(
+                (s) => s.ID === ref.Source.split("/")[0],
+              );
+              return (
+                <div key={ref.ID} className="principle">
+                  <p>{ref.Text}</p>
+                  {source && (
+                    <button
+                      className="link"
+                      disabled={locked}
+                      onClick={() =>
+                        select({ Session: source.ID, Project: source.Project })
+                      }
+                    >
+                      {source.Title}
+                      <ChevronRight />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </>
+        )}
+        <h3>회고</h3>
+        <p>
+          {v.Reviews}회 처리
+          {v.LastReview === "partial" ? " · 마지막 회고 일부 처리" : ""} ·{" "}
+          {v.CanLearn ? "회고할 대화가 있어요" : "지금 회고할 대화가 없어요"}
+        </p>
+        <button
+          className="primary full"
+          disabled={locked || !v.CanLearn}
+          onClick={() => {
+            void start("learn");
+            close();
+          }}
+        >
+          지금 회고하기
+        </button>
+        <button className="link full" onClick={() => open("documents")}>
+          지식 {v.Knowledge}개 · 스킬 {v.Skills}개 관리
+          <ChevronRight />
+        </button>
+      </>
+    );
+  if (panel === "documents")
+    return (
+      <>
+        <h2>지식과 스킬 등록</h2>
+        <p>
+          {v.Project ? name(v.Project) : "에이전트 공통"} 범위에 등록해요.
+          원문은 검색 서버와 활성화된 임베딩 공급자로 전송돼요.
+        </p>
+        {v.Search ? (
+          <>
+            <select value={kind} onChange={(e) => setKind(e.target.value)}>
+              <option value="knowledge">지식 문서</option>
+              <option value="skill">스킬 (SKILL.md)</option>
+            </select>
+            {entry("텍스트 파일의 전체 경로", "등록하기", true)}
+          </>
+        ) : (
+          <p>
+            <button className="link" onClick={() => open("settings")}>
+              환경 설정에서 검색 서버 연결하기
+            </button>
+          </p>
+        )}
+      </>
+    );
+  if (panel === "model")
+    return (
+      <ChatModelPanel
+        revision={v.Revision}
+        models={v.Models}
+        model={model}
+        defaultModel={current?.Models.Chat || v.Model}
+        apply={(m) => {
+          setModel(m);
+          close();
+        }}
+      />
+    );
+  return null;
+}

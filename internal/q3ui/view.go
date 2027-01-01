@@ -1,0 +1,159 @@
+package q3ui
+
+import (
+	"os"
+	"slices"
+	"strings"
+
+	"github.com/snowmerak/q/v3/internal/q3"
+	llm "github.com/snowmerak/q/v3/pkg/llm"
+	"github.com/snowmerak/q/v3/pkg/memory"
+)
+
+type label struct {
+	ID, Alias string
+	Models    q3.AgentModels
+}
+type thread struct {
+	ID, Project, Title string
+	Pending            bool
+}
+type line struct {
+	Role, Text string
+	Steps      []step `json:",omitempty"`
+}
+type view struct {
+	Compacted                                               int
+	Revision                                                uint64
+	IdleSeconds                                             int
+	Agents                                                  []label
+	Agent, Model, MemoryModel, Embedding, Search, Decisions string
+	Models                                                  []string
+	Sessions                                                []thread
+	Messages                                                []line
+	Recall                                                  []q3.Recollection
+	Project, Objective, Executing                           string
+	Pending, CanLearn, Native                               bool
+	Profile                                                 map[string]string
+	Traits                                                  []q3.Trait
+	Reviews, Skills, Knowledge                              int
+	LastReview                                              string
+	Status                                                  status
+}
+
+func (s *Server) view(r request) view {
+	v := view{Native: s.picker != nil, Status: s.status, Model: s.cfg.LLM.Roles.ChatModel, MemoryModel: s.cfg.LLM.Roles.MemoryModel, Search: q3.SearchSettings(s.cfg).Driver, Revision: s.revision}
+	if s.cfg.Q3 != nil {
+		v.IdleSeconds = s.cfg.Q3.IdleSeconds
+	}
+	if s.cfg.Embeddings.Enabled {
+		v.Embedding = s.cfg.Embeddings.Model
+	}
+	if os.Getenv("Q3_DECISIONS") != "off" {
+		v.Decisions = s.cfg.Decisions.DefaultModelID
+	}
+	v.Models = []string{}
+	for _, p := range s.cfg.LLM.Providers {
+		if !p.Enabled {
+			continue
+		}
+		prefix := p.Prefix
+		if prefix == "" {
+			prefix = p.ID
+		}
+		add := func(name string) { v.Models = append(v.Models, prefix+"/"+strings.TrimPrefix(name, prefix+"/")) }
+		for _, name := range p.Models {
+			add(name)
+		}
+		for name := range p.ModelMetadata {
+			add(name)
+		}
+	}
+	for name := range s.cfg.LLM.ModelGroups {
+		v.Models = append(v.Models, "group:"+name)
+	}
+	if v.Model != "" {
+		v.Models = append(v.Models, v.Model)
+	}
+	slices.Sort(v.Models)
+	v.Models = slices.Compact(v.Models)
+	for _, a := range s.state.Agents {
+		v.Agents = append(v.Agents, label{a.ID, a.Alias, a.Models})
+	}
+	a := s.state.Lookup(r.Agent)
+	if a == nil && r.Agent == "" && len(s.state.Agents) > 0 {
+		a = s.state.Agents[0]
+	}
+	if a == nil {
+		return v
+	}
+	v.Agent = a.ID
+	v.Project = r.Project
+	for i := len(a.Sessions) - 1; i >= 0; i-- {
+		session := a.Sessions[i]
+		t := thread{ID: session.ID, Project: session.Project, Title: "새 대화", Pending: session.Pending}
+		selected := session.ID == r.Session
+		if selected {
+			v.Compacted = session.Digest.Through
+			v.Recall = a.Recollections(session)
+			v.Project, v.Pending, v.Objective, v.Executing = session.Project, session.Pending, session.Objective, session.Executing
+		}
+		titled := false
+		var steps []step
+		tools := map[string]string{}
+		for _, m := range session.History {
+			if selected {
+				for _, call := range m.ToolCalls {
+					tools[call.ID] = call.Function.Name
+				}
+				if m.Role == llm.RoleTool && visibleTool(tools[m.ToolCallID]) {
+					outcome := "done"
+					if strings.HasPrefix(m.Content, "Error:") || strings.HasPrefix(m.Content, "tool failed:") || strings.HasPrefix(m.Content, "Interrupted;") {
+						outcome = "failed"
+					}
+					steps = append(steps, step{tools[m.ToolCallID], outcome})
+				}
+				if m.Role == llm.RoleUser {
+					steps = nil
+				}
+			}
+			if m.Role != llm.RoleUser && m.Role != llm.RoleAssistant || m.Content == "" {
+				continue
+			}
+			if !titled && m.Role == llm.RoleUser {
+				t.Title, _ = memory.TruncateRunes(strings.TrimSpace(strings.SplitN(m.Content, "\n", 2)[0]), 80)
+				titled = true
+			}
+			if !selected && titled {
+				break
+			}
+			if selected {
+				v.Messages = append(v.Messages, line{string(m.Role), m.Content, steps})
+				steps = nil
+			}
+		}
+		v.Sessions = append(v.Sessions, t)
+	}
+	scope := q3.Scope(v.Project)
+	v.Profile = a.Profile(scope)
+	v.Traits = a.Character(scope)
+	for _, d := range a.Docs {
+		if d.Offset != 0 || d.Scope != "general" && d.Scope != scope {
+			continue
+		}
+		switch d.Kind {
+		case "skill":
+			v.Skills++
+		case "knowledge":
+			v.Knowledge++
+		}
+	}
+	v.CanLearn = a.NeedsReview()
+	for _, receipt := range a.Learning.History {
+		if receipt.Scope == "general" || receipt.Scope == scope {
+			v.Reviews++
+			v.LastReview = receipt.Status
+		}
+	}
+	return v
+}

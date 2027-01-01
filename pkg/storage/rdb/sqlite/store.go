@@ -1,9 +1,9 @@
-// Package sqlite implements storage.RDBStore backed by modernc.org/sqlite.
 package sqlite
 
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,71 +11,12 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"github.com/snowmerak/q/v2/pkg/storage"
+	"github.com/snowmerak/q/v3/pkg/domain"
+	"github.com/snowmerak/q/v3/pkg/storage"
 )
 
-type dbExec interface {
-	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
-	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
-	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
-}
+type Store struct{ db *sql.DB }
 
-type Store struct {
-	db *sql.DB
-	repoSet
-}
-
-var _ storage.RDBStore = (*Store)(nil)
-
-type txStore struct {
-	repoSet
-}
-
-var _ storage.RDBTx = (*txStore)(nil)
-
-type repoSet struct {
-	personas   *personaRepo
-	characters *characterRepo
-	rooms      *roomRepo
-	turns      *turnRepo
-	messages   *messageRepo
-	tools      *toolRepo
-	memories   *memoryRepo
-	knowledge  *knowledgeRepo
-	outbox     *outboxRepo
-	artifacts  *artifactRepo
-	usage      storage.UsageRepo
-}
-
-func newRepoSet(exec dbExec) repoSet {
-	return repoSet{
-		personas:   &personaRepo{db: exec},
-		characters: &characterRepo{db: exec},
-		rooms:      &roomRepo{db: exec},
-		turns:      &turnRepo{db: exec},
-		messages:   &messageRepo{db: exec},
-		tools:      &toolRepo{db: exec},
-		memories:   &memoryRepo{db: exec},
-		knowledge:  &knowledgeRepo{db: exec},
-		outbox:     &outboxRepo{db: exec},
-		artifacts:  &artifactRepo{db: exec},
-		usage:      newUsageRepo(exec),
-	}
-}
-
-func (r repoSet) Personas() storage.PersonaRepo     { return r.personas }
-func (r repoSet) Characters() storage.CharacterRepo { return r.characters }
-func (r repoSet) Rooms() storage.RoomRepo           { return r.rooms }
-func (r repoSet) Turns() storage.TurnRepo           { return r.turns }
-func (r repoSet) Messages() storage.MessageRepo     { return r.messages }
-func (r repoSet) Tools() storage.ToolInvocationRepo { return r.tools }
-func (r repoSet) Memories() storage.MemoryRepo      { return r.memories }
-func (r repoSet) Knowledge() storage.KnowledgeRepo  { return r.knowledge }
-func (r repoSet) Outbox() storage.OutboxRepo        { return r.outbox }
-func (r repoSet) Artifacts() storage.ArtifactRepo   { return r.artifacts }
-func (r repoSet) Usage() storage.UsageRepo          { return r.usage }
-
-// Open initializes or opens a WAL-mode SQLite database at path and applies schema migrations.
 func Open(ctx context.Context, path string) (*Store, error) {
 	clean := strings.TrimSpace(path)
 	if clean == "" {
@@ -105,42 +46,22 @@ func Open(ctx context.Context, path string) (*Store, error) {
 			return nil, fmt.Errorf("sqlite %s: %w", pragma, err)
 		}
 	}
-	if err := applyMigrations(ctx, db); err != nil {
+	if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS artifacts (
+				id TEXT PRIMARY KEY,
+				kind TEXT NOT NULL,
+				media_type TEXT NOT NULL,
+				byte_size INTEGER NOT NULL,
+				sha256 TEXT NOT NULL,
+				blob_key TEXT NOT NULL,
+				source_meta_json TEXT NOT NULL DEFAULT '{}',
+				pinned INTEGER NOT NULL DEFAULT 0,
+				created_at INTEGER NOT NULL,
+				last_accessed_at INTEGER NOT NULL
+			)`); err != nil {
 		_ = db.Close()
-		return nil, err
+		return nil, fmt.Errorf("create Loom metadata: %w", err)
 	}
-	return &Store{
-		db:      db,
-		repoSet: newRepoSet(db),
-	}, nil
-}
-
-func (s *Store) Tx(ctx context.Context, fn func(tx storage.RDBTx) error) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			_ = tx.Rollback()
-		}
-	}()
-	if err := fn(&txStore{repoSet: newRepoSet(tx)}); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	committed = true
-	return nil
-}
-
-func (s *Store) Ping(ctx context.Context) error {
-	if s == nil || s.db == nil {
-		return storage.ErrUnavailable
-	}
-	return s.db.PingContext(ctx)
+	return &Store{db: db}, nil
 }
 
 func (s *Store) Close() error {
@@ -148,4 +69,79 @@ func (s *Store) Close() error {
 		return nil
 	}
 	return s.db.Close()
+}
+
+func (r *Store) TotalBytes(ctx context.Context) (int64, error) {
+	var size int64
+	err := r.db.QueryRowContext(ctx, "SELECT COALESCE(SUM(byte_size),0) FROM artifacts WHERE kind = ?", domain.ArtifactKindLoom).Scan(&size)
+	return size, err
+}
+
+func boolToInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func intToBool(i int) bool { return i != 0 }
+
+func mapSQLiteErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return storage.ErrNotFound
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "UNIQUE constraint failed") || strings.Contains(msg, "PRIMARY KEY") {
+		return fmt.Errorf("%w: %v", storage.ErrAlreadyExists, err)
+	}
+	return err
+}
+
+func (r *Store) Create(ctx context.Context, a domain.Artifact) error {
+	now := domain.NowMS()
+	if a.CreatedAt == 0 {
+		a.CreatedAt = now
+	}
+	if a.LastAccessedAt == 0 {
+		a.LastAccessedAt = a.CreatedAt
+	}
+	if a.SourceMetaJSON == "" {
+		a.SourceMetaJSON = "{}"
+	}
+	_, err := r.db.ExecContext(ctx,
+		`INSERT INTO artifacts (id, kind, media_type, byte_size, sha256, blob_key, source_meta_json, pinned, created_at, last_accessed_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.ID, string(a.Kind), a.MediaType, a.ByteSize, a.SHA256, a.BlobKey, a.SourceMetaJSON, boolToInt(a.Pinned), a.CreatedAt, a.LastAccessedAt,
+	)
+	return mapSQLiteErr(err)
+}
+
+func (r *Store) Get(ctx context.Context, id string) (domain.Artifact, error) {
+	var a domain.Artifact
+	var kind string
+	var pinned int
+	err := r.db.QueryRowContext(ctx,
+		`SELECT id, kind, media_type, byte_size, sha256, blob_key, source_meta_json, pinned, created_at, last_accessed_at
+		 FROM artifacts WHERE id = ?`, id,
+	).Scan(&a.ID, &kind, &a.MediaType, &a.ByteSize, &a.SHA256, &a.BlobKey, &a.SourceMetaJSON, &pinned, &a.CreatedAt, &a.LastAccessedAt)
+	if err != nil {
+		return domain.Artifact{}, mapSQLiteErr(err)
+	}
+	a.Kind = domain.ArtifactKind(kind)
+	a.Pinned = intToBool(pinned)
+	return a, nil
+}
+
+func (r *Store) Touch(ctx context.Context, id string, accessedAt int64) error {
+	res, err := r.db.ExecContext(ctx, `UPDATE artifacts SET last_accessed_at = ? WHERE id = ?`, accessedAt, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return storage.ErrNotFound
+	}
+	return nil
 }

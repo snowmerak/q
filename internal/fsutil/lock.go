@@ -1,5 +1,5 @@
 // Package fsutil provides atomic file writes and OS-enforced single-instance
-// file locks for q v2's global data directory.
+// file locks for the Q3 data directory.
 package fsutil
 
 import (

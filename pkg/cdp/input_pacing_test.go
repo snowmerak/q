@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	qdriver "github.com/snowmerak/q/v2/pkg/cdp"
+	qdriver "github.com/snowmerak/q/v3/pkg/cdp"
 )
 
 func pacedDriver(t *testing.T, endpoint string, timing qdriver.InputTiming) *qdriver.Browser {

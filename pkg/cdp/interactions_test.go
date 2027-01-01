@@ -15,7 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	qdriver "github.com/snowmerak/q/v2/pkg/cdp"
+	qdriver "github.com/snowmerak/q/v3/pkg/cdp"
 )
 
 const interactionHTML = `<!doctype html><html lang="en"><title>Interaction fixture</title>

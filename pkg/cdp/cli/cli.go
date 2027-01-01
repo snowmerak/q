@@ -6,7 +6,7 @@ import (
 	"context"
 	"io"
 
-	internalcli "github.com/snowmerak/q/v2/pkg/cdp/internal/cli"
+	internalcli "github.com/snowmerak/q/v3/pkg/cdp/internal/cli"
 )
 
 // Options describes how the host executable dispatches to this CLI.

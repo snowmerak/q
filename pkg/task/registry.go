@@ -5,21 +5,14 @@ import (
 	"fmt"
 	"sort"
 
-	llmprovider "github.com/snowmerak/q/v2/pkg/llm"
-	"github.com/snowmerak/q/v2/pkg/memory"
-	"github.com/snowmerak/q/v2/pkg/storage"
+	llmprovider "github.com/snowmerak/q/v3/pkg/llm"
 )
 
 type RegistryDeps struct {
-	RDB        storage.RDBStore
-	Search     storage.SearchIndex
-	Loom       *LoomStore
-	Commands   *CommandManager
-	Skills     *SkillStore
-	MCP        *MCPManager
-	Browser       *BrowserController
-	EmbedderFn    func() memory.QueryEmbedder
-	TranscriberFn func() Transcriber
+	Loom     *LoomStore
+	Commands *CommandManager
+	MCP      *MCPManager
+	Browser  *BrowserController
 }
 
 // Registry owns all built-in tools + external MCP tool routes and automatically
@@ -28,7 +21,6 @@ type Registry struct {
 	builtins map[string]ToolSpec
 	loom     *LoomStore
 	mcp      *MCPManager
-	skills   *SkillStore
 }
 
 func NewRegistry(deps RegistryDeps) *Registry {
@@ -36,23 +28,13 @@ func NewRegistry(deps RegistryDeps) *Registry {
 		builtins: make(map[string]ToolSpec),
 		loom:     deps.Loom,
 		mcp:      deps.MCP,
-		skills:   deps.Skills,
 	}
 	registerFileTools(reg)
 	registerShellTools(reg, deps.Commands)
-	registerArchiveAndSkillTools(reg, deps.RDB, deps.Search, deps.EmbedderFn, deps.Skills)
 	registerLoomTools(reg, deps.Loom)
 	registerBrowserTool(reg, deps.Browser)
-	registerASRTool(reg, deps.TranscriberFn)
-	registerOrchestrationTools(reg)
-	return reg
-}
 
-func (r *Registry) Skills() *SkillStore {
-	if r == nil {
-		return nil
-	}
-	return r.skills
+	return reg
 }
 
 func (r *Registry) register(spec ToolSpec) {
@@ -119,13 +101,17 @@ func (r *Registry) Execute(ctx context.Context, call CallContext, name, argsJSON
 	if err != nil {
 		return ToolOutput{Content: err.Error(), IsError: true}, nil
 	}
-	if out.PauseKind == "" && out.ArtifactID == "" && r.loom != nil && name != "loom_read" && name != "loom_inspect" && name != "loom_eval" {
+	if out.ArtifactID == "" && r.loom != nil && name != "loom_read" && name != "loom_inspect" && name != "loom_eval" {
 		inline, artID, spilled, spillErr := r.loom.SpillIfLarge(ctx, out.Content, "text/plain; charset=utf-8", map[string]any{
-			"tool":    name,
-			"room_id": call.RoomID,
-			"turn_id": call.TurnID,
+			"tool":       name,
+			"session_id": call.SessionID,
+			"turn_id":    call.TurnID,
 		})
-		if spillErr == nil && spilled {
+		if spillErr != nil {
+			// The tool may already have changed external state. A storage failure
+			// must not turn the action into a retryable tool error.
+			out.Content = "[Loom could not store this result. Check storage limits and disk availability. Do not repeat the action.]\n" + out.Content
+		} else if spilled {
 			out.Content = inline
 			out.ArtifactID = artID
 		}

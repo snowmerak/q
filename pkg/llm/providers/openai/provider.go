@@ -15,7 +15,7 @@ import (
 	"strings"
 	"sync"
 
-	llmprovider "github.com/snowmerak/q/v2/pkg/llm"
+	llmprovider "github.com/snowmerak/q/v3/pkg/llm"
 )
 
 const defaultBaseURL = "https://api.openai.com/v1"
