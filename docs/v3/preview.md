@@ -266,7 +266,7 @@ Windows에서 Codex와 Claude Code를 연결할 때는 아래와 같이 ACP 어�
 
 - Windows에서는 WebView2 런타임을 준비한다. NSIS의 `makensis`를 PATH에 추가하고 저장소 루트에서 `task package:windows`를 실행한다. `bin/Q3-Setup.exe`는 현재 사용자의 `%LOCALAPPDATA%\Programs\Q3`에 설치하고 시작 메뉴에 바로가기를 만든다. 업데이트 전 트레이 메뉴에서 실행 중인 앱을 완전히 종료한다. 제거 프로그램은 기본 데이터 폴더 `~/.q3`를 유지한다.
 - 설치 없이 실행하려면 `bin/Q3-portable.zip`을 풀고 `q3-desktop.exe`를 실행한다. 데이터 경로는 설치판과 같다. 별도 프로필이 필요하면 실행 전에 `Q3_DATA_DIR`을 지정한다.
-- [릴리스 워크플로](../../.github/workflows/release.yml)를 수동 실행하면 Windows x64·ARM64 설치 파일과 ZIP, macOS 앱과 CLI 압축 파일, Linux 바이너리 압축 파일을 빌드한다. `v3.*` 태그를 푸시하면 체크섬을 포함한 초안까지 작성한다. 공개 배포와 배포용 인증서 서명·공증은 자동으로 진행하지 않는다.
+- [릴리스 워크플로](../../.github/workflows/release.yml)를 수동 실행하면 Windows x64·ARM64 설치 파일과 ZIP, Linux x64 바이너리 압축 파일을 빌드한다. `v3.*` 태그를 푸시하면 체크섬을 포함한 초안까지 작성한다. 공개 배포와 배포용 인증서 서명은 자동으로 진행하지 않는다.
 
 ## 검증과 범위
 

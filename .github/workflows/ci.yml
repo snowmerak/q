@@ -82,13 +82,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-            goos: windows
-          - os: ubuntu-24.04
-            goos: linux
-          - os: macos-latest
-            goos: darwin
+        os: [windows-latest, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
