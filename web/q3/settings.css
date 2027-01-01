@@ -4,6 +4,17 @@
   align-items: center;
   gap: 8px;
 }
+.agent-alias {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.agent-activity {
+  flex: none;
+  color: var(--blue);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
 dialog:has(.agent-models) {
   width: min(620px, 94vw);
 }

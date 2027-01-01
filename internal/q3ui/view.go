@@ -62,7 +62,7 @@ type view struct {
 }
 
 func (s *Server) view(r request) view {
-	v := view{Native: s.picker != nil, Status: s.status, Model: s.cfg.LLM.Roles.ChatModel, MemoryModel: s.cfg.LLM.Roles.MemoryModel, Search: q3.SearchSettings(s.cfg).Driver, Revision: s.revision}
+	v := view{Native: s.picker != nil, Model: s.cfg.LLM.Roles.ChatModel, MemoryModel: s.cfg.LLM.Roles.MemoryModel, Search: q3.SearchSettings(s.cfg).Driver, Revision: s.revision}
 	if s.cfg.Q3 != nil {
 		v.IdleSeconds = s.cfg.Q3.IdleSeconds
 		v.Theme = s.cfg.Q3.Theme
@@ -104,13 +104,27 @@ func (s *Server) view(r request) view {
 	a := s.state.Lookup(r.Agent)
 	if a == nil && r.Agent == "" && len(s.state.Agents) > 0 {
 		a = s.state.Agents[0]
+		for _, candidate := range s.state.Agents {
+			if s.agentStatus(candidate.ID).Busy {
+				a = candidate
+				if candidate.ID == s.lastAgent {
+					break
+				}
+			}
+		}
 	}
 	if a == nil {
 		return v
 	}
+	v.Status = s.agentStatus(a.ID)
+	if v.Status.Busy && v.Status.Session != "" {
+		r.Session = v.Status.Session
+		v.Project = s.agents[a.ID].active.project
+	} else {
+		v.Project = r.Project
+	}
 	v.Usage = a.Usage
 	v.Agent = a.ID
-	v.Project = r.Project
 	for i := len(a.Sessions) - 1; i >= 0; i-- {
 		session := a.Sessions[i]
 		t := thread{ID: session.ID, Project: session.Project, Title: "새 대화", Pending: session.Pending}
@@ -148,7 +162,11 @@ func (s *Server) view(r request) view {
 			}
 			if m.Role == llm.RoleTool {
 				if i, ok := indices[m.ToolCallID]; ok {
-					steps[i].finish("done", m.Content)
+					phase := "done"
+					if steps[i].Tool == "ask_to_user" && !session.QuestionAnswered(at) {
+						phase = "failed"
+					}
+					steps[i].finish(phase, m.Content)
 					delete(indices, m.ToolCallID)
 				}
 				continue

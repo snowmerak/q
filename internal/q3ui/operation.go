@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/snowmerak/q/v3/internal/q3"
 	llm "github.com/snowmerak/q/v3/pkg/llm"
+	"github.com/snowmerak/q/v3/pkg/task"
 )
 
 type prompt struct {
@@ -31,12 +32,71 @@ type status struct {
 	Busy                                             bool
 	Prompt                                           *prompt
 }
+type agentSlot struct {
+	status   status
+	active   *operation
+	library  *q3.Library
+	commands *task.CommandManager
+}
+
 type operation struct {
-	memory  *sessionContext
-	project string
-	cancel  context.CancelFunc
-	done    chan struct{}
-	answer  chan request
+	slot      *agentSlot
+	mcp       *task.MCPManager
+	mcpReady  chan struct{}
+	exchanges map[string]exchange
+	memory    *sessionContext
+	project   string
+	cancel    context.CancelFunc
+	done      chan struct{}
+	answer    chan request
+}
+
+// These helpers are called under Server.mu. The unscoped status is for
+// single-agent callers. All interactive requests carry an explicit agent ID.
+func (s *Server) agentStatus(id string) status {
+	if id == "" {
+		id = s.lastAgent
+	}
+	if slot := s.agents[id]; slot != nil {
+		return slot.status
+	}
+	return status{}
+}
+
+func (s *Server) running() bool {
+	for _, slot := range s.agents {
+		if slot.active != nil {
+			return true
+		}
+	}
+	return false
+}
+
+type activity struct {
+	Action, Session string
+	Waiting         bool
+}
+
+func (s *Server) activity() map[string]activity {
+	out := make(map[string]activity)
+	for id, slot := range s.agents {
+		if slot.active != nil {
+			st := slot.status
+			out[id] = activity{st.Action, st.Session, st.Prompt != nil}
+		}
+	}
+	return out
+}
+
+// Do not publish another worker's intermediate checkpoints as chat history.
+// Its live status already supplies those messages until that worker finishes.
+func (s *Server) publish(state *q3.State) {
+	for i, a := range state.Agents {
+		if slot := s.agents[a.ID]; slot != nil && slot.active != nil {
+			state.Agents[i] = s.state.Lookup(a.ID)
+		}
+	}
+	s.state = state
 }
 
 func within(parent, child string) bool {
@@ -47,7 +107,7 @@ func within(parent, child string) bool {
 func (s *Server) start(r request) (any, error) {
 	// The worker uses a private state while the previous snapshot stays
 	// available to the UI. No uncommitted tool output is sent to the page.
-	state, err := q3.Load(s.dir)
+	state, err := s.store.Load(s.dir, r.Agent)
 	if err != nil {
 		return nil, err
 	}
@@ -56,7 +116,7 @@ func (s *Server) start(r request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		s.state = state
+		s.publish(state)
 		return data{"Agent": a.ID}, nil
 	}
 	a := state.Lookup(r.Agent)
@@ -67,14 +127,14 @@ func (s *Server) start(r request) (any, error) {
 		if err := state.Rename(a, r.Text); err != nil {
 			return nil, err
 		}
-		s.state = state
+		s.publish(state)
 		return data{"Agent": a.ID}, nil
 	}
 	if r.Action == "agentName" {
 		if err := state.SetName(a, r.Text); err != nil {
 			return nil, err
 		}
-		s.state = state
+		s.publish(state)
 		return data{"Name": a.Profile("general")["name"]}, nil
 	}
 	if r.Action == "agentModels" {
@@ -84,8 +144,19 @@ func (s *Server) start(r request) (any, error) {
 		if err := state.SetModels(a, *r.AgentModels); err != nil {
 			return nil, err
 		}
-		s.state = state
+		s.publish(state)
 		return a.Models, nil
+	}
+	if s.agents == nil {
+		s.agents = make(map[string]*agentSlot)
+	}
+	slot := s.agents[a.ID]
+	if slot == nil {
+		slot = &agentSlot{}
+		s.agents[a.ID] = slot
+	}
+	if slot.active != nil {
+		return nil, errors.New("이 에이전트에 진행 중인 작업이 있습니다")
 	}
 	loop := &q3.Loop{State: state, Agent: a, Dir: s.dir, Output: io.Discard}
 	loop.ConfigureModels(s.cfg, r.Model)
@@ -116,13 +187,6 @@ func (s *Server) start(r request) (any, error) {
 		}
 		r.Session = session.ID
 		loop.Session = session
-		if r.Action != "cancel" {
-			scope := a.ID + "/" + q3.Scope(session.Project)
-			if s.mcpScope != "" && s.mcpScope != scope && len(s.cfg.Tools.MCPServers) > 0 {
-				s.configureMCPLocked(s.cfg.Tools.MCPServers, true)
-			}
-			s.mcpScope = scope
-		}
 	case "deleteSession":
 		if err := a.DeleteSession(r.Session); err != nil {
 			return nil, err
@@ -140,65 +204,80 @@ func (s *Server) start(r request) (any, error) {
 	}
 
 	ctx, cancel := context.WithCancel(s.ctx)
-	op := &operation{cancel: cancel, done: make(chan struct{})}
+	op := &operation{slot: slot, cancel: cancel, done: make(chan struct{})}
 	if loop.Session != nil {
 		op.project = loop.Session.Project
 		op.memory = snapshotContext(a, loop.Session)
+		if r.Action != "cancel" {
+			if slot.commands == nil {
+				slot.commands = task.NewCommandManager(0)
+			}
+			s.bindMCPLocked(op, a.ID+"/"+q3.Scope(loop.Session.Project))
+		}
 	}
 	s.stopBackgroundTimerLocked()
-	s.active = op
+	slot.active = op
+	s.lastAgent = a.ID
 	if s.desktop.tray {
 		s.desktop.agent = a.ID
 	}
-	s.status = status{ID: uuid.NewString(), Action: r.Action, Agent: a.ID, Session: r.Session, Busy: true}
+	slot.status = status{ID: uuid.NewString(), Action: r.Action, Agent: a.ID, Session: r.Session, Busy: true}
 	if r.Action == "send" {
-		s.status.Text = r.Text
+		slot.status.Text = r.Text
 	}
-	initial := s.status
+	initial := slot.status
 	go func() {
 		defer close(op.done)
 		defer cancel()
-		loop.Progress = s.progress
+		loop.Progress = func(phase, value string) { s.progress(slot, phase, value) }
 		// The worker owns the mutable session. Publish copies only when
 		// relevant tools finish or the compaction boundary advances.
 		loop.ToolProgress = func(c llm.ToolCall, phase, result string) {
-			s.toolProgress(c, phase, result)
+			s.toolProgress(slot, c, phase, result)
 			name := c.Function.Name
 			if phase == "done" && loop.Session != nil && (name == "task_start" || name == "task_complete" || name == "remember" || strings.HasPrefix(name, "memory_")) {
 				memory := snapshotContext(a, loop.Session)
 				s.mu.Lock()
 				op.memory = memory
-				s.status.ContextVersion++
+				slot.status.ContextVersion++
 				s.mu.Unlock()
 			}
 		}
 		loop.WindowProgress = func(w q3.Window) {
 			s.mu.Lock()
-			s.status.Window = w
+			slot.status.Window = w
 			if op.memory != nil && op.memory.Compacted != loop.Session.Digest.Through {
 				op.memory = snapshotContext(a, loop.Session)
-				s.status.ContextVersion++
+				slot.status.ContextVersion++
 			}
 			s.mu.Unlock()
 		}
 		err := s.execute(ctx, r, loop, op)
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if fresh, loadErr := q3.Load(s.dir); loadErr == nil {
-			s.state = fresh
+		slot.active = nil
+		if op.mcp != nil && op.mcp != s.mcp {
+			s.retired.Go(func() {
+				if op.mcpReady != nil {
+					<-op.mcpReady
+				}
+				op.mcp.Close()
+			})
+		}
+		if fresh, loadErr := s.store.Load(s.dir, a.ID); loadErr == nil {
+			s.publish(fresh)
 		} else if err == nil {
 			err = loadErr
 		}
-		s.status.Busy = false
-		s.status.Lines = nil
-		s.status.Window = q3.Window{}
-		s.status.Phase, s.status.Preview, s.status.Steps = "", "", nil
-		s.status.Prompt = nil
-		s.status.Text = ""
+		slot.status.Busy = false
+		slot.status.Lines = nil
+		slot.status.Window = q3.Window{}
+		slot.status.Phase, slot.status.Preview, slot.status.Steps = "", "", nil
+		slot.status.Prompt = nil
+		slot.status.Text = ""
 		if err != nil && !errors.Is(err, context.Canceled) {
-			s.status.Error = err.Error()
+			slot.status.Error = err.Error()
 		}
-		s.active = nil
 		if r.Action != "idle" && r.Action != "learn" && err == nil {
 			s.scheduleBackgroundLocked()
 		}
@@ -209,10 +288,10 @@ func (s *Server) start(r request) (any, error) {
 	return initial, nil
 }
 
-func (s *Server) progress(phase, value string) {
+func (s *Server) progress(slot *agentSlot, phase, value string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := &s.status
+	st := &slot.status
 	switch phase {
 	case "plain", "submitted":
 		st.Lines = append(st.Lines, line{Role: "assistant", Text: value, Steps: st.Steps, Submitted: phase == "submitted"})
@@ -227,13 +306,14 @@ func (s *Server) progress(phase, value string) {
 	}
 }
 
-func (s *Server) warn(msg string) {
+func (s *Server) warn(slot *agentSlot, msg string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.status.Warning = msg
+	slot.status.Warning = msg
 }
 
 func (s *Server) execute(ctx context.Context, r request, l *q3.Loop, op *operation) error {
+	slot := op.slot
 	if r.Action == "deleteSession" {
 		if err := l.State.Save(); err != nil {
 			return err
@@ -241,13 +321,13 @@ func (s *Server) execute(ctx context.Context, r request, l *q3.Loop, op *operati
 		if len(l.Agent.PendingArchiveDeletes) > 0 {
 			cleanup, cancel := context.WithTimeout(ctx, 8*time.Second)
 			defer cancel()
-			s.openLibrary(cleanup)
-			err := s.library.FlushArchiveDeletes(cleanup, l.Agent)
+			s.openLibrary(cleanup, slot)
+			err := slot.library.FlushArchiveDeletes(cleanup, l.Agent)
 			if err != nil || len(l.Agent.PendingArchiveDeletes) > 0 {
-				s.warn("대화를 삭제했습니다. 검색 서버에 남은 원문은 해당 색인에 다시 동기화할 때 삭제합니다.")
+				s.warn(slot, "대화를 삭제했습니다. 검색 서버에 남은 원문은 해당 색인에 다시 동기화할 때 삭제합니다.")
 			}
 			if err := l.State.Save(); err != nil {
-				s.warn("대화를 삭제했지만 색인 정리 상태를 저장하지 못했습니다. 다음 동기화 때 재시도합니다.")
+				s.warn(slot, "대화를 삭제했지만 색인 정리 상태를 저장하지 못했습니다. 다음 동기화 때 재시도합니다.")
 			}
 		}
 		return nil
@@ -259,16 +339,19 @@ func (s *Server) execute(ctx context.Context, r request, l *q3.Loop, op *operati
 	if review && !l.Agent.NeedsReview() {
 		return nil
 	}
-	if err := s.services(ctx, l, !review); err != nil {
+	if err := s.services(ctx, l); err != nil {
 		return err
 	}
 	if review {
+		l.Library = slot.library
 		reason := "explicit"
 		if r.Action == "idle" {
 			reason = "idle"
 		}
 		return l.Reflect(ctx, reason)
 	}
+	s.openLibrary(ctx, slot)
+	l.Library = slot.library
 	if r.Action == "index" {
 		if l.Library == nil {
 			return errors.New("검색 서버를 설정한 뒤 다시 시도하세요")
@@ -304,14 +387,14 @@ func (s *Server) execute(ctx context.Context, r request, l *q3.Loop, op *operati
 			return err
 		}
 	} else {
-		if s.mcpReady != nil {
+		if op.mcpReady != nil {
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
-			case <-s.mcpReady:
+			case <-op.mcpReady:
 			}
 		}
-		closeTools, err := l.AttachTools(ctx, s.cfg, s.commands, s.mcp)
+		closeTools, err := l.AttachTools(ctx, s.cfg, slot.commands, op.mcp)
 		if err != nil {
 			if r.Action == "compact" && ctx.Err() == nil {
 				// A detached summary needs no tool registry.
@@ -326,19 +409,19 @@ func (s *Server) execute(ctx context.Context, r request, l *q3.Loop, op *operati
 		ask := func(wait context.Context, p prompt) (request, error) {
 			p.ID = uuid.NewString()
 			s.mu.Lock()
-			if s.active != op || wait.Err() != nil || ctx.Err() != nil {
+			if slot.active != op || wait.Err() != nil || ctx.Err() != nil {
 				s.mu.Unlock()
 				return request{}, context.Canceled
 			}
 			p.AutoGuard = p.Tool != "" && s.cfg.Q3 != nil && s.cfg.Q3.ToolApproval == "auto"
 			answers := make(chan request, 1)
 			op.answer = answers
-			s.status.Prompt = &p
+			slot.status.Prompt = &p
 			s.mu.Unlock()
 			defer func() {
 				s.mu.Lock()
-				if s.status.Prompt == &p {
-					s.status.Prompt = nil
+				if slot.status.Prompt == &p {
+					slot.status.Prompt = nil
 				}
 				s.mu.Unlock()
 			}()
@@ -381,7 +464,7 @@ func (s *Server) execute(ctx context.Context, r request, l *q3.Loop, op *operati
 	}
 	if l.Library != nil {
 		if !review && r.Action != "index" {
-			s.progress("index", "")
+			s.progress(slot, "index", "")
 		}
 		var err error
 		if r.Action == "index" {
@@ -393,7 +476,7 @@ func (s *Server) execute(ctx context.Context, r request, l *q3.Loop, op *operati
 			if r.Action == "index" {
 				return err
 			}
-			s.warn(fmt.Sprintf("색인 대기 중 · %v", err))
+			s.warn(slot, fmt.Sprintf("색인 대기 중 · %v", err))
 			return l.State.Save()
 		}
 		return l.State.Save()

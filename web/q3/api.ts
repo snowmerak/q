@@ -12,9 +12,12 @@ export type Prompt = {
   Question: string;
   Arguments: string;
 };
+export type Exchange = { Question: string; Answer: string };
 export type Step = {
   Tool: string;
   State: "running" | "done" | "failed";
+  Exchange?: Exchange;
+  ExchangeID?: string;
   Details?: { Label: string; Value: string }[];
   Result?: string;
   Loom?: string;
@@ -67,6 +70,7 @@ export type Thread = {
 };
 export type AgentModels = { Chat: string; Review: string; Decisions: string };
 export type AgentLabel = { ID: string; Alias: string; Models: AgentModels };
+export type Activity = Record<string, { Action: string; Session: string; Waiting: boolean }>;
 export type Metric = {
   Kind: string;
   Model: string;

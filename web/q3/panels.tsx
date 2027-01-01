@@ -18,6 +18,7 @@ import {
   api,
   errorMessage,
   name,
+  type Activity,
   type AgentModels,
   type Panel,
   type Thread,
@@ -29,12 +30,15 @@ import { AgentModelPanel, ChatModelPanel } from "./models";
 
 type Nav = {
   view: View;
+  activity: Activity;
   locked: boolean;
   select: (s: Partial<Selection>) => void;
   open: (p: Panel) => void;
 };
 export function Sidebar({
   view,
+  activity,
+  sending,
   alias,
   locked,
   selected,
@@ -45,6 +49,7 @@ export function Sidebar({
   showStatistics,
   remove,
 }: Nav & {
+  sending: boolean;
   alias?: string;
   selected: string;
   collapse: () => void;
@@ -54,6 +59,8 @@ export function Sidebar({
 }) {
   const [find, setFind] = useState(false);
   const [query, setQuery] = useState("");
+  const others = Object.entries(activity).filter(([id]) => id !== view.Agent);
+  const waiting = others.filter(([, item]) => item.Waiting).length;
   const items = (view.Sessions ?? []).filter(
     (s) =>
       !find ||
@@ -69,13 +76,18 @@ export function Sidebar({
       </div>
       <button
         className="selector"
-        disabled={locked || !alias}
+        disabled={sending || !alias}
         onClick={() => open("agents")}
       >
         <span className="avatar">
           <Sparkle />
         </span>
         <span>{alias || "에이전트 선택"}</span>
+        {others.length > 0 && (
+          <small className="agent-activity">
+            {waiting ? "응답 대기 " + waiting : "작업 중 " + others.length}
+          </small>
+        )}
         <ChevronDown />
       </button>
       <button
@@ -258,6 +270,7 @@ function AgentName({
 
 export function PanelContent({
   panel,
+  activity,
   view: v,
   model,
   locked,
@@ -335,7 +348,7 @@ export function PanelContent({
       {error && <p className="error">{error}</p>}
       <button
         className="primary full"
-        disabled={!value.trim() || saving || locked}
+        disabled={!value.trim() || saving || (locked && (panel !== "agents" || rename))}
       >
         {action}
       </button>
@@ -355,7 +368,7 @@ export function PanelContent({
         key={target.ID}
         agent={target}
         view={v}
-        locked={locked}
+        locked={!!activity[target.ID] || (locked && target.ID === v.Agent)}
         back={() => edit("")}
         save={(models) => saveModels(target.ID, models)}
       />
@@ -373,7 +386,13 @@ export function PanelContent({
                 }
               >
                 <Sparkle />
-                {a.Alias}
+                <span className="agent-alias">{a.Alias}</span>
+                {activity[a.ID] && (
+                  <small className="agent-activity">
+                    {activity[a.ID].Waiting ? "응답 대기" :
+                      activity[a.ID].Action === "idle" ? "회고 중" : "작업 중"}
+                  </small>
+                )}
                 {a.ID === v.Agent && <Check />}
               </button>
               <button

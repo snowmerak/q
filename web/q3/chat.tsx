@@ -3,6 +3,8 @@ import {
   ArrowUp,
   ChevronDown,
   FolderPlus,
+  MessageCircle,
+  MessageCircleQuestion,
   Square,
   Sparkle,
 } from "lucide-react";
@@ -10,8 +12,10 @@ import Markdown, { type Components } from "react-markdown";
 import breaks from "remark-breaks";
 import gfm from "remark-gfm";
 import {
+  api,
   errorMessage,
   name,
+  type Exchange,
   type View,
   type Step,
   type Selection,
@@ -190,8 +194,70 @@ function ToolCall({ step, scope }: { step: Step; scope: Selection }) {
   );
 }
 
+function QuestionHistory({ step, scope }: { step: Step; scope: Selection }) {
+  const { Agent, Session } = scope;
+  const id = step.ExchangeID;
+  const [live, setLive] = useState<Exchange>();
+  const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    if (!id) return;
+    let current = true;
+    void api<Exchange>("questionExchange", { Agent, Session, ID: id }).then(
+      (pair) => { if (current) setLive(pair); },
+      (e) => { if (current) setError(errorMessage(e)); },
+    );
+    return () => { current = false; };
+  }, [Agent, Session, id, retry]);
+  const pair = step.Exchange ?? live;
+  if (!pair) {
+    return error ? (
+      <button className="error" title={error} onClick={() => setRetry(retry + 1)}>
+        질문과 답변 다시 불러오기
+      </button>
+    ) : <small>질문과 답변을 불러오는 중…</small>;
+  }
+  return (
+    <dl className="question-history">
+      <div>
+        <dt><MessageCircleQuestion aria-hidden />에이전트 질문</dt>
+        <dd>{pair.Question}</dd>
+      </div>
+      <div>
+        <dt><MessageCircle aria-hidden />내 답변</dt>
+        <dd>{pair.Answer || <small>답변 없이 중단됨</small>}</dd>
+      </div>
+    </dl>
+  );
+}
+
 function Steps({ steps, scope }: { steps?: Step[]; scope: Selection }) {
   if (!steps?.length) return null;
+  const items = [];
+  let start = 0;
+  // A question separates the work done before and after the user's answer.
+  for (let i = 0; i <= steps.length; i++) {
+    const step = steps[i];
+    if (step && step.Tool !== "ask_to_user") continue;
+    if (i > start) {
+      items.push(<WorkSteps key={start} steps={steps.slice(start, i)} scope={scope} />);
+    }
+    // The composer already shows the active question.
+    if (step && step.State !== "running") {
+      if (step.Exchange || step.ExchangeID) {
+        items.push(
+          <QuestionHistory key={step.ExchangeID ?? i} step={step} scope={scope} />,
+        );
+      } else {
+        items.push(<small key={i}>질문을 전달하지 못했어요.</small>);
+      }
+    }
+    start = i + 1;
+  }
+  return items;
+}
+
+function WorkSteps({ steps, scope }: { steps: Step[]; scope: Selection }) {
   const last = steps[steps.length - 1];
   const failures = steps.filter((s) => s.State === "failed").length;
   return (
@@ -251,7 +317,7 @@ export function Chat({ view, scope, status, alias, locked, act }: ChatProps) {
   useEffect(() => {
     const el = scroll.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [view, working, status?.Preview, status?.Steps?.length, status?.Phase, status?.Lines?.length]);
+  }, [view, working, status?.Preview, status?.Steps?.length, status?.Phase, status?.Lines?.length, status?.Prompt?.ID]);
   return (
     <div
       className="scroll"
@@ -287,7 +353,7 @@ export function Chat({ view, scope, status, alias, locked, act }: ChatProps) {
             </article>
           ),
         )}
-        {working && (
+        {working && (!status.Prompt || status.Prompt.Tool) && (
           <div className="wait" role="status">
             <span className="avatar">
               <Sparkle />
@@ -376,20 +442,19 @@ type ComposerProps = {
   send: () => void;
   stop: () => void;
 };
-export function Composer({
-  model,
-  project,
-  open,
-  locked,
+function ComposerInput({
+  question = false,
   active,
   pending,
   draft,
   change,
   send,
-  stop,
-}: ComposerProps) {
+  ready,
+}: Pick<ComposerProps, "active" | "pending" | "draft" | "change" | "send"> & {
+  question?: boolean;
+  ready: boolean;
+}) {
   const input = useRef<HTMLTextAreaElement>(null);
-  const ready = !locked && !pending && !!draft.trim();
   useEffect(() => {
     if (input.current) fitDraft(input.current);
   }, [draft, active]);
@@ -412,30 +477,44 @@ export function Composer({
     };
   }, []);
   return (
+    <textarea
+      ref={input}
+      autoFocus={question}
+      aria-label={question ? "답변" : "메시지"}
+      aria-describedby={question ? "agent-question" : undefined}
+      placeholder={
+        question
+          ? "답변을 입력하세요"
+          : pending
+            ? "중단된 요청을 먼저 확인하세요"
+            : "메시지를 입력하세요"
+      }
+      rows={1}
+      value={draft}
+      disabled={pending}
+      onChange={(e) => change(e.target.value)}
+      onKeyDown={(e) => {
+        if (
+          e.key === "Enter" &&
+          !e.shiftKey &&
+          !e.nativeEvent.isComposing &&
+          e.keyCode !== 229
+        ) {
+          e.preventDefault();
+          if (ready) send();
+        }
+      }}
+    />
+  );
+}
+
+export function Composer(props: ComposerProps) {
+  const { model, project, open, locked, pending, draft, send, stop } = props;
+  const ready = !locked && !pending && !!draft.trim();
+  return (
     <div className="compose-wrap">
       <div className="composer">
-        <textarea
-          ref={input}
-          aria-label="메시지"
-          placeholder={
-            pending ? "중단된 요청을 먼저 확인하세요" : "메시지를 입력하세요"
-          }
-          rows={1}
-          value={draft}
-          disabled={pending}
-          onChange={(e) => change(e.target.value)}
-          onKeyDown={(e) => {
-            if (
-              e.key === "Enter" &&
-              !e.shiftKey &&
-              !e.nativeEvent.isComposing &&
-              e.keyCode !== 229
-            ) {
-              e.preventDefault();
-              if (ready) send();
-            }
-          }}
-        />
+        <ComposerInput {...props} ready={ready} />
         <div className="toolbar">
           <button
             title={project || "프로젝트 연결"}
@@ -477,71 +556,90 @@ export function Composer({
   );
 }
 
-export function Question({
-  prompt,
-  respond,
-}: {
+type PromptProps = {
   prompt: Prompt;
-  respond: (a: string, v?: object) => Promise<void>;
+  respond: (a: string, v?: object) => Promise<boolean>;
+};
+
+export function Question({ prompt, respond, text, setText }: PromptProps & {
+  text: string;
+  setText: (value: string) => void;
 }) {
-  const [text, setText] = useState("");
   const [sent, setSent] = useState(false);
-  async function answer(approved = false) {
+  const ready = !!text.trim() && !sent;
+  async function answer() {
+    if (!ready) return;
+    setSent(true);
+    // Keep this prompt locked until polling drops it or returns a new ID.
+    if (!(await respond("answer", { Text: text }))) setSent(false);
+  }
+  return (
+    <div className="compose-wrap">
+      <div className="composer answering">
+        <div className="inline-question">
+          <MessageCircleQuestion aria-hidden="true" />
+          <p id="agent-question" tabIndex={0}>{prompt.Question}</p>
+        </div>
+        <ComposerInput
+          question
+          active
+          pending={sent}
+          draft={text}
+          change={setText}
+          ready={ready}
+          send={answer}
+        />
+        <div className="answer-actions">
+          <button disabled={sent} onClick={() => void respond("stop")}>
+            <Square size={14} fill="currentColor" /> 작업 중지
+          </button>
+          <button className="primary" disabled={!ready} onClick={answer}>
+            답변 보내기 <ArrowUp />
+          </button>
+        </div>
+      </div>
+      <div className="helper">Enter로 전송 · Shift + Enter로 줄바꿈</div>
+    </div>
+  );
+}
+
+export function Approval({ prompt, respond, switchAgent }: PromptProps & {
+  switchAgent: () => void;
+}) {
+  const [sent, setSent] = useState(false);
+  async function answer(approved: boolean) {
     if (sent) return;
     setSent(true);
-    try {
-      await respond("answer", { Approved: approved, Text: text });
-    } finally {
-      setSent(false);
-    }
+    if (!(await respond("answer", { Approved: approved }))) setSent(false);
   }
   return (
     <Dialog close={() => void respond("stop")}>
-      <h2>{prompt.Tool ? "작업 승인" : "추가 질문"}</h2>
-      {prompt.Tool ? (
-        <>
-          <p>
-            {prompt.AutoGuard && "Auto Guard에서 자동 승인하지 않았어요. "}이
-            작업을 한 번 허용할까요?
-          </p>
-          <strong>{prompt.Tool}</strong>
-          <pre>{prompt.Arguments}</pre>
-          <div className="row">
-            <button
-              className="outline"
-              disabled={sent}
-              onClick={() => void answer()}
-            >
-              거절
-            </button>
-            <button
-              className="primary"
-              disabled={sent}
-              onClick={() => void answer(true)}
-            >
-              한 번 허용
-            </button>
-          </div>
-        </>
-      ) : (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void answer();
-          }}
+      <h2>작업 승인</h2>
+      <p>
+        {prompt.AutoGuard && "Auto Guard에서 자동 승인하지 않았어요. "}이
+        작업을 한 번 허용할까요?
+      </p>
+      <strong>{prompt.Tool}</strong>
+      <pre>{prompt.Arguments}</pre>
+      <div className="row">
+        <button className="link" disabled={sent} onClick={switchAgent}>
+          에이전트 전환
+        </button>
+        <button
+          className="outline"
+          disabled={sent}
+          onClick={() => void answer(false)}
         >
-          <p>{prompt.Question}</p>
-          <input
-            autoFocus
-            placeholder="답변을 입력하세요"
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-          />
-          <button className="primary full" disabled={!text.trim() || sent}>
-            답변 보내기
-          </button>
-        </form>
-      )}
+          거절
+        </button>
+        <button
+          className="primary"
+          disabled={sent}
+          onClick={() => void answer(true)}
+        >
+          한 번 허용
+        </button>
+      </div>
     </Dialog>
   );
 }

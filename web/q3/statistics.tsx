@@ -426,10 +426,12 @@ function Dashboard({ data }: { data: Snapshot }) {
 
 export function Statistics({
   view,
+  waiting,
   back,
   menu,
 }: {
   view: View;
+  waiting: boolean;
   back: () => void;
   menu: () => void;
 }) {
@@ -467,6 +469,9 @@ export function Statistics({
           <ArrowLeft />
         </button>
         <h1>사용 통계</h1>
+        {waiting && (
+          <button className="context" onClick={back}>질문에 답하기</button>
+        )}
         <button
           className="icon"
           aria-label="통계 새로고침"

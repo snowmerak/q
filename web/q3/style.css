@@ -508,6 +508,52 @@ h1 {
 .active .composer {
   min-height: 96px;
 }
+.inline-question {
+  display: flex;
+  gap: 9px;
+  background: var(--subtle);
+  border-radius: 17px 17px 0 0;
+  border-bottom: 1px solid var(--line);
+  margin: -13px -14px 2px -16px;
+  padding: 11px 16px;
+}
+.inline-question svg {
+  color: var(--blue);
+  margin-top: 2px;
+}
+.inline-question p {
+  max-height: min(20dvh, 180px);
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+  font-weight: 550;
+}
+.answer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 13px;
+}
+.answer-actions button {
+  min-height: 34px;
+  gap: 6px;
+  padding: 0 10px;
+}
+.answer-actions button:first-child {
+  color: var(--muted);
+}
+.answer-actions button:first-child svg {
+  width: 12px;
+}
+.compose-wrap:has(.answering) {
+  max-height: 80%;
+  overflow: auto;
+}
+.answering textarea {
+  max-height: min(15dvh, 140px);
+}
 .scroll {
   flex: 1;
   min-height: 0;
@@ -538,6 +584,44 @@ h1 {
 }
 .work-steps {
   margin: 0 0 12px;
+}
+.question-history {
+  background: var(--subtle);
+  border-radius: 14px;
+  padding: 0 16px;
+  margin-bottom: 16px;
+}
+.question-history > div {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 10px;
+  padding: 12px 0;
+}
+.question-history > div + div {
+  border-top: 1px solid var(--line);
+}
+.question-history dt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--label);
+}
+.question-history > div:first-child dt {
+  color: var(--blue);
+}
+.question-history dd {
+  text-align: left;
+  white-space: pre-wrap;
+  line-height: 1.65;
+}
+@media (max-width: 760px) {
+  .question-history > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
 }
 .work-steps summary,
 .evidence summary {
@@ -882,6 +966,10 @@ dd {
   gap: 12px;
   justify-content: space-between;
   overflow-wrap: anywhere;
+}
+.workspace:has(.answering) .toast {
+  top: 58px;
+  bottom: auto;
 }
 .error,
 .first .error,

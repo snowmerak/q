@@ -33,8 +33,7 @@ type Server struct {
 	stopped        chan error
 	picker         Picker
 	cfg            config.Config
-	// Only the worker accesses these services. Gateway initialization is lazy
-	// so creating an agent doesn't require a reachable model provider.
+	// Providers are shared. Mutable tool and search clients belong to each agent.
 	client                   q3.ChatClient
 	providers                *providers
 	inference                *http.Server
@@ -43,16 +42,15 @@ type Server struct {
 	listenError, configError string
 	pendingReload            bool
 	retired                  sync.WaitGroup
-	library                  *q3.Library
 	mcp                      *task.MCPManager
 	mcpReady                 chan struct{}
 	mcpScope, mcpError       string
-	commands                 *task.CommandManager
 
 	mu         sync.Mutex
 	state      *q3.State // last committed state, read-only during an operation
-	active     *operation
-	status     status
+	store      q3.AgentStore
+	agents     map[string]*agentSlot
+	lastAgent  string
 	loomErrors map[string]string
 	desktop    desktopState
 }
@@ -108,7 +106,6 @@ func Open(parent context.Context, dir string, pick Picker) (*Server, error) {
 	}
 	ctx, cancel := context.WithCancel(parent)
 	s := &Server{ctx: ctx, cancel: cancel, lock: lock, dir: dir, cfg: cfg, state: state, picker: pick, host: listener.Addr().String(), key: uuid.NewString(), stopped: make(chan error, 1)}
-	s.commands = task.NewCommandManager(0)
 	s.http = &http.Server{Handler: s.handler(http.FileServerFS(assets)), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: time.Minute}
 	if err = s.startConfig(); err != nil {
 		_ = listener.Close()
@@ -139,20 +136,29 @@ func (s *Server) Close() {
 	_ = s.http.Close()
 	s.mu.Lock()
 	s.stopBackgroundTimerLocked()
-	active := s.active
+	var pending []chan struct{}
+	for _, slot := range s.agents {
+		if slot.active != nil {
+			pending = append(pending, slot.active.done)
+		}
+	}
 	if s.inference != nil {
 		_ = s.inference.Close()
 		s.inference = nil
 	}
 	s.mu.Unlock()
-	if active != nil {
-		<-active.done
+	for _, done := range pending {
+		<-done
 	}
-	s.commands.Close()
+	for _, slot := range s.agents {
+		if slot.commands != nil {
+			slot.commands.Close()
+		}
+		slot.library.Close()
+	}
 	s.providers.close()
 	s.retired.Wait()
 	s.mcp.Close()
-	s.library.Close()
 	_ = s.lock.Release()
 }
 
@@ -233,10 +239,18 @@ func (s *Server) handle(ctx context.Context, r request) (any, error) {
 	if s.ctx.Err() != nil {
 		return nil, context.Canceled
 	}
+	slot := s.agents[r.Agent]
 	switch r.Action {
+	case "questionExchange":
+		if r.Agent != "" && r.Session != "" && slot != nil && slot.active != nil && slot.status.Session == r.Session {
+			if pair, ok := slot.active.exchanges[r.ID]; ok {
+				return pair, nil
+			}
+		}
+		return nil, errors.New("이 대화에서 답변을 찾을 수 없습니다")
 	case "sessionContext":
-		if r.Agent != "" && r.Session != "" && s.active != nil && s.active.memory != nil && s.status.Agent == r.Agent && s.status.Session == r.Session {
-			return s.active.memory, nil
+		if r.Agent != "" && r.Session != "" && slot != nil && slot.active != nil && slot.active.memory != nil && slot.status.Session == r.Session {
+			return slot.active.memory, nil
 		}
 		if a := s.state.Lookup(r.Agent); a != nil && a.ID == r.Agent {
 			for _, session := range a.Sessions {
@@ -256,7 +270,7 @@ func (s *Server) handle(ctx context.Context, r request) (any, error) {
 	case "loom":
 		return s.loom(ctx, r)
 	case "loomGCPreview", "loomGC":
-		if s.active != nil {
+		if s.running() {
 			return nil, errors.New("진행 중인 작업이 끝난 뒤 Loom을 정리하세요")
 		}
 		return s.loom(ctx, r)
@@ -267,13 +281,16 @@ func (s *Server) handle(ctx context.Context, r request) (any, error) {
 	case "settings":
 		return s.settings(), nil
 	case "revision":
+		st := s.agentStatus(r.Agent)
 		review := ""
-		if s.status.Action == "idle" || s.status.Action == "deleteSession" {
-			review = s.status.ID
+		if st.Action == "idle" || st.Action == "deleteSession" {
+			review = st.ID
 		}
 		return data{"Revision": s.revision, "BackgroundReview": review, "Error": s.configError, "Listener": s.listenError}, nil
+	case "activity":
+		return s.activity(), nil
 	case "status":
-		return s.status, nil
+		return s.agentStatus(r.Agent), nil
 	case "project":
 		path, err := q3.Project(r.Project)
 		if err != nil {
@@ -290,29 +307,30 @@ func (s *Server) handle(ctx context.Context, r request) (any, error) {
 		}
 		return v, nil
 	case "idle":
-		// A delayed web timer must never interrupt another review or start
-		// a second one while the tray owns the idle deadline.
-		if s.active != nil || s.desktop.hidden {
-			return s.status, nil
+		if s.desktop.hidden || slot != nil && slot.active != nil {
+			return s.agentStatus(r.Agent), nil
 		}
 	case "stop", "answer":
-		op := s.active
-		if op == nil || r.Agent != s.status.Agent {
+		if slot == nil || slot.active == nil {
 			return nil, errors.New("이미 끝난 작업입니다")
 		}
-		if r.Action == "stop" && r.ID == s.status.ID {
+		op, st := slot.active, &slot.status
+		if r.Action == "stop" && r.ID == st.ID {
 			op.cancel()
 			return data{}, nil
 		}
-		if r.Action == "answer" && s.status.Prompt != nil && r.ID == s.status.Prompt.ID {
+		if r.Action == "answer" && st.Prompt != nil && r.ID == st.Prompt.ID {
 			op.answer <- r
-			s.status.Prompt = nil
+			st.Prompt = nil
 			return data{}, nil
 		}
 		return nil, errors.New("대기 중인 요청이 바뀌었습니다")
 	}
-	if s.active != nil && s.status.Action == "idle" {
-		op := s.active
+	if r.Action == "create" {
+		r.Agent, slot = "", nil
+	}
+	if slot != nil && slot.active != nil && slot.status.Action == "idle" {
+		op := slot.active
 		op.cancel()
 		s.mu.Unlock()
 		select {
@@ -324,19 +342,22 @@ func (s *Server) handle(ctx context.Context, r request) (any, error) {
 			return nil, ctx.Err()
 		}
 	}
-	if s.active != nil {
-		return nil, errors.New("진행 중인 작업이 있습니다")
+	if slot != nil && slot.active != nil {
+		return nil, errors.New("이 에이전트에 진행 중인 작업이 있습니다")
 	}
 	if s.ctx.Err() != nil {
 		return nil, context.Canceled
 	}
 	if r.Action == "configure" {
+		if s.running() {
+			return nil, errors.New("모든 에이전트의 작업이 끝난 뒤 설정을 저장하세요")
+		}
 		return s.saveSettings(r.Settings)
 	}
 	return s.start(r)
 }
 
-func (s *Server) services(ctx context.Context, loop *q3.Loop, needLibrary bool) error {
+func (s *Server) services(ctx context.Context, loop *q3.Loop) error {
 	loop.Client = s.client
 	if loop.Client == nil {
 		g, err := s.providers.get(s.ctx, s.cfg)
@@ -349,19 +370,15 @@ func (s *Server) services(ctx context.Context, loop *q3.Loop, needLibrary bool) 
 		lengths := s.providers.gw.ContextLengths(ctx, loop.Model, loop.ReviewModel)
 		loop.ChatWindow, loop.ReviewWindow = lengths[loop.Model], lengths[loop.ReviewModel]
 	}
-	if needLibrary {
-		s.openLibrary(ctx)
-	}
-	loop.Library = s.library
 	return nil
 }
 
-func (s *Server) openLibrary(ctx context.Context) {
-	if s.library == nil {
+func (s *Server) openLibrary(ctx context.Context, slot *agentSlot) {
+	if slot.library == nil {
 		lib, err := q3.NewLibrary(ctx, s.dir, s.cfg, io.Discard)
 		if err != nil {
-			s.warn("검색 연결 실패 · " + err.Error())
+			s.warn(slot, "검색 연결 실패 · "+err.Error())
 		}
-		s.library = lib
+		slot.library = lib
 	}
 }

@@ -257,6 +257,7 @@ function Loom({ scope, locked }: { scope: Selection; locked: boolean }) {
   );
 }
 export function Usage({
+  storageLocked,
   view,
   scope,
   compact,
@@ -267,6 +268,7 @@ export function Usage({
   scope: Selection;
   compact: () => void;
   locked: boolean;
+  storageLocked: boolean;
   showStatistics: () => void;
 }) {
   const [tab, setTab] = useState(scope.Session ? 0 : 1);
@@ -292,7 +294,7 @@ export function Usage({
         ))}
       </nav>
       {tab === 2 ? (
-        <Loom key={JSON.stringify(scope)} scope={scope} locked={locked} />
+        <Loom key={JSON.stringify(scope)} scope={scope} locked={storageLocked} />
       ) : (
         <>
           {tab === 0 && (

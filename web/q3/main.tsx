@@ -16,6 +16,7 @@ import {
   blank,
   errorMessage,
   name,
+  type Activity,
   type AgentModels,
   type Panel,
   type Selection,
@@ -24,7 +25,7 @@ import {
   type View,
 } from "./api";
 import { Sidebar, PanelContent, Dialog } from "./panels";
-import { Chat, Composer, FirstAgent, Orb, Question } from "./chat";
+import { Approval, Chat, Composer, FirstAgent, Orb, Question } from "./chat";
 import { SettingsPanel } from "./settings";
 import { ContextRail } from "./context-rail";
 import "./style.css";
@@ -47,7 +48,11 @@ function App() {
   const [deleting, setDeleting] = useState<Thread>();
   const [status, setStatus] = useState<Status>();
   const [error, setError] = useState("");
-  const [model, setModel] = useState("");
+  const [models, setModels] = useState<Record<string, string>>({});
+  const model = models[selection.Agent] || "";
+  function setModel(value: string) {
+    setModels((old) => ({ ...old, [selection.Agent]: value }));
+  }
   const delay = view?.IdleSeconds ?? 30;
   const revision = useRef(0);
   const [collapsed, setCollapsed] = useState(false);
@@ -60,58 +65,82 @@ function App() {
   }
   const [mobile, setMobile] = useState(false);
   const [sending, setSending] = useState(false);
-  const [draft, setDraft] = useState("");
+  const [activity, setActivity] = useState<Activity>({});
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const draft = drafts[selection.Agent] || "";
+  function setDraft(value: string) {
+    setDrafts((old) => ({ ...old, [selection.Agent]: value }));
+  }
+  const [answers, setAnswers] = useState<Record<string, { id: string; text: string }>>({});
+  const positions = useRef(new Map<string, Selection>());
+  const switching = useRef(false);
   const serial = useRef(0);
-  const submitted = useRef("");
-  const refresh = useCallback(async (sel: Selection, initial = false) => {
+  const submitted = useRef(new Map<string, string>());
+  const refresh = useCallback(async (sel: Selection) => {
     const id = ++serial.current;
     try {
-      let v = await api<View>("view", sel);
-      if (initial && v.Status.Busy) {
-        sel = { ...blank, Agent: v.Status.Agent, Session: v.Status.Session };
-        v = await api<View>("view", sel);
-      }
+      const v = await api<View>("view", sel);
       if (id !== serial.current) return;
       const exists = v.Sessions?.some((s) => s.ID === sel.Session);
-      const inflight = v.Status.Busy && v.Status.Session === sel.Session;
+      const inflight = v.Status.Busy && v.Status.Session;
       setSelection({
         Agent: v.Agent,
-        Session: exists || inflight ? sel.Session : "",
+        Session: inflight || (exists ? sel.Session : ""),
         Project: v.Project,
       });
-      if (sel.Session && !exists && !inflight && submitted.current) {
-        const text = submitted.current;
-        setDraft((d) => d || text);
+      const text = submitted.current.get(v.Agent);
+      if (sel.Session && !exists && !inflight && text) {
+        setDrafts((d) => ({ ...d, [v.Agent]: d[v.Agent] || text }));
       }
-      if (!inflight) submitted.current = "";
+      if (!inflight) submitted.current.delete(v.Agent);
       setView(v);
       if (revision.current !== v.Revision) {
-        setModel("");
+        setModels({});
         revision.current = v.Revision;
       }
       setStatus(v.Status);
+      if (switching.current && v.Status.Session === sel.Session) {
+        setError(v.Status.Error || v.Status.Warning);
+      }
     } catch (e) {
       if (id === serial.current) setError(errorMessage(e));
     }
   }, []);
   useEffect(() => {
-    const init = window.setTimeout(() => void refresh(blank, true), 0);
+    const init = window.setTimeout(() => void refresh(blank), 0);
     return () => window.clearTimeout(init);
   }, [refresh]);
   const busy = !!status?.Busy;
   const locked = sending || (busy && status?.Action !== "idle");
   const current = view?.Agents?.find((a) => a.ID === selection.Agent);
   const pollID = status?.ID;
+  const multiple = (view?.Agents?.length ?? 0) > 1;
+  useEffect(() => {
+    if (!multiple) return;
+    let live = true;
+    let timer: number;
+    async function update() {
+      try {
+        const next = await api<Activity>("activity");
+        if (live) setActivity(next);
+      } catch {
+        // The selected conversation reports connection errors.
+      }
+      if (live) timer = window.setTimeout(update, 1500);
+    }
+    void update();
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [multiple, panel, busy, selection.Agent]);
   useEffect(() => {
     if (!view || busy || sending || panel) return;
     let live = true;
     const timer = window.setInterval(async () => {
       try {
         const x = await api<{ Revision: number; BackgroundReview: string }>(
-          "revision",
+          "revision", { Agent: selection.Agent },
         );
         if (
-          live &&
+          live && !switching.current &&
           (x.Revision !== revision.current ||
             (x.BackgroundReview && x.BackgroundReview !== status?.ID))
         )
@@ -131,18 +160,18 @@ function App() {
       timer: number;
     async function poll() {
       try {
-        const next = await api<Status>("status");
+        const next = await api<Status>("status", { Agent: selection.Agent });
         if (!live) return;
-        if (!next.Busy) {
+        if (!next.Busy && !switching.current) {
           await refresh(selection);
-          if (live) {
+          if (live && !switching.current) {
             setError(next.Error || next.Warning);
             if (!next.Error && ["index", "learn"].includes(next.Action))
               setPanel("memory");
           }
           return;
         }
-        setStatus(next);
+        if (!switching.current) setStatus(next);
       } catch (e) {
         if (live) setError(errorMessage(e));
       }
@@ -162,6 +191,8 @@ function App() {
   }, [pollID, busy, selection, refresh, status?.Action]);
   const start = useCallback(
     async (action: string, extra: object = {}) => {
+      if (switching.current) return;
+      const generation = serial.current;
       const idle = action === "idle";
       if (!idle) {
         setSending(true);
@@ -173,11 +204,12 @@ function App() {
           Model: model,
           ...extra,
         });
+        if (generation !== serial.current) return;
         setStatus(next);
         if (action === "send") {
-          submitted.current = String("Text" in extra ? extra.Text : "");
+          submitted.current.set(selection.Agent, String("Text" in extra ? extra.Text : ""));
           setSelection((s) => ({ ...s, Session: next.Session }));
-          setDraft("");
+          setDrafts((old) => ({ ...old, [selection.Agent]: "" }));
         }
       } catch (e) {
         if (!idle) setError(errorMessage(e));
@@ -215,12 +247,19 @@ function App() {
     return () => window.clearTimeout(timer);
   }, [delay, view, current, busy, sending, draft, panel, start]);
   function select(next: Partial<Selection>) {
-    if (locked) return;
+    const other = next.Agent && next.Agent !== selection.Agent;
+    if (switching.current || sending || (locked && !other)) return;
     setStatistics(false);
-    if (next.Agent && next.Agent !== selection.Agent) setModel("");
     setMobile(false);
     setPanel("");
     setError("");
+    if (other && next.Agent) {
+      positions.current.set(selection.Agent, selection);
+      switching.current = true;
+      void refresh(positions.current.get(next.Agent) ?? { ...blank, Agent: next.Agent })
+        .finally(() => { switching.current = false; });
+      return;
+    }
     if (statistics && next.Session && next.Session === selection.Session) return;
     if (
       panel !== "project" &&
@@ -267,14 +306,27 @@ function App() {
     );
   }
   async function respond(Action: string, fields: object = {}) {
+    const generation = serial.current;
+    setError("");
     try {
       await api(Action, {
         Agent: status?.Agent,
         ID: Action === "stop" ? status?.ID : status?.Prompt?.ID,
         ...fields,
       });
+      const agent = status?.Agent;
+      if (agent && status?.Prompt && !status.Prompt.Tool) {
+        setAnswers((old) => {
+          if (old[agent]?.id !== status.Prompt?.ID) return old;
+          const next = { ...old };
+          delete next[agent];
+          return next;
+        });
+      }
+      return true;
     } catch (e) {
-      setError(errorMessage(e));
+      if (serial.current === generation) setError(errorMessage(e));
+      return false;
     }
   }
   if (!view)
@@ -282,11 +334,14 @@ function App() {
       <main className="loading">
         {error || "Q3를 여는 중…"}
         {error && (
-          <button onClick={() => void refresh(blank, true)}>다시 연결</button>
+          <button onClick={() => void refresh(blank)}>다시 연결</button>
         )}
       </main>
     );
   const project = selection.Project;
+  const globalLocked = locked || Object.keys(activity).length > 0;
+  const prompt = status?.Prompt;
+  const question = prompt && !prompt.Tool ? prompt : null;
   const contextWindow =
     status?.Busy &&
     status.Agent === selection.Agent &&
@@ -326,6 +381,8 @@ function App() {
       )}
       <Sidebar
         view={view}
+        activity={activity}
+        sending={sending}
         alias={current?.Alias}
         locked={locked}
         selected={statistics ? "" : selection.Session}
@@ -348,6 +405,7 @@ function App() {
       {statistics && (
         <Statistics
           view={view}
+          waiting={!!question}
           back={() => setStatistics(false)}
           menu={showSidebar}
         />
@@ -443,18 +501,30 @@ function App() {
                 <h1>어떤 이야기를 나눌까요?</h1>
               </div>
             )}
-            <Composer
-              model={model || current.Models.Chat || view.Model}
-              project={project}
-              open={setPanel}
-              active={active}
-              locked={locked}
-              pending={view.Pending}
-              draft={draft}
-              change={setDraft}
-              stop={() => void respond("stop")}
-              send={() => void start("send", { Text: draft })}
-            />
+            {question ? (
+              <Question
+                key={question.ID}
+                prompt={question}
+                respond={respond}
+                text={answers[selection.Agent]?.id === question.ID ? answers[selection.Agent].text : ""}
+                setText={(text) => setAnswers((old) => ({
+                  ...old, [selection.Agent]: { id: question.ID, text },
+                }))}
+              />
+            ) : (
+              <Composer
+                model={model || current.Models.Chat || view.Model}
+                project={project}
+                open={setPanel}
+                active={active}
+                locked={locked}
+                pending={view.Pending}
+                draft={draft}
+                change={setDraft}
+                stop={() => void respond("stop")}
+                send={() => void start("send", { Text: draft })}
+              />
+            )}
           </section>
         )}
         {error && (
@@ -480,7 +550,7 @@ function App() {
           close={toggleRail}
         />
       )}
-      {panel && !status?.Prompt && (
+      {panel && (!prompt?.Tool || panel === "agents") && (
         <Dialog key={panel} close={close}>
           {panel === "deleteSession" && deleting ? (
             <>
@@ -515,6 +585,7 @@ function App() {
             </>
           ) : panel === "usage" ? (
             <Usage
+              storageLocked={globalLocked}
               scope={selection}
               view={{ ...view, Window: contextWindow }}
               showStatistics={showStatistics}
@@ -526,13 +597,14 @@ function App() {
             />
           ) : panel === "settings" ? (
             <SettingsPanel
-              locked={locked}
+              locked={globalLocked}
               models={view.Models}
               saved={() => refresh(selection)}
             />
           ) : (
             <PanelContent
               panel={panel}
+              activity={activity}
               view={view}
               locked={locked}
               model={model}
@@ -548,12 +620,8 @@ function App() {
           )}
         </Dialog>
       )}
-      {status?.Prompt && (
-        <Question
-          key={status.Prompt.ID}
-          prompt={status.Prompt}
-          respond={respond}
-        />
+      {prompt?.Tool && panel !== "agents" && (
+        <Approval key={prompt.ID} prompt={prompt} respond={respond} switchAgent={() => setPanel("agents")} />
       )}
     </div>
   );

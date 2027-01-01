@@ -57,7 +57,7 @@ func TestLMStudioContextLengths(t *testing.T) {
 	length.Store(49152)
 	reads.Store(0)
 	loop := &q3.Loop{Model: "mac/org/chat", ReviewModel: "mac/review"}
-	if err := s.services(t.Context(), loop, false); err != nil || loop.ChatWindow != 49152 || loop.ReviewWindow != 32768 || reads.Load() != 1 {
+	if err := s.services(t.Context(), loop); err != nil || loop.ChatWindow != 49152 || loop.ReviewWindow != 32768 || reads.Load() != 1 {
 		t.Fatal("expected one live lookup for both roles", err, loop.ChatWindow, loop.ReviewWindow, reads.Load())
 	}
 	v := s.settings()

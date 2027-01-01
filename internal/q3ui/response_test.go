@@ -18,11 +18,12 @@ func TestPlainAndSubmittedMessages(t *testing.T) {
 	if len(v.Messages) != 3 || v.Messages[1].Text != "준비할게요." || v.Messages[1].Submitted || !v.Messages[2].Submitted || v.Messages[2].Text != "최종 답변" || strings.Contains(string(b), "hidden draft") {
 		t.Fatal(v.Messages)
 	}
-	s.progress("plain", "준비할게요.")
-	s.progress("generate", "")
-	s.progress("submitted", "최종 답변")
-	s.progress("generate", "")
-	if len(s.status.Lines) != 2 || s.status.Lines[0].Submitted || !s.status.Lines[1].Submitted || s.status.Preview != "" {
-		t.Fatal(s.status)
+	slot := s.agents[id]
+	s.progress(slot, "plain", "준비할게요.")
+	s.progress(slot, "generate", "")
+	s.progress(slot, "submitted", "최종 답변")
+	s.progress(slot, "generate", "")
+	if len(slot.status.Lines) != 2 || slot.status.Lines[0].Submitted || !slot.status.Lines[1].Submitted || slot.status.Preview != "" {
+		t.Fatal(slot.status)
 	}
 }

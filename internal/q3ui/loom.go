@@ -25,10 +25,10 @@ func (s *Server) loom(ctx context.Context, r request) (any, error) {
 		return nil, errors.New("저장소 범위를 확인하세요")
 	}
 	project := r.Project
-	if r.Session != "" && s.active != nil && s.status.Agent == a.ID && s.status.Session == r.Session {
+	if slot := s.agents[a.ID]; r.Session != "" && slot != nil && slot.active != nil && slot.status.Session == r.Session {
 		// The first turn may have stored artifacts before its new session
 		// exists in the published snapshot. Use the worker's fixed scope.
-		project = s.active.project
+		project = slot.active.project
 		if r.Project != "" && r.Project != project {
 			return nil, errors.New("저장소 범위를 확인하세요")
 		}
@@ -133,7 +133,7 @@ func (s *Server) runLoomGC() {
 // entry supplied by an API client or sweep from a stale agent snapshot.
 func (s *Server) sweepLoom() {
 	s.mu.Lock()
-	if s.active != nil || s.cfg.Storage.Blob.LoomGC.Disabled {
+	if s.running() || s.cfg.Storage.Blob.LoomGC.Disabled {
 		s.mu.Unlock()
 		return
 	}
@@ -154,7 +154,7 @@ func (s *Server) sweepLoom() {
 				continue
 			}
 			s.mu.Lock()
-			if s.ctx.Err() != nil || s.active != nil || s.cfg.Storage.Blob.LoomGC.Disabled {
+			if s.ctx.Err() != nil || s.running() || s.cfg.Storage.Blob.LoomGC.Disabled {
 				s.mu.Unlock()
 				return
 			}

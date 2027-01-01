@@ -57,7 +57,7 @@ func (s *Server) stopBackgroundTimerLocked() {
 // interval and run it through the same cancellable worker as foreground reviews.
 func (s *Server) scheduleBackgroundLocked() {
 	s.stopBackgroundTimerLocked()
-	if !s.desktop.hidden || s.active != nil || s.ctx.Err() != nil || s.cfg.Q3 == nil || s.cfg.Q3.IdleSeconds <= 0 || s.status.Error != "" {
+	if !s.desktop.hidden || s.running() || s.ctx.Err() != nil || s.cfg.Q3 == nil || s.cfg.Q3.IdleSeconds <= 0 || s.agentStatus(s.desktop.agent).Error != "" {
 		return
 	}
 	agent := s.desktop.agent
@@ -74,11 +74,13 @@ func (s *Server) scheduleBackgroundLocked() {
 			return
 		}
 		s.desktop.timer = nil
-		if !s.desktop.hidden || s.ctx.Err() != nil || s.active != nil || s.desktop.agent != agent {
+		if !s.desktop.hidden || s.ctx.Err() != nil || s.running() || s.desktop.agent != agent {
 			return
 		}
 		if _, err := s.start(request{Action: "idle", Agent: agent}); err != nil {
-			s.status.Error = err.Error()
+			if slot := s.agents[agent]; slot != nil {
+				slot.status.Error = err.Error()
+			}
 		}
 	})
 	s.desktop.timer = timer

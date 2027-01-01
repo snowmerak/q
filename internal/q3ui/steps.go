@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/google/uuid"
 	llm "github.com/snowmerak/q/v3/pkg/llm"
 	"github.com/snowmerak/q/v3/pkg/memory"
 	"github.com/snowmerak/q/v3/pkg/task"
@@ -14,26 +15,29 @@ import (
 
 type step struct {
 	Tool, State string
-	Details     []detail `json:",omitempty"`
-	Result      string   `json:",omitempty"`
-	Loom        string   `json:",omitempty"`
+	Exchange    *exchange `json:",omitempty"`
+	ExchangeID  string    `json:",omitempty"`
+	Details     []detail  `json:",omitempty"`
+	Result      string    `json:",omitempty"`
+	Loom        string    `json:",omitempty"`
 	loomInput   string
 }
 
 type detail struct{ Label, Value string }
+type exchange struct{ Question, Answer string }
 
 // Task boundaries and their internal summaries never enter the activity list.
 func visibleTool(name string) bool {
 	return name != "" && name != "task_start" && name != "task_complete"
 }
 
-func (s *Server) toolProgress(call llm.ToolCall, phase, result string) {
+func (s *Server) toolProgress(slot *agentSlot, call llm.ToolCall, phase, result string) {
 	if !visibleTool(call.Function.Name) {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := &s.status
+	st := &slot.status
 	if phase == "tool" {
 		st.Phase = phase
 		st.Steps = append(st.Steps, describeCall(call, "running"))
@@ -43,10 +47,23 @@ func (s *Server) toolProgress(call llm.ToolCall, phase, result string) {
 	// Status snapshots may still be encoded after unlocking.
 	if n := len(st.Steps); n > 0 && st.Steps[n-1].State == "running" {
 		st.Steps = slices.Clone(st.Steps)
+		if call.Function.Name == "ask_to_user" {
+			st.Steps[n-1] = describeCall(call, phase)
+		}
 	} else {
 		st.Steps = append(st.Steps, describeCall(call, phase))
 	}
-	st.Steps[len(st.Steps)-1].finish(phase, result)
+	last := &st.Steps[len(st.Steps)-1]
+	last.finish(phase, result)
+	// The UI fetches a live exchange once, separately from the status poll.
+	if last.Exchange != nil && slot.active != nil {
+		if slot.active.exchanges == nil {
+			slot.active.exchanges = make(map[string]exchange)
+		}
+		last.ExchangeID = uuid.NewString()
+		slot.active.exchanges[last.ExchangeID] = *last.Exchange
+		last.Exchange = nil
+	}
 }
 
 // Project only known fields. Never forward entire argument objects, file
@@ -94,6 +111,11 @@ func describeCall(call llm.ToolCall, state string) step {
 		st.Details = append(st.Details, detail{label, value})
 	}
 	switch st.Tool {
+	case "ask_to_user":
+		var question string
+		if state != "running" && json.Unmarshal(args["question"], &question) == nil && strings.TrimSpace(question) != "" {
+			st.Exchange = &exchange{Question: question}
+		}
 	case "read_file":
 		add("경로", "path")
 		add("시작 줄", "start_line")
@@ -151,6 +173,14 @@ func describeCall(call llm.ToolCall, state string) step {
 
 func (st *step) finish(phase, result string) {
 	st.State = phase
+	if st.Exchange != nil {
+		// A clarification is conversational text. Never parse the user's
+		// answer as a Loom reference, approval decision or command result.
+		if phase == "done" {
+			st.Exchange.Answer = result
+		}
+		return
+	}
 	// Only link the spill header, never URIs embedded in a file or preview.
 	if match := spillHeader.FindStringSubmatch(strings.TrimPrefix(result, "tool failed: ")); match != nil {
 		st.Loom = match[1]

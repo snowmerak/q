@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/google/uuid"
@@ -19,9 +20,56 @@ import (
 // State is owned by a single Q3 process holding the data directory lock.
 // Alias is for local selection only. Never serialize State into a model prompt.
 type State struct {
-	Agents []*Agent
-	path   string
+	Agents  []*Agent
+	path    string
+	store   *AgentStore
+	owner   string
+	version uint64
 }
+
+// AgentStore coordinates independent workers under the process directory lock.
+// Each worker owns one agent. An empty owner is only for appending a new agent.
+type AgentStore struct {
+	mu      sync.Mutex
+	version uint64
+}
+
+func (w *AgentStore) Load(dir, owner string) (*State, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	s, err := Load(dir)
+	if err != nil {
+		return nil, err
+	}
+	s.store, s.owner, s.version = w, owner, w.version
+	return s, nil
+}
+
+// Rebase only when another worker committed since this snapshot. Keep the
+// worker's original Agent pointer: its loop still owns the session in it.
+func (s *State) rebase() error {
+	fresh, err := Load(filepath.Dir(s.path))
+	if err != nil {
+		return err
+	}
+	if s.owner == "" {
+		a := s.Agents[len(s.Agents)-1]
+		if err := fresh.checkAlias(a.Alias); err != nil {
+			return err
+		}
+		s.Agents = append(fresh.Agents, a)
+		return nil
+	}
+	for i, a := range fresh.Agents {
+		if a.ID == s.owner {
+			fresh.Agents[i] = s.Lookup(s.owner)
+			s.Agents = fresh.Agents
+			return nil
+		}
+	}
+	return errors.New("agent no longer exists")
+}
+
 type Agent struct {
 	Discovered            map[string]string `json:",omitempty"`
 	Usage                 []Metric
@@ -77,6 +125,8 @@ type Session struct {
 	RecallIDs      []string
 	MemoRecallIDs  []string `json:",omitempty"`
 	Clarifications []string
+	// History offsets distinguish actual answers from tool errors with identical text.
+	AnsweredQuestions []int `json:",omitempty"`
 }
 type Fact struct {
 	Scope, Key, Value, Source, TurnID string
@@ -113,11 +163,27 @@ func Load(dir string) (*State, error) {
 }
 
 func (s *State) Save() error {
+	if w := s.store; w != nil {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if s.version != w.version {
+			if err := s.rebase(); err != nil {
+				return err
+			}
+		}
+	}
 	b, err := json.Marshal(s)
 	if err != nil {
 		return err
 	}
-	return fsutil.WriteFileAtomic(s.path, b, 0600)
+	if err := fsutil.WriteFileAtomic(s.path, b, 0600); err != nil {
+		return err
+	}
+	if s.store != nil {
+		s.store.version++
+		s.version = s.store.version
+	}
+	return nil
 }
 func (s *State) Lookup(label string) *Agent {
 	for _, a := range s.Agents {

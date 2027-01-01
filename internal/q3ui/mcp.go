@@ -64,7 +64,7 @@ func (s *Server) mcpStatus() data {
 }
 
 func (s *Server) mcpActionLocked(r request) (any, error) {
-	if s.mcpBusy() || s.active != nil {
+	if s.mcpBusy() || s.running() {
 		return nil, errors.New("작업이나 연결이 끝난 뒤 다시 시도하세요")
 	}
 	if r.Revision != s.revision {
@@ -91,4 +91,23 @@ func (s *Server) mcpActionLocked(r request) (any, error) {
 		return data{}, nil
 	}
 	return nil, errors.New("저장된 MCP 서버를 선택하세요")
+}
+
+// Reuse the configured transport while the scope is unchanged. When an
+// overlapping agent still owns it, its worker retires it after the turn.
+func (s *Server) bindMCPLocked(op *operation, scope string) {
+	if len(s.cfg.Tools.MCPServers) == 0 {
+		return
+	}
+	if s.mcpScope != "" && s.mcpScope != scope {
+		for _, other := range s.agents {
+			if other.active != nil && other.active.mcp == s.mcp {
+				s.mcp = nil
+				break
+			}
+		}
+		s.configureMCPLocked(s.cfg.Tools.MCPServers, true)
+	}
+	s.mcpScope = scope
+	op.mcp, op.mcpReady = s.mcp, s.mcpReady
 }

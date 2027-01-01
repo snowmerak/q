@@ -96,11 +96,11 @@ func TestLoomManualGC(t *testing.T) {
 		t.Fatal("stale preview")
 	}
 	sess.Digest.Text = ""
-	s.active = &operation{}
+	s.agents = map[string]*agentSlot{"busy": {active: &operation{}}}
 	if _, err := s.handle(t.Context(), r); err == nil {
 		t.Fatal("GC during active turn")
 	}
-	s.active = nil
+	delete(s.agents, "busy")
 	if got := run(t, s, r).(task.LoomGCResult); got != preview {
 		t.Fatal(got)
 	}

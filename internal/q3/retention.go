@@ -31,7 +31,10 @@ func (l *Loop) requestAnchors(end, anchor int) string {
 			e.Request = m.Content
 		case llm.RoleTool:
 			c, ok := pairedCall(h, i)
-			if !ok || (c.Function.Name != "task_start" && c.Function.Name != "ask_to_user") || failedResult(m.Content) {
+			if !ok || (c.Function.Name != "task_start" && c.Function.Name != "ask_to_user") {
+				continue
+			}
+			if c.Function.Name == "ask_to_user" && !l.Session.QuestionAnswered(i) || c.Function.Name == "task_start" && failedResult(m.Content) {
 				continue
 			}
 			var a toolArguments
@@ -75,6 +78,16 @@ func pairedCall(h []llm.Message, i int) (llm.ToolCall, bool) {
 		}
 	}
 	return llm.ToolCall{}, false
+}
+
+// QuestionAnswered is called for the tool result paired with ask_to_user.
+// Older sessions have only the result text to distinguish interruptions.
+func (s *Session) QuestionAnswered(at int) bool {
+	if at < 0 || at >= len(s.History) || s.History[at].Role != llm.RoleTool {
+		return false
+	}
+	_, answered := slices.BinarySearch(s.AnsweredQuestions, at)
+	return answered || !failedResult(s.History[at].Content)
 }
 
 func failedResult(text string) bool {

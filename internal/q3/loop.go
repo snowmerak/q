@@ -498,7 +498,10 @@ func (l *Loop) Turn(ctx context.Context, input string) (retErr error) {
 				answer = strings.ToValidUTF8(answer[:32000], "") + " [truncated]"
 			}
 			l.record(llm.Message{Role: llm.RoleTool, ToolCallID: c.ID, Content: answer})
-			if callErr != nil || strings.HasPrefix(result, "tool failed:") {
+			if callErr == nil && c.Function.Name == "ask_to_user" {
+				s.AnsweredQuestions = append(s.AnsweredQuestions, len(s.History)-1)
+				l.reportTool(c, "done", answer)
+			} else if callErr != nil || strings.HasPrefix(result, "tool failed:") {
 				l.reportTool(c, "failed", result)
 			} else {
 				l.reportTool(c, "done", result)

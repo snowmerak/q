@@ -285,7 +285,7 @@ func (s *Server) startConfig() error {
 }
 
 func (s *Server) reloadLocked() {
-	if s.active != nil {
+	if s.running() {
 		s.pendingReload = true
 		return
 	}
@@ -317,8 +317,10 @@ func (s *Server) applyLocked(next config.Config, ln net.Listener, bindErr error)
 	oldSearch.ToolApproval = newSearch.ToolApproval
 	oldSearch.Theme, oldSearch.IdleSeconds, oldSearch.AutoSkills = newSearch.Theme, newSearch.IdleSeconds, newSearch.AutoSkills
 	if !same(s.cfg.Embeddings, next.Embeddings) || !same(s.cfg.Decisions, next.Decisions) || !same(s.cfg.LLM.Providers, next.LLM.Providers) || oldSearch != newSearch {
-		s.library.Close()
-		s.library = nil
+		for _, slot := range s.agents {
+			slot.library.Close()
+			slot.library = nil
+		}
 	}
 	if !same(s.cfg.Tools.MCPServers, next.Tools.MCPServers) {
 		s.mcpError = ""

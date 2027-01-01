@@ -216,11 +216,36 @@ func TestWindowProgressBetweenTools(t *testing.T) {
 	if err != nil || strings.Contains(string(raw), "private-result") {
 		t.Fatal("tool body published with progress", err)
 	}
-	run(t, s, request{Action: "answer", Agent: a, ID: next.Prompt.ID, Text: answer})
+	if len(next.Steps) != 2 || next.Steps[0].ExchangeID == "" || next.Steps[1].ExchangeID != "" {
+		t.Fatal("expected only the first exchange to be ready")
+	}
+	lookup := request{Action: "questionExchange", Agent: a, Session: sent.Session, ID: next.Steps[0].ExchangeID}
+	if got := run(t, s, lookup).(exchange); got.Question != "first?" || got.Answer != answer {
+		t.Fatal("missing live question or answer")
+	}
+	for _, other := range []request{
+		{Action: lookup.Action, Agent: "other", Session: lookup.Session, ID: lookup.ID},
+		{Action: lookup.Action, Agent: a, Session: "other", ID: lookup.ID},
+		{Action: lookup.Action, Agent: a, Session: lookup.Session, ID: "other"},
+	} {
+		if _, err := s.handle(t.Context(), other); err == nil {
+			t.Fatal("accepted unrelated exchange lookup")
+		}
+	}
+	secondAnswer := "Error: 이 문구를 그대로 써 줘.\n" + answer
+	run(t, s, request{Action: "answer", Agent: a, ID: next.Prompt.ID, Text: secondAnswer})
 	done := until(t, s, func(st status) bool { return !st.Busy })
 	view := run(t, s, request{Action: "view", Agent: a, Session: sent.Session}).(view)
 	if done.Window.Limit != 0 || view.Window.Used < next.Window.Used+len(answer)/4 {
 		t.Fatalf("stale window after completion: %+v, %+v", done.Window, view.Window)
+	}
+	if _, err := s.handle(t.Context(), lookup); err == nil {
+		t.Fatal("finished operation still exposed a live exchange")
+	}
+	steps := view.Messages[1].Steps
+	if len(steps) != 2 || steps[0].Exchange == nil || *steps[0].Exchange != (exchange{"first?", answer}) ||
+		steps[1].Exchange == nil || *steps[1].Exchange != (exchange{"second?", secondAnswer}) {
+		t.Fatal("lost or mispaired exchanges on reload")
 	}
 }
 
@@ -326,6 +351,9 @@ func TestStopAndResume(t *testing.T) {
 	if !paused.Pending || len(paused.Messages) != 2 || paused.Messages[1].Role != "tool" || len(paused.Messages[1].Steps) != 1 ||
 		paused.Messages[1].Steps[0].State != "failed" {
 		t.Fatal("lost interrupted turn", paused.Messages)
+	}
+	if pair := paused.Messages[1].Steps[0].Exchange; pair == nil || pair.Question != "test" || pair.Answer != "" {
+		t.Fatal("interruption must not appear as a user answer", pair)
 	}
 	run(t, s, request{Action: "resume", Agent: id, Session: op.Session})
 	until(t, s, done)

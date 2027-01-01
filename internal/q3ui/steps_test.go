@@ -36,14 +36,15 @@ func TestCallDetails(t *testing.T) {
 
 func TestSkippedBatchAndCommandResult(t *testing.T) {
 	s := &Server{}
+	slot := &agentSlot{}
 	c := call("read_file", `{"path":"demo"}`).ToolCalls[0]
-	s.toolProgress(c, "failed", "Batch not executed. Review instructions.")
-	s.toolProgress(c, "tool", "")
-	s.toolProgress(c, "done", "file contents")
+	s.toolProgress(slot, c, "failed", "Batch not executed. Review instructions.")
+	s.toolProgress(slot, c, "tool", "")
+	s.toolProgress(slot, c, "done", "file contents")
 	cmd := call("wait", `{"command_id":"1"}`).ToolCalls[0]
-	s.toolProgress(cmd, "tool", "")
-	s.toolProgress(cmd, "done", `{"done":true,"exit_code":2,"output":"private"}`)
-	steps := s.status.Steps
+	s.toolProgress(slot, cmd, "tool", "")
+	s.toolProgress(slot, cmd, "done", `{"done":true,"exit_code":2,"output":"private"}`)
+	steps := slot.status.Steps
 	if len(steps) != 3 || steps[0].State != "failed" || steps[1].State != "done" || steps[2].Result != "종료 코드 2" {
 		t.Fatal(steps)
 	}
