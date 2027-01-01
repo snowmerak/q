@@ -92,6 +92,10 @@ func TestConcurrentAgents(t *testing.T) {
 			}
 			a, b := create("소설가"), create("개발자")
 			project := t.TempDir()
+			wantProject, err := q3.Project(project)
+			if err != nil {
+				t.Fatal(err)
+			}
 			run(t, s, request{Action: "send", Agent: a, Text: "소설", Project: project})
 			one := waitAgent(t, s, a, true)
 			run(t, s, request{Action: "send", Agent: b, Text: "코드"})
@@ -119,7 +123,10 @@ func TestConcurrentAgents(t *testing.T) {
 			if mode != "together" {
 				waitAgent(t, s, b, false)
 				v := run(t, s, request{Action: "view", Agent: a}).(view)
-				if v.Status.Prompt == nil || v.Status.Prompt.ID != one.Prompt.ID || v.Project != project || len(v.Messages) != 0 || len(v.Sessions) != 0 {
+				if v.Project != wantProject {
+					t.Fatalf("live project = %q, want %q", v.Project, wantProject)
+				}
+				if v.Status.Prompt == nil || v.Status.Prompt.ID != one.Prompt.ID || len(v.Messages) != 0 || len(v.Sessions) != 0 {
 					t.Fatal("lost or duplicated live session", v.Status, v.Messages)
 				}
 			}
