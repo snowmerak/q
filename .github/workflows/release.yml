@@ -8,6 +8,7 @@ permissions:
 jobs:
   bundle:
     strategy:
+      fail-fast: false
       matrix:
         os: [windows-latest, macos-latest, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
@@ -35,14 +36,25 @@ jobs:
           go -C desktop test ./...
           mkdir -p bin output
           ext="$(go env GOEXE)"
-          for cmd in q3 llm-provider cdp-q-driver; do go build -o "bin/$cmd$ext" "./cmd/$cmd"; done
-          name="Q3-$(go env GOOS)-$(go env GOARCH)"
+          build_clis() {
+            for cmd in q3 llm-provider cdp-q-driver; do
+              go build -o "bin/$cmd$ext" "./cmd/$cmd"
+            done
+          }
           if [[ "$RUNNER_OS" == Windows ]]; then
-            go -C desktop build -ldflags "-H windowsgui" -o ../bin/q3-desktop.exe ./q3
-            "/c/Program Files (x86)/NSIS/makensis.exe" desktop/packaging/q3.nsi
-            mv bin/Q3-Setup.exe "output/$name-Setup.exe"
-            (cd bin && 7z a "../output/$name.zip" *.exe)
+            export CGO_ENABLED=0
+            for arch in amd64 arm64; do
+              export GOARCH="$arch"
+              name="Q3-windows-$arch"
+              build_clis
+              go -C desktop build -ldflags "-H windowsgui" -o ../bin/q3-desktop.exe ./q3
+              "/c/Program Files (x86)/NSIS/makensis.exe" desktop/packaging/q3.nsi
+              mv bin/Q3-Setup.exe "output/$name-Setup.exe"
+              (cd bin && 7z a "../output/$name.zip" q3.exe q3-desktop.exe llm-provider.exe cdp-q-driver.exe)
+            done
           else
+            name="Q3-$(go env GOOS)-$(go env GOARCH)"
+            build_clis
             go -C desktop build -o ../bin/q3-desktop ./q3
             if [[ "$RUNNER_OS" == macOS ]]; then
               app=bin/Q3.app/Contents
