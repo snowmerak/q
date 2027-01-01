@@ -234,6 +234,18 @@ func (s *Server) handle(ctx context.Context, r request) (any, error) {
 		return nil, context.Canceled
 	}
 	switch r.Action {
+	case "sessionContext":
+		if r.Agent != "" && r.Session != "" && s.active != nil && s.active.memory != nil && s.status.Agent == r.Agent && s.status.Session == r.Session {
+			return s.active.memory, nil
+		}
+		if a := s.state.Lookup(r.Agent); a != nil && a.ID == r.Agent {
+			for _, session := range a.Sessions {
+				if session.ID == r.Session {
+					return snapshotContext(a, session), nil
+				}
+			}
+		}
+		return nil, errors.New("선택한 에이전트의 대화를 찾을 수 없습니다")
 	case "statistics":
 		// Only the published snapshot is visible, including during a turn.
 		rows := make([]agentUsage, 0, len(s.state.Agents))

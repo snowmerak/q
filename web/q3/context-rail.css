@@ -1,0 +1,136 @@
+.rail-toggle[aria-expanded="true"] {
+  color: var(--blue);
+  background: var(--selected);
+}
+.context-rail {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 clamp(300px, 24vw, 368px);
+  min-width: 0;
+  border-left: 1px solid var(--line);
+  background: var(--canvas);
+  font-size: 13px;
+}
+.rail-heading,
+.rail-scroll h3,
+.rail-group > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rail-heading {
+  flex: 0 0 52px;
+  justify-content: space-between;
+  padding: 0 12px 0 18px;
+  border-bottom: 1px solid var(--line);
+}
+.rail-heading h2 {
+  font-size: 15px;
+  margin: 0;
+}
+.rail-heading button,
+.rail-group > summary svg {
+  color: var(--muted);
+}
+.rail-scroll {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 18px 24px;
+  overflow-wrap: anywhere;
+}
+.rail-scroll h3 {
+  font-size: 12px;
+  margin: 0 -18px;
+  background: var(--subtle);
+  color: var(--label);
+  padding: 8px 18px;
+  white-space: nowrap;
+}
+.rail-scroll h3 span {
+  font-weight: 450;
+  margin-left: auto;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.rail-scroll p { margin: 14px 0; color: var(--muted); }
+.rail-scroll p.error { color: var(--danger); }
+.rail-group + .rail-group {
+  border-top: 1px solid var(--line);
+}
+.rail-group > summary {
+  padding: 12px 0;
+  font-size: 14px;
+  font-weight: 640;
+  list-style: none;
+}
+.rail-group > summary::-webkit-details-marker { display: none; }
+.rail-scroll summary { cursor: pointer; }
+.rail-scroll summary:hover,
+.rail-group > summary:hover svg { color: var(--blue); }
+.rail-scroll summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.rail-arrow { margin-left: auto; width: 16px; }
+.rail-group[open] > summary .rail-arrow { transform: rotate(90deg); }
+.rail-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  line-height: 1.6;
+  padding: 0 0 14px;
+  white-space: pre-wrap;
+}
+.rail-body h4, .rail-body dt, .rail-body small, .rail-more summary {
+  font-size: 12px;
+  color: var(--muted);
+}
+.rail-body h4 {
+  margin: 0 0 4px;
+  font-weight: 550;
+}
+.rail-body ul {
+  padding: 0 0 0 16px;
+  margin: 0;
+}
+.rail-body li::marker { color: var(--blue); }
+.rail-body li + li { margin-top: 9px; }
+.rail-body small { display: block; }
+.rail-body dl > div {
+  display: grid;
+  grid-template-columns: 32% minmax(0, 1fr);
+  gap: 8px;
+  font-size: inherit;
+  padding: 3px 0;
+}
+.rail-body dd { text-align: left; }
+.rail-more[open] > summary { margin-bottom: 6px; }
+.rail-more blockquote {
+  border-left: 2px solid var(--line);
+  padding-left: 9px;
+  margin: 6px 0;
+  color: var(--label);
+}
+@media (min-width: 761px) and (max-width: 1079px) {
+  .shell:has(.context-rail) > aside { display: none; }
+  .shell:has(.context-rail) .menu { display: flex; }
+  .context-rail { flex-basis: 284px; }
+}
+@media (max-width: 760px) {
+  .shell:has(.context-rail) { flex-direction: column; }
+  .shell:has(.context-rail) .workspace { min-height: 0; }
+  .context-rail {
+    flex-basis: min(38dvh, 310px);
+    min-height: 0;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+  .rail-heading { flex-basis: 38px; }
+  .shell:has(.context-rail) .composer textarea { max-height: 12dvh; }
+}
+@media (max-width: 480px) {
+  header .memory { flex: none; font-size: 0; gap: 0; padding: 0 7px; }
+  header .context { flex: 1; justify-content: flex-start; }
+}

@@ -28,6 +28,16 @@ type line struct {
 	Submitted  bool   `json:",omitempty"`
 	Steps      []step `json:",omitempty"`
 }
+
+type sessionContext struct {
+	q3.SessionContext
+	Profile map[string]string
+}
+
+func snapshotContext(a *q3.Agent, session *q3.Session) *sessionContext {
+	return &sessionContext{SessionContext: session.ContextSnapshot(), Profile: a.Profile(q3.Scope(session.Project))}
+}
+
 type view struct {
 	Usage, SessionUsage                                     []q3.Metric
 	Compactions                                             []q3.Compaction

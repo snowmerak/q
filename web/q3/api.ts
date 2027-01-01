@@ -21,6 +21,7 @@ export type Step = {
 };
 type ContextWindow = { Used: number; Limit: number; Model: string };
 export type Status = {
+  ContextVersion?: number;
   Lines?: Message[];
   Window?: ContextWindow;
   Phase: string;
@@ -37,6 +38,27 @@ export type Status = {
   Prompt: Prompt | null;
 };
 export type Message = { Role: string; Text: string; Steps?: Step[]; Submitted?: boolean };
+export type WorkItem = {
+  id: string;
+  text: string;
+  next_action?: string;
+  result?: string;
+  source?: string;
+};
+export type SessionContext = {
+  Objective: string;
+  Work: {
+    revision: number;
+    active_work?: WorkItem[];
+    previous_work?: WorkItem[];
+    facts?: WorkItem[];
+  };
+  Compacted: number;
+  Summary?: Record<string, string[]>;
+  SummaryText?: string;
+  Notes?: string;
+  Profile: Record<string, string>;
+};
 export type Thread = {
   ID: string;
   Title: string;

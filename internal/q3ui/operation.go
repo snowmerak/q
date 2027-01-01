@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/snowmerak/q/v3/internal/q3"
+	llm "github.com/snowmerak/q/v3/pkg/llm"
 )
 
 type prompt struct {
@@ -21,6 +22,7 @@ type prompt struct {
 }
 
 type status struct {
+	ContextVersion                                   int       `json:",omitempty"`
 	Lines                                            []line    `json:",omitempty"`
 	Window                                           q3.Window `json:",omitzero"`
 	Phase, Preview                                   string
@@ -30,6 +32,7 @@ type status struct {
 	Prompt                                           *prompt
 }
 type operation struct {
+	memory  *sessionContext
 	project string
 	cancel  context.CancelFunc
 	done    chan struct{}
@@ -140,6 +143,7 @@ func (s *Server) start(r request) (any, error) {
 	op := &operation{cancel: cancel, done: make(chan struct{})}
 	if loop.Session != nil {
 		op.project = loop.Session.Project
+		op.memory = snapshotContext(a, loop.Session)
 	}
 	s.stopBackgroundTimerLocked()
 	s.active = op
@@ -155,10 +159,26 @@ func (s *Server) start(r request) (any, error) {
 		defer close(op.done)
 		defer cancel()
 		loop.Progress = s.progress
-		loop.ToolProgress = s.toolProgress
+		// The worker owns the mutable session. Publish copies only when
+		// relevant tools finish or the compaction boundary advances.
+		loop.ToolProgress = func(c llm.ToolCall, phase, result string) {
+			s.toolProgress(c, phase, result)
+			name := c.Function.Name
+			if phase == "done" && loop.Session != nil && (name == "task_start" || name == "task_complete" || name == "remember" || strings.HasPrefix(name, "memory_")) {
+				memory := snapshotContext(a, loop.Session)
+				s.mu.Lock()
+				op.memory = memory
+				s.status.ContextVersion++
+				s.mu.Unlock()
+			}
+		}
 		loop.WindowProgress = func(w q3.Window) {
 			s.mu.Lock()
 			s.status.Window = w
+			if op.memory != nil && op.memory.Compacted != loop.Session.Digest.Through {
+				op.memory = snapshotContext(a, loop.Session)
+				s.status.ContextVersion++
+			}
 			s.mu.Unlock()
 		}
 		err := s.execute(ctx, r, loop, op)

@@ -8,6 +8,7 @@ import {
   ChevronDown,
   Folder,
   Menu,
+  PanelRight,
   X,
 } from "lucide-react";
 import {
@@ -25,8 +26,18 @@ import {
 import { Sidebar, PanelContent, Dialog } from "./panels";
 import { Chat, Composer, FirstAgent, Orb, Question } from "./chat";
 import { SettingsPanel } from "./settings";
+import { ContextRail } from "./context-rail";
 import "./style.css";
 import "./settings.css";
+import "./context-rail.css";
+
+function initialRail() {
+  try {
+    const saved = localStorage.getItem("q3.contextRail");
+    if (saved !== null) return saved === "open";
+  } catch { /* Layout preferences are optional. */ }
+  return window.matchMedia("(min-width: 1160px)").matches;
+}
 
 function App() {
   const [view, setView] = useState<View>();
@@ -40,6 +51,13 @@ function App() {
   const delay = view?.IdleSeconds ?? 30;
   const revision = useRef(0);
   const [collapsed, setCollapsed] = useState(false);
+  const [rail, setRail] = useState(initialRail);
+  function toggleRail() {
+    setRail(!rail);
+    try {
+      localStorage.setItem("q3.contextRail", rail ? "closed" : "open");
+    } catch { /* Keep the in-memory choice. */ }
+  }
   const [mobile, setMobile] = useState(false);
   const [sending, setSending] = useState(false);
   const [draft, setDraft] = useState("");
@@ -288,6 +306,8 @@ function App() {
   };
   const showSidebar = () => {
     setCollapsed(false);
+    if (rail && window.matchMedia("(min-width: 761px) and (max-width: 1079px)").matches)
+      setRail(false);
     setMobile(window.matchMedia("(max-width: 760px)").matches);
   };
   return (
@@ -384,12 +404,24 @@ function App() {
           )}
           <button
             className="memory outline"
+            aria-label="기억"
             disabled={!current}
             onClick={() => setPanel("memory")}
           >
             <Brain />
             기억
           </button>
+          {current && (
+            <button
+              className="icon rail-toggle"
+              aria-expanded={rail}
+              aria-label={rail ? "컨텍스트 닫기" : "컨텍스트 열기"}
+              title={rail ? "컨텍스트 닫기" : "컨텍스트 열기"}
+              onClick={toggleRail}
+            >
+              <PanelRight />
+            </button>
+          )}
         </header>
         {!current ? (
           <FirstAgent create={(v) => agent("create", v)} />
@@ -438,6 +470,16 @@ function App() {
           </div>
         )}
       </main>
+      {current && rail && !statistics && (
+        <ContextRail
+          key={selection.Agent + "/" + selection.Session + "/" + selection.Project}
+          view={view}
+          selection={selection}
+          version={status?.ContextVersion}
+          alias={current.Alias}
+          close={toggleRail}
+        />
+      )}
       {panel && !status?.Prompt && (
         <Dialog key={panel} close={close}>
           {panel === "deleteSession" && deleting ? (

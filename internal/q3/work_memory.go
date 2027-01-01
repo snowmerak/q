@@ -62,6 +62,32 @@ type WorkMemory struct {
 	Coverage       string `json:",omitempty"`
 }
 
+// SessionContext is a read-only copy for the conversation sidebar. Keep raw
+// messages, provider replay items and pending response drafts out of the API.
+type SessionContext struct {
+	Objective   string
+	Work        workState
+	Compacted   int
+	Summary     map[string][]string `json:",omitempty"`
+	SummaryText string              `json:",omitempty"`
+	Notes       string              `json:",omitempty"`
+}
+
+func (s *Session) ContextSnapshot() SessionContext {
+	w := s.Work.workState
+	w.Active = slices.Clone(w.Active)
+	w.Previous = slices.Clone(w.Previous)
+	w.Facts = slices.Clone(w.Facts)
+	d := s.Digest
+	out := SessionContext{Objective: s.Objective, Work: w, Compacted: d.Through, Notes: d.Notes}
+	if sections, ok := parseSections(d.Text); ok {
+		out.Summary = sections
+	} else {
+		out.SummaryText = d.Text
+	}
+	return out
+}
+
 func workTools() []llm.Tool {
 	define := func(name, desc string, required []string, optional ...string) llm.Tool {
 		d := tool(name, desc, required...)
