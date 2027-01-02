@@ -455,6 +455,7 @@ h1 {
   box-shadow: 0 6px 26px #1552e814;
 }
 .composer textarea {
+  field-sizing: content;
   display: block;
   width: 100%;
   flex: 1 0 auto;
@@ -554,7 +555,9 @@ h1 {
 .answering textarea {
   max-height: min(15dvh, 140px);
 }
+.earlier { text-align: center; }
 .scroll {
+  overflow-anchor: none;
   flex: 1;
   min-height: 0;
   overflow: auto;

@@ -21,11 +21,12 @@ import (
 // State is owned by a single Q3 process holding the data directory lock.
 // Alias is for local selection only. Never serialize State into a model prompt.
 type State struct {
-	Agents  []*Agent
-	path    string
-	store   *AgentStore
-	owner   string
-	version uint64
+	Agents              []*Agent
+	PendingAgentDeletes map[string][]string `json:",omitempty"`
+	path                string
+	store               *AgentStore
+	owner               string
+	version             uint64
 }
 
 // AgentStore coordinates independent workers under the process directory lock.
@@ -53,6 +54,7 @@ func (s *State) rebase() error {
 	if err != nil {
 		return err
 	}
+	s.PendingAgentDeletes = fresh.PendingAgentDeletes
 	if s.owner == "" {
 		a := s.Agents[len(s.Agents)-1]
 		if err := fresh.checkAlias(a.Alias); err != nil {
@@ -81,6 +83,7 @@ type Agent struct {
 	Facts                 []Fact
 	Docs                  map[string]Document
 	Revisions             []Document
+	Indexes               []string            `json:",omitempty"`
 	PendingArchiveDeletes map[string][]string `json:",omitempty"`
 	Learning              Learning
 }

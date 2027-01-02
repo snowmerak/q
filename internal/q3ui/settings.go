@@ -275,6 +275,7 @@ func (s *Server) startConfig() error {
 		return err
 	}
 	s.watcher = w
+	s.retryDeletesLocked()
 	s.configureMCPLocked(s.cfg.Tools.MCPServers, false)
 	ln, err := s.bind(s.cfg.Server.Gateway)
 	if err != nil {
@@ -327,6 +328,7 @@ func (s *Server) applyLocked(next config.Config, ln net.Listener, bindErr error)
 		s.configureMCPLocked(next.Tools.MCPServers, false)
 	}
 	s.cfg = next
+	s.retryDeletesLocked()
 	s.scheduleBackgroundLocked()
 	s.revision++
 	s.listenError = ""

@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, memo, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   ArrowUp,
   Paperclip,
@@ -17,6 +17,7 @@ import {
   errorMessage,
   name,
   type Exchange,
+  type Message,
   type View,
   type Step,
   type Selection,
@@ -24,6 +25,7 @@ import {
   type Panel,
   type Prompt,
 } from "./api";
+import type { Drafts } from "./drafts";
 import { Dialog } from "./panels";
 import { Attachments, Uploads, mediaAccept } from "./media";
 import { LoomPreview } from "./loom-preview";
@@ -130,6 +132,7 @@ const toolLabels: Record<string, string> = {
   memory_checkpoint: "작업 기억 확정",
   ask_to_user: "사용자에게 질문",
   search_archive: "기록 검색",
+  get_archive_context: "앞뒤 문답 조회",
   get_archive_record: "원문 확인",
   search_skills: "스킬 검색",
   get_skill: "스킬 확인",
@@ -261,10 +264,11 @@ function Steps({ steps, scope }: { steps?: Step[]; scope: Selection }) {
 }
 
 function WorkSteps({ steps, scope }: { steps: Step[]; scope: Selection }) {
+  const [expanded, setExpanded] = useState(false);
   const last = steps[steps.length - 1];
   const failures = steps.filter((s) => s.State === "failed").length;
   return (
-    <details className="work-steps">
+    <details className="work-steps" onToggle={(e) => setExpanded(e.currentTarget.open)}>
       <summary>
         작업 과정 · {steps.length}단계
         {last.State === "running"
@@ -272,16 +276,48 @@ function WorkSteps({ steps, scope }: { steps: Step[]; scope: Selection }) {
           : ""}
         {failures > 0 ? " · 미완료 " + failures + "건" : ""}
       </summary>
-      <ol>
+      {expanded && <ol>
         {steps.map((step, i) => (
           <li key={i}>
             <ToolCall step={step} scope={scope} />
           </li>
         ))}
-      </ol>
+      </ol>}
     </details>
   );
 }
+
+const MessageRow = memo(function MessageRow({ m, previousAssistant, name, scope }: {
+  m: Message;
+  previousAssistant: boolean;
+  name: string;
+  scope: Selection;
+}) {
+  return m.Role === "user" ? (
+    <div className="bubble">
+      {m.Attachments && <Attachments items={m.Attachments} />}
+      {m.Text}
+    </div>
+  ) : (
+    <article>
+      <Steps steps={m.Steps} scope={scope} />
+      {m.Submitted && previousAssistant && (
+        <hr className="response-divider" aria-label="제출한 답변" />
+      )}
+      {m.Text && (
+        <>
+          <strong className="by">
+            <span className="avatar">
+              <Sparkle />
+            </span>
+            {name}
+          </strong>
+          <Answer text={m.Text} />
+        </>
+      )}
+    </article>
+  );
+});
 
 type ChatProps = {
   scope: Selection;
@@ -291,14 +327,48 @@ type ChatProps = {
   locked: boolean;
   act: (action: string, extra?: object) => void;
 };
-export function Chat({ view, scope, status, alias, locked, act }: ChatProps) {
+type Page = { Messages: Message[] | null; Earlier: number };
+export const Chat = memo(function Chat({ view, scope, status, alias, locked, act }: ChatProps) {
   const scroll = useRef<HTMLDivElement>(null);
   const [report, setReport] = useState("");
   const stick = useRef(true);
+  const [history, setHistory] = useState<{ base: number; lines: Message[]; cursor: number }>();
+  const [loading, setLoading] = useState(false);
+  const [failure, setFailure] = useState("");
+  const pendingPage = useRef(false);
+  const anchor = useRef<number | null>(null);
+  const old = history?.base === view.Earlier ? history : undefined;
+  const cursor = old?.cursor ?? view.Earlier;
+  async function loadOlder() {
+    if (!cursor || pendingPage.current) return;
+    pendingPage.current = true;
+    setLoading(true);
+    setFailure("");
+    try {
+      const page = await api<Page>("olderMessages", { ...scope, Offset: cursor });
+      const el = scroll.current;
+      if (!el) return;
+      anchor.current = el.scrollHeight - el.scrollTop;
+      setHistory({ base: view.Earlier, cursor: page.Earlier, lines: [...(page.Messages ?? []), ...(old?.lines ?? [])] });
+    } catch (e) {
+      setFailure(errorMessage(e));
+    } finally {
+      pendingPage.current = false;
+      setLoading(false);
+    }
+  }
+  useLayoutEffect(() => {
+    const el = scroll.current;
+    if (el && anchor.current !== null) {
+      if (old) el.scrollTop = el.scrollHeight - anchor.current;
+      anchor.current = null;
+    }
+  }, [old, history]);
   const working =
     status?.Busy && ["send", "resume", "recover"].includes(status.Action);
   // Keep the same disclosure elements mounted as live steps become history.
-  const lines = [...(view.Messages ?? [])];
+  const prefix = old?.lines ?? [];
+  const lines = [...prefix, ...(view.Messages ?? [])];
   if (working) {
     if (status.Text || status.Attachments?.length) lines.push({ Role: "user", Text: status.Text, Attachments: status.Attachments });
     let previous = lines.at(-1)?.Role === "tool" ? lines.pop() : undefined;
@@ -317,7 +387,7 @@ export function Chat({ view, scope, status, alias, locked, act }: ChatProps) {
       });
     }
   }
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = scroll.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   }, [view, working, status?.Preview, status?.Steps?.length, status?.Phase, status?.Lines?.length, status?.Prompt?.ID]);
@@ -328,35 +398,27 @@ export function Chat({ view, scope, status, alias, locked, act }: ChatProps) {
       onScroll={(e) => {
         const el = e.currentTarget;
         stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 90;
+        if (el.scrollTop < 140 && !stick.current && !failure) void loadOlder();
       }}
     >
       <div className="thread" role="log">
-        {lines.map((m, i) =>
-          m.Role === "user" ? (
-            <div className="bubble" key={i}>
-              {m.Attachments && <Attachments items={m.Attachments} />}
-              {m.Text}
-            </div>
-          ) : (
-            <article key={i}>
-              <Steps steps={m.Steps} scope={scope} />
-              {m.Submitted && lines[i - 1]?.Role === "assistant" && (
-                <hr className="response-divider" aria-label="제출한 답변" />
-              )}
-              {m.Text && (
-                <>
-                  <strong className="by">
-                    <span className="avatar">
-                      <Sparkle />
-                    </span>
-                    {view.Profile?.name || alias}
-                  </strong>
-                  <Answer text={m.Text} />
-                </>
-              )}
-            </article>
-          ),
+        {cursor > 0 && (
+          <div className="earlier">
+            <button className="link" disabled={loading} onClick={() => void loadOlder()}>
+              {loading ? "불러오는 중…" : "이전 대화 불러오기"}
+            </button>
+            {failure && <p role="alert">{failure}</p>}
+          </div>
         )}
+        {lines.map((m, i) => (
+          <MessageRow
+            key={i - prefix.length}
+            m={m}
+            previousAssistant={lines[i - 1]?.Role === "assistant"}
+            name={view.Profile?.name || alias}
+            scope={scope}
+          />
+        ))}
         {working && (!status.Prompt || status.Prompt.Tool) && (
           <div className="wait" role="status">
             <span className="avatar">
@@ -430,7 +492,8 @@ export function Chat({ view, scope, status, alias, locked, act }: ChatProps) {
       </div>
     </div>
   );
-}
+});
+const autoSize = CSS.supports("field-sizing", "content");
 function fitDraft(input: HTMLTextAreaElement) {
   input.style.height = "auto";
   input.style.height = input.scrollHeight + "px";
@@ -468,11 +531,11 @@ function ComposerInput({
 }) {
   const input = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
-    if (input.current) fitDraft(input.current);
+    if (!autoSize && input.current) fitDraft(input.current);
   }, [draft, active]);
   useEffect(() => {
     const el = input.current;
-    if (!el) return;
+    if (!el || autoSize) return;
     // Reflow drafts when the window or sidebar changes the available width.
     let width = el.offsetWidth;
     let frame = 0;
@@ -520,8 +583,11 @@ function ComposerInput({
   );
 }
 
-export function Composer(props: ComposerProps) {
-  const { model, project, open, locked, pending, draft, send, stop } = props;
+type DraftComposerProps = Omit<ComposerProps, "draft" | "change"> & { drafts: Drafts; agent: string };
+export function Composer({ drafts, agent, ...rest }: DraftComposerProps) {
+  const draft = useSyncExternalStore(drafts.subscribe, () => drafts.get(agent));
+  const props = { ...rest, draft, change: (text: string) => drafts.set(agent, text) };
+  const { model, project, open, locked, pending, send, stop } = props;
   const { files, setFiles, sending, onError } = props;
   const picker = useRef<HTMLInputElement>(null);
   const ready = !locked && !pending && (!!draft.trim() || files.length > 0);

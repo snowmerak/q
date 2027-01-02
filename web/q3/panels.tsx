@@ -196,6 +196,7 @@ export function Dialog({
 type PanelProps = Nav & {
   panel: Panel;
   model: string;
+  deleteAgent: (id: string, alias: string) => Promise<void>;
   agent: (a: "create" | "rename", v: string) => Promise<void>;
   saveName: (id: string, name: string) => Promise<void>;
   saveModels: (id: string, models: AgentModels) => Promise<void>;
@@ -275,6 +276,7 @@ export function PanelContent({
   model,
   locked,
   agent,
+  deleteAgent,
   saveName,
   saveModels,
   select,
@@ -284,6 +286,8 @@ export function PanelContent({
   start,
 }: PanelProps) {
   const current = v.Agents?.find((a) => a.ID === v.Agent);
+  const [removing, remove] = useState("");
+  const victim = v.Agents?.find((a) => a.ID === removing);
   const [editing, edit] = useState("");
   const target = v.Agents?.find((a) => a.ID === editing);
   const [rename, setRename] = useState(false);
@@ -362,6 +366,27 @@ export function PanelContent({
       save={(name) => saveName(current.ID, name)}
     />
   );
+  if (panel === "agents" && victim)
+    return (
+      <>
+        <h2>에이전트를 삭제할까요?</h2>
+        <strong>{victim.Alias}</strong>
+        <p>이 에이전트의 모든 대화와 첨부파일, 기억과 가치관, 등록한 지식과 스킬, 사용 통계, Loom 자료를 삭제해요. 복구할 수 없어요.</p>
+        <p>프로젝트 파일과 다른 에이전트는 유지돼요. 검색 서버에 남은 자료는 연결이 복구되면 다시 정리해요.</p>
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="row">
+          <button className="outline" disabled={saving} onClick={() => { remove(""); setError(""); }}>취소</button>
+          <button className="primary delete-thread" disabled={saving || !!activity[victim.ID] || (locked && victim.ID === v.Agent)}
+            onClick={async () => {
+              setSaving(true);
+              try { await deleteAgent(victim.ID, victim.Alias); }
+              catch (e) { setError(errorMessage(e)); setSaving(false); }
+            }}>
+            {saving ? "삭제 중…" : "에이전트 삭제"}
+          </button>
+        </div>
+      </>
+    );
   if (panel === "agents" && target)
     return (
       <AgentModelPanel
@@ -401,6 +426,11 @@ export function PanelContent({
                 onClick={() => edit(a.ID)}
               >
                 기본 모델
+              </button>
+              <button className="icon remove-thread" aria-label={a.Alias + " 에이전트 삭제"}
+                title="에이전트 삭제" disabled={saving || !!activity[a.ID] || (locked && a.ID === v.Agent)}
+                onClick={() => { remove(a.ID); setError(""); }}>
+                <Trash2 size={16} />
               </button>
             </div>
           ))}

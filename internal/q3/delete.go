@@ -142,7 +142,7 @@ func (s *Session) forgetArchive(removed map[string]bool) {
 		for _, c := range m.ToolCalls {
 			delete(calls, c.ID)
 			switch c.Function.Name {
-			case "get_archive_record":
+			case "get_archive_record", "get_archive_context":
 				var args struct{ ID string }
 				if json.Unmarshal([]byte(c.Function.Arguments), &args) == nil && removed[args.ID] {
 					calls[c.ID] = "read"
@@ -207,12 +207,20 @@ func (s *Search) deleteArchive(ctx context.Context, agent string, ids []string) 
 	if agent == "" || len(ids) == 0 {
 		return errors.New("missing archive selection")
 	}
+	return s.deleteMatching(ctx, agent, ids)
+}
+
+// A nil ID set is reserved for deleting an entire retired agent.
+func (s *Search) deleteMatching(ctx context.Context, agent string, ids []string) error {
+	if agent == "" {
+		return errors.New("missing agent")
+	}
 	if s.cfg.Driver == "qdrant" {
-		filter := object{"must": []object{
-			{"key": "agent", "match": object{"value": agent}},
-			{"key": "kind", "match": object{"value": "archive"}},
-			{"has_id": ids},
-		}}
+		must := []object{{"key": "agent", "match": object{"value": agent}}}
+		if ids != nil {
+			must = append(must, object{"key": "kind", "match": object{"value": "archive"}}, object{"has_id": ids})
+		}
+		filter := object{"must": must}
 		var out struct{ Result struct{ Status string } }
 		if _, err := s.request(ctx, "POST", "/collections/"+s.name+"/points/delete?wait=true", object{"filter": filter}, &out); err != nil {
 			return err
@@ -227,10 +235,9 @@ func (s *Search) deleteArchive(ctx context.Context, agent string, ids []string) 
 	if _, err := s.request(ctx, "POST", path+"/_refresh", nil, nil); err != nil {
 		return err
 	}
-	filters := []object{
-		{"term": object{"agent": agent}},
-		{"term": object{"kind": "archive"}},
-		{"ids": object{"values": ids}},
+	filters := []object{{"term": object{"agent": agent}}}
+	if ids != nil {
+		filters = append(filters, object{"term": object{"kind": "archive"}}, object{"ids": object{"values": ids}})
 	}
 	var out struct {
 		Deleted  *int

@@ -148,6 +148,10 @@ func describeCall(call llm.ToolCall, state string) step {
 	case "cmd_status", "wait":
 		add("명령 ID", "command_id")
 		add("대기 시간(초)", "seconds")
+	case "get_archive_context":
+		add("자료 ID", "id")
+		add("이전 메시지", "before")
+		add("이후 메시지", "after")
 	case "get_skill", "get_skill_resource", "get_archive_record":
 		add("경로", "path")
 		add("자료 ID", "id")

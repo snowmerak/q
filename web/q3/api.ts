@@ -119,6 +119,8 @@ export type View = {
   Agent: string;
   Sessions: Thread[] | null;
   Recall: { ID: string; Source: string; Text: string }[] | null;
+  Earlier: number;
+  SelectedSession: string;
   Messages: Message[] | null;
   Status: Status;
   Native: boolean;

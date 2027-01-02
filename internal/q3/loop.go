@@ -101,7 +101,8 @@ func (l *Loop) definitions() []llm.Tool {
 	out = append(out, workTools()...)
 	if l.Library != nil {
 		out = append(out,
-			tool("search_archive", "Find scoped excerpts. kind: archive or knowledge.", "kind", "query"),
+			tool("search_archive", "Find scoped excerpts. kind: archive or knowledge. Use get_archive_context with an archive ID for surrounding dialogue.", "kind", "query"),
+			archiveContextTool(),
 			tool("get_archive_record", "Read one matching archive or knowledge chunk by ID.", "id"),
 			tool("search_skills", "Find skill summaries. Read with get_skill before using.", "query"),
 			tool("get_skill", "Read the current skill document by matching ID.", "id"))
@@ -229,11 +230,15 @@ func (l *Loop) invoke(ctx context.Context, c llm.ToolCall, user string, alone bo
 	spec := task.ToolSpec{Name: name, Source: domain.ToolSourceBuiltin, Risk: task.RiskRead}
 	var d Document
 	switch name {
-	case "get_skill_resource", "get_skill", "get_archive_record":
+	case "get_skill_resource", "get_skill", "get_archive_record", "get_archive_context":
 		var ok bool
 		d, ok = l.Agent.Docs[arg.ID]
 		scope := Scope(s.Project)
-		if name == "get_archive_record" {
+		if name == "get_archive_context" {
+			if _, _, err := l.Agent.archiveAnchor(scope, d); err != nil {
+				return "", err
+			}
+		} else if name == "get_archive_record" {
 			if !ok || (d.Kind != "archive" && d.Kind != "knowledge") || (d.Scope != "general" && d.Scope != scope) {
 				return "", errors.New("record not found. Use an id returned by search_archive for this project")
 			}
@@ -255,6 +260,9 @@ func (l *Loop) invoke(ctx context.Context, c llm.ToolCall, user string, alone bo
 	}
 	if err := l.authorize(ctx, spec, raw, user); err != nil {
 		return "", err
+	}
+	if name == "get_archive_context" {
+		return l.Agent.archiveContext(Scope(s.Project), d, arg)
 	}
 	if name == "get_skill_resource" {
 		return l.resource(d, arg.Path, arg.Cursor)

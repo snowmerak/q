@@ -41,6 +41,8 @@ func snapshotContext(a *q3.Agent, session *q3.Session) *sessionContext {
 }
 
 type view struct {
+	SelectedSession                                         string
+	Earlier                                                 int
 	Usage, SessionUsage                                     []q3.Metric
 	Compactions                                             []q3.Compaction
 	Window                                                  q3.Window
@@ -139,61 +141,24 @@ func (s *Server) view(r request) view {
 			v.Recall = a.Recollections(session)
 			v.Project, v.Pending, v.Objective, v.Executing = session.Project, session.Pending, session.Objective, session.Executing
 		}
-		titled := false
-		var steps []step
-		// Calls and replies are adjacent in history. Keep unfinished calls
-		// visible even if the turn stops before a final assistant message.
-		indices := map[string]int{}
-		flush := func() {
-			if len(steps) > 0 {
-				v.Messages = append(v.Messages, line{Role: "tool", Steps: steps})
-				steps = nil
-				clear(indices)
-			}
-		}
 		for at, m := range session.History {
-			attachments := session.Attachments[at]
-			if !titled && m.Role == llm.RoleUser && m.Content == "" && len(attachments) > 0 {
-				t.Title = attachments[0].Name
-				titled = true
+			if m.Role != llm.RoleUser {
+				continue
 			}
-			if !titled && m.Role == llm.RoleUser && m.Content != "" {
+			if m.Content != "" {
 				t.Title, _ = memory.TruncateRunes(strings.TrimSpace(strings.SplitN(m.Content, "\n", 2)[0]), 80)
-				titled = true
+				break
 			}
-			if !selected {
-				if titled {
-					break
-				}
-				continue
-			}
-			if m.Role == llm.RoleTool {
-				if i, ok := indices[m.ToolCallID]; ok {
-					phase := "done"
-					if steps[i].Tool == "ask_to_user" && !session.QuestionAnswered(at) {
-						phase = "failed"
-					}
-					steps[i].finish(phase, m.Content)
-					delete(indices, m.ToolCallID)
-				}
-				continue
-			}
-			if m.Role == llm.RoleUser {
-				flush()
-			}
-			if (m.Role == llm.RoleAssistant || m.Role == llm.RoleUser) && (m.Content != "" || len(attachments) > 0) {
-				v.Messages = append(v.Messages, line{Attachments: attachments, Role: string(m.Role), Text: m.Content, Steps: steps, Submitted: session.IsSubmittedAnswer(at)})
-				steps = nil
-				clear(indices)
-			}
-			for _, call := range m.ToolCalls {
-				if visibleTool(call.Function.Name) {
-					indices[call.ID] = len(steps)
-					steps = append(steps, describeCall(call, "failed"))
-				}
+			if attachments := session.Attachments[at]; len(attachments) > 0 {
+				t.Title = attachments[0].Name
+				break
 			}
 		}
-		flush()
+		if selected {
+			v.SelectedSession = session.ID
+			page := historyPage(session, len(session.History))
+			v.Messages, v.Earlier = page.Messages, page.Earlier
+		}
 		v.Sessions = append(v.Sessions, t)
 	}
 	scope := q3.Scope(v.Project)
@@ -217,5 +182,75 @@ func (s *Server) view(r request) view {
 			v.LastReview = receipt.Status
 		}
 	}
+	return v
+}
+
+type messagePage struct {
+	Earlier  int
+	Messages []line
+}
+
+// Use raw history offsets as stable cursors. Keep calls and their replies
+// together and avoid expanding the entire history into display steps.
+func historyPage(session *q3.Session, end int) messagePage {
+	const pageSize = 48
+	count, start := 0, 0
+	for i := end - 1; i >= 0; i-- {
+		m := session.History[i]
+		if (m.Role == llm.RoleUser || m.Role == llm.RoleAssistant) && (m.Content != "" || len(session.Attachments[i]) > 0) {
+			if count >= pageSize && len(m.ToolCalls) == 0 {
+				start = i + 1
+				break
+			}
+			count++
+			if count >= pageSize && m.Role == llm.RoleUser {
+				start = i
+				break
+			}
+		}
+	}
+	v := messagePage{Earlier: start}
+	var steps []step
+	// Calls and replies are adjacent in history. Keep unfinished calls
+	// visible even if the turn stops before a final assistant message.
+	indices := map[string]int{}
+	flush := func() {
+		if len(steps) > 0 {
+			v.Messages = append(v.Messages, line{Role: "tool", Steps: steps})
+			steps = nil
+			clear(indices)
+		}
+	}
+	for at := start; at < end; at++ {
+		m := session.History[at]
+		attachments := session.Attachments[at]
+		if m.Role == llm.RoleTool {
+			if i, ok := indices[m.ToolCallID]; ok {
+				phase := "done"
+				if steps[i].Tool == "ask_to_user" && !session.QuestionAnswered(at) {
+					phase = "failed"
+				}
+				steps[i].finish(phase, m.Content)
+				delete(indices, m.ToolCallID)
+			}
+			continue
+		}
+		if m.Role == llm.RoleUser {
+			flush()
+		}
+		if (m.Role == llm.RoleAssistant || m.Role == llm.RoleUser) && (m.Content != "" || len(attachments) > 0) {
+			v.Messages = append(v.Messages, line{Attachments: attachments, Role: string(m.Role), Text: m.Content, Steps: steps, Submitted: session.IsSubmittedAnswer(at)})
+			steps = nil
+			clear(indices)
+		}
+		for _, call := range m.ToolCalls {
+			if visibleTool(call.Function.Name) {
+				indices[call.ID] = len(steps)
+				steps = append(steps, describeCall(call, "failed"))
+			}
+		}
+	}
+	flush()
+
 	return v
 }

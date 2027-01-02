@@ -124,6 +124,9 @@ func (s *Server) runLoomGC() {
 		case <-s.ctx.Done():
 			return
 		case <-ticker.C:
+			s.mu.Lock()
+			s.retryDeletesLocked()
+			s.mu.Unlock()
 			s.sweepLoom()
 		}
 	}

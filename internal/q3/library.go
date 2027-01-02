@@ -11,6 +11,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -176,6 +177,9 @@ func (l *Library) syncDocs(ctx context.Context, a *Agent, force bool, mode syncM
 		}
 		if err := l.search.Put(ctx, a.ID, d); err != nil {
 			return err
+		}
+		if !slices.Contains(a.Indexes, stamp) {
+			a.Indexes = append(a.Indexes, stamp)
 		}
 		d.Indexed = stamp
 		a.Docs[id] = d

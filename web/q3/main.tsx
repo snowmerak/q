@@ -1,7 +1,7 @@
-import { useState, useRef, useEffect, useCallback } from "react";
+import { lazy, Suspense, useState, useRef, useEffect, useCallback, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
+import { createDrafts } from "./drafts";
 import { Usage } from "./usage";
-import { Statistics } from "./statistics";
 import {
   ChartNoAxesColumn,
   Brain,
@@ -31,6 +31,8 @@ import { ContextRail } from "./context-rail";
 import "./style.css";
 import "./settings.css";
 import "./context-rail.css";
+
+const Statistics = lazy(async () => ({ default: (await import("./statistics")).Statistics }));
 
 function initialRail() {
   try {
@@ -66,37 +68,34 @@ function App() {
   const [mobile, setMobile] = useState(false);
   const [sending, setSending] = useState(false);
   const [activity, setActivity] = useState<Activity>({});
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const draft = drafts[selection.Agent] || "";
+  const [drafts] = useState(createDrafts);
+  const hasDraft = useSyncExternalStore(drafts.subscribe, () => !!drafts.get(selection.Agent));
   const [uploads, setUploads] = useState<Record<string, File[]>>({});
   const files = uploads[selection.Agent] ?? [];
   function setFiles(value: File[]) {
     setUploads((old) => ({ ...old, [selection.Agent]: value }));
-  }
-  function setDraft(value: string) {
-    setDrafts((old) => ({ ...old, [selection.Agent]: value }));
   }
   const [answers, setAnswers] = useState<Record<string, { id: string; text: string }>>({});
   const positions = useRef(new Map<string, Selection>());
   const switching = useRef(false);
   const serial = useRef(0);
   const submitted = useRef(new Map<string, { id: string; text: string; files: File[] }>());
-  const refresh = useCallback(async (sel: Selection) => {
+  const refresh = useCallback(async (sel: Selection, restore = false) => {
     const id = ++serial.current;
     try {
-      const v = await api<View>("view", sel);
+      const v = await api<View>(restore ? "restore" : "view", { ...sel, Remember: true });
       if (id !== serial.current) return;
-      const exists = v.Sessions?.some((s) => s.ID === sel.Session);
+      const exists = !!v.SelectedSession;
       const inflight = v.Status.Busy && v.Status.Session;
       setSelection({
         Agent: v.Agent,
-        Session: inflight || (exists ? sel.Session : ""),
+        Session: inflight || v.SelectedSession,
         Project: v.Project,
       });
       const sent = submitted.current.get(v.Agent);
       if (sent && !inflight && ((!exists && sel.Session) ||
           (v.Status.ID === sent.id && v.Status.RestoreDraft))) {
-        setDrafts((d) => ({ ...d, [v.Agent]: [sent.text, d[v.Agent]].filter(Boolean).join("\n") }));
+        drafts.set(v.Agent, [sent.text, drafts.get(v.Agent)].filter(Boolean).join("\n"));
         setUploads((old) => ({ ...old, [v.Agent]: sent.files }));
       }
       if (!inflight) submitted.current.delete(v.Agent);
@@ -112,9 +111,9 @@ function App() {
     } catch (e) {
       if (id === serial.current) setError(errorMessage(e));
     }
-  }, []);
+  }, [drafts]);
   useEffect(() => {
-    const init = window.setTimeout(() => void refresh(blank), 0);
+    const init = window.setTimeout(() => void refresh(blank, true), 0);
     return () => window.clearTimeout(init);
   }, [refresh]);
   const busy = !!status?.Busy;
@@ -219,7 +218,7 @@ function App() {
           });
           setUploads((old) => ({ ...old, [selection.Agent]: [] }));
           setSelection((s) => ({ ...s, Session: next.Session }));
-          setDrafts((old) => ({ ...old, [selection.Agent]: "" }));
+          drafts.set(selection.Agent, "");
         }
       } catch (e) {
         if (!idle) setError(errorMessage(e));
@@ -227,7 +226,7 @@ function App() {
         if (!idle) setSending(false);
       }
     },
-    [selection, model],
+    [selection, model, drafts],
   );
   const lastIdle = useRef("");
   useEffect(() => {
@@ -236,7 +235,7 @@ function App() {
       !view?.CanLearn ||
       busy ||
       sending ||
-      draft || files.length ||
+      hasDraft || files.length ||
       panel ||
       !current
     )
@@ -255,7 +254,7 @@ function App() {
       void start("idle");
     }, delay * 1000);
     return () => window.clearTimeout(timer);
-  }, [delay, view, current, busy, sending, draft, files.length, panel, start]);
+  }, [delay, view, current, busy, sending, hasDraft, files.length, panel, start]);
   function select(next: Partial<Selection>) {
     const other = next.Agent && next.Agent !== selection.Agent;
     if (switching.current || sending || (locked && !other)) return;
@@ -275,7 +274,7 @@ function App() {
       panel !== "project" &&
       !(panel === "agents" && selection.Agent === next.Agent)
     ) {
-      setDraft("");
+      drafts.set(selection.Agent, "");
       setFiles([]);
     }
     void refresh({ ...blank, Agent: selection.Agent, ...next });
@@ -317,6 +316,20 @@ function App() {
         : { Agent: r.Agent },
     );
   }
+  async function deleteAgent(id: string, alias: string) {
+    await api("deleteAgent", { Agent: id, Text: alias, Approved: true });
+    positions.current.delete(id);
+    submitted.current.delete(id);
+    drafts.set(id, "");
+    setUploads((old) => ({ ...old, [id]: [] }));
+    setAnswers((old) => { const next = { ...old }; delete next[id]; return next; });
+    setModels((old) => { const next = { ...old }; delete next[id]; return next; });
+    setActivity((old) => { const next = { ...old }; delete next[id]; return next; });
+    setPanel("");
+    setError("");
+    setStatistics(false);
+    await refresh(id === selection.Agent ? blank : selection);
+  }
   async function respond(Action: string, fields: object = {}) {
     const generation = serial.current;
     setError("");
@@ -346,7 +359,7 @@ function App() {
       <main className="loading">
         {error || "Q3를 여는 중…"}
         {error && (
-          <button onClick={() => void refresh(blank)}>다시 연결</button>
+          <button onClick={() => void refresh(blank, true)}>다시 연결</button>
         )}
       </main>
     );
@@ -415,12 +428,14 @@ function App() {
         }}
       />
       {statistics && (
-        <Statistics
-          view={view}
-          waiting={!!question}
-          back={() => setStatistics(false)}
-          menu={showSidebar}
-        />
+        <Suspense fallback={<main className="loading">통계를 여는 중…</main>}>
+          <Statistics
+            view={view}
+            waiting={!!question}
+            back={() => setStatistics(false)}
+            menu={showSidebar}
+          />
+        </Suspense>
       )}
       <main className="workspace" hidden={statistics}>
         <header>
@@ -531,14 +546,14 @@ function App() {
                 active={active}
                 locked={locked}
                 pending={view.Pending}
-                draft={draft}
-                change={setDraft}
+                drafts={drafts}
+                agent={selection.Agent}
                 stop={() => void respond("stop")}
                 files={files}
                 setFiles={setFiles}
                 sending={sending}
                 onError={setError}
-                send={() => void start("send", { Text: draft }, files)}
+                send={() => void start("send", { Text: drafts.get(selection.Agent) }, files)}
               />
             )}
           </section>
@@ -627,6 +642,7 @@ function App() {
               open={setPanel}
               select={select}
               agent={agent}
+              deleteAgent={deleteAgent}
               saveName={saveName}
               saveModels={saveModels}
               setModel={setModel}

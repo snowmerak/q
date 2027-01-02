@@ -32,10 +32,11 @@ type toolArguments struct {
 	Key, Value, Quote, Basis                string
 	Question, Kind, Query, ID, Path, Cursor string
 
-	StartAnchor string `json:"start_anchor"`
-	EndAnchor   string `json:"end_anchor"`
-	StartLine   int    `json:"start_line"`
-	EndLine     int    `json:"end_line"`
+	Before, After *int
+	StartAnchor   string `json:"start_anchor"`
+	EndAnchor     string `json:"end_anchor"`
+	StartLine     int    `json:"start_line"`
+	EndLine       int    `json:"end_line"`
 }
 
 func validateToolArguments(fn llm.FunctionDefinition, raw string) (toolArguments, error) {

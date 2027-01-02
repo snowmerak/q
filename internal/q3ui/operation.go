@@ -222,6 +222,9 @@ func (s *Server) start(r request) (any, error) {
 	s.stopBackgroundTimerLocked()
 	slot.active = op
 	s.lastAgent = a.ID
+	if r.Action == "send" {
+		s.rememberPosition(a.ID, r.Session)
+	}
 	if s.desktop.tray {
 		s.desktop.agent = a.ID
 	}

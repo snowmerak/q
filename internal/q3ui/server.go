@@ -53,6 +53,8 @@ type Server struct {
 	store      q3.AgentStore
 	agents     map[string]*agentSlot
 	lastAgent  string
+	position   chatPosition
+	cleaning   map[string]bool
 	loomErrors map[string]string
 	desktop    desktopState
 }
@@ -167,6 +169,7 @@ func (s *Server) Close() {
 type request struct {
 	files                                                  []workmedia.File
 	attachments                                            []workmedia.Attachment
+	Remember                                               bool
 	ImageMaxEdge                                           int
 	Offset                                                 int
 	Revision                                               uint64
@@ -312,8 +315,27 @@ func (s *Server) handle(ctx context.Context, r request) (any, error) {
 			return nil, errors.New("프로젝트와 Q3 데이터 폴더는 겹칠 수 없습니다")
 		}
 		return data{"Path": path}, nil
-	case "view":
+	case "olderMessages":
+		if a := s.state.Lookup(r.Agent); a != nil && a.ID == r.Agent {
+			for _, session := range a.Sessions {
+				if session.ID == r.Session && r.Offset > 0 && r.Offset <= len(session.History) {
+					return historyPage(session, r.Offset), nil
+				}
+			}
+		}
+		return nil, errors.New("이전 대화를 불러올 수 없습니다")
+	case "view", "restore":
+		if r.Action == "restore" {
+			r = s.restorePosition()
+		}
 		v := s.view(r)
+		if r.Remember && v.Agent != "" {
+			session := v.SelectedSession
+			if v.Status.Busy && v.Status.Session != "" {
+				session = v.Status.Session
+			}
+			s.rememberPosition(v.Agent, session)
+		}
 		if s.desktop.tray && !s.desktop.hidden {
 			s.desktop.agent = v.Agent
 		}
@@ -365,6 +387,9 @@ func (s *Server) handle(ctx context.Context, r request) (any, error) {
 			return nil, errors.New("모든 에이전트의 작업이 끝난 뒤 설정을 저장하세요")
 		}
 		return s.saveSettings(r.Settings)
+	}
+	if r.Action == "deleteAgent" {
+		return s.deleteAgentLocked(r)
 	}
 	return s.start(r)
 }
