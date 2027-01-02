@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -286,10 +287,15 @@ func TestPrivateServer(t *testing.T) {
 }
 
 func TestScopedConversationAndConsent(t *testing.T) {
+	cmd := "printf hello > example.txt"
+	if runtime.GOOS == "windows" {
+		cmd = "[IO.File]::WriteAllText((Join-Path (Get-Location) example.txt), 'hello')"
+	}
+	args, _ := json.Marshal(data{"command": cmd})
 	for _, approved := range []bool{false, true} {
 		s := fixture(t, replies{
 			call("task_start", `{"objective":"test"}`), call("ask_to_user", `{"question":"which?"}`),
-			call("write_file", `{"path":"example.txt","content":"hello"}`),
+			call("run_command", string(args)),
 			call("task_complete", `{"outcome":"succeeded","summary":"internal","reply":"끝"}`),
 		})
 		project := t.TempDir()
@@ -309,10 +315,10 @@ func TestScopedConversationAndConsent(t *testing.T) {
 		live := until(t, s, promptReady)
 		consent := live.Prompt
 		if len(live.Steps) != 2 || live.Steps[0].State != "done" || live.Steps[1].State != "running" ||
-			len(live.Steps[1].Details) != 1 || live.Steps[1].Details[0].Value != "example.txt" {
+			len(live.Steps[1].Details) != 1 || live.Steps[1].Details[0].Value != cmd {
 			t.Fatal(live.Steps)
 		}
-		if consent.Tool != "write_file" || !strings.Contains(consent.Arguments, "example.txt") {
+		if consent.Tool != "run_command" || !strings.Contains(consent.Arguments, "example.txt") {
 			t.Fatal(consent)
 		}
 		if _, err := s.handle(t.Context(), request{Action: "answer", Agent: b, ID: consent.ID, Approved: true}); err == nil {
@@ -332,7 +338,7 @@ func TestScopedConversationAndConsent(t *testing.T) {
 			t.Fatalf("%+v", v)
 		}
 		steps := v.Messages[1].Steps
-		if len(steps) != 2 || steps[0].Tool != "ask_to_user" || steps[1].Tool != "write_file" || (steps[1].State == "done") != approved {
+		if len(steps) != 2 || steps[0].Tool != "ask_to_user" || steps[1].Tool != "run_command" || (steps[1].State == "done") != approved {
 			t.Fatalf("%+v", v)
 		}
 		if live.Steps[1].State != "running" || len(steps[1].Details) != 1 || steps[1].Details[0] != live.Steps[1].Details[0] ||

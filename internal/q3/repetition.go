@@ -83,6 +83,10 @@ func sampleTool(c llm.ToolCall, result, previous string) (toolSample, bool) {
 	dec.UseNumber()
 	if json.Valid([]byte(args)) && dec.Decode(&fields) == nil && fields != nil {
 		switch name {
+		case "run_command":
+			if fields["async"] == false {
+				delete(fields, "async")
+			}
 		case "wait", "cmd_status":
 			if launchedID != "" && fields["command_id"] == launchedID {
 				delete(fields, "command_id")

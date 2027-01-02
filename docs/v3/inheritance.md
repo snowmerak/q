@@ -35,8 +35,8 @@
 
 ### Q1에서 가져올 작업 흐름
 
-- **프로젝트 지침** · [루트와 하위 폴더의 AGENTS.md](https://github.com/snowmerak/q/blob/8ca975e6d0a01496ceaa21a53abaf6e3baa8437b/agentinstructions/instructions.go)를 적용하고 [`.qignore`](https://github.com/snowmerak/q/blob/8ca975e6d0a01496ceaa21a53abaf6e3baa8437b/internal/qignore/ignore.go)로 탐색 대상을 제어했다. Q3는 명시적으로 등록한 자료와 파일 도구를 사용한다. 하위 지침을 처음 만나면 쓰기 전에 읽게 하는 동작을 우선 검토한다.
-- **코드 탐색과 변경 검토** · [LSP](https://github.com/snowmerak/q/blob/8ca975e6d0a01496ceaa21a53abaf6e3baa8437b/tools/builtin/lsp.go), [파일별 diff](https://github.com/snowmerak/q/blob/8ca975e6d0a01496ceaa21a53abaf6e3baa8437b/studio/frontend/src/files/InlineDiff.svelte), [커밋 검토](https://github.com/snowmerak/q/blob/8ca975e6d0a01496ceaa21a53abaf6e3baa8437b/studio/frontend/src/changes/CommitReview.svelte)가 있었다. Q3에는 파일 검색과 줄 해시 편집이 있다. 정의·참조·진단, 변경 선택과 커밋 검토를 한 사람이 직접 쓰는 흐름으로 가져올 수 있다.
+- **프로젝트 지침** · [루트와 하위 폴더의 AGENTS.md](https://github.com/snowmerak/q/blob/8ca975e6d0a01496ceaa21a53abaf6e3baa8437b/agentinstructions/instructions.go)를 적용하고 [`.qignore`](https://github.com/snowmerak/q/blob/8ca975e6d0a01496ceaa21a53abaf6e3baa8437b/internal/qignore/ignore.go)로 탐색 대상을 제어했다. Q3는 루트 지침과 `cwd` 등 경로 인자로 찾은 하위 지침을 불러온다. `.qignore`는 스킬 탐색에 적용한다.
+- **코드 탐색과 변경 검토** · [LSP](https://github.com/snowmerak/q/blob/8ca975e6d0a01496ceaa21a53abaf6e3baa8437b/tools/builtin/lsp.go), [파일별 diff](https://github.com/snowmerak/q/blob/8ca975e6d0a01496ceaa21a53abaf6e3baa8437b/studio/frontend/src/files/InlineDiff.svelte), [커밋 검토](https://github.com/snowmerak/q/blob/8ca975e6d0a01496ceaa21a53abaf6e3baa8437b/studio/frontend/src/changes/CommitReview.svelte)가 있었다. Q3는 프로젝트의 파일 검색과 편집에 셸을 사용한다. 정의·참조·진단, 변경 선택과 커밋 검토를 한 사람이 직접 쓰는 흐름으로 가져올 수 있다.
 - **세션별 설정** · [Q1 Studio](https://github.com/snowmerak/q/blob/8ca975e6d0a01496ceaa21a53abaf6e3baa8437b/README.md)는 대화별 모델과 추론 강도를 유지했다. Q3는 에이전트별 대화·회고·Decisions 기본값을 저장하고 입력창의 임시 모델 선택은 창 단위로 적용한다. 재개 시 어떤 설정을 따를지 선택할 여지가 있다.
 
 ### Q2에서 가져올 대화와 운영 기능
@@ -44,7 +44,7 @@
 - **관계와 경험** · [Q2 경험 평가](https://github.com/snowmerak/q/blob/85048a8f267a5b6044f28116eb425b01867bdb49/pkg/memory/experience.go)는 감정·활성도와 신뢰 변화도 다뤘다. Q3는 [성격·관계·가치관](../../internal/q3/character.go)을 근거와 함께 저장한다. [회고](../../internal/q3/learn.go)는 사용자 원문을 요구하고 [자동 회상](../../internal/q3/recall.go)은 과거의 사용자 발언만 가져온다. 검증된 테스트 결과나 실패 기록을 회상하는 기능은 별도 후보로 둔다. 에이전트 자신의 답변만으로 가치를 강화하지 않는 규칙은 유지한다.
 - **지식 관리** · [Q2](https://github.com/snowmerak/q/blob/85048a8f267a5b6044f28116eb425b01867bdb49/pkg/app/http.go)는 문서 목록·수정·삭제·검색 API를 제공했다. Q3는 텍스트 등록, 검색, `q3 sync -agent ALIAS -all` 재색인이 가능하다. 원문과 현재 색인 버전, 실패한 문서, 재시도 상태를 화면에서 확인할 수 있으면 장기 운영에 유용하다.
 - **입력과 접근성** · [음성 전사](https://github.com/snowmerak/q/blob/85048a8f267a5b6044f28116eb425b01867bdb49/pkg/app/http_asr.go), [미디어 업로드](https://github.com/snowmerak/q/blob/85048a8f267a5b6044f28116eb425b01867bdb49/pkg/app/http_media.go), [모바일 대화·승인](https://github.com/snowmerak/q/blob/85048a8f267a5b6044f28116eb425b01867bdb49/pkg/app/mobile_web.go), [트레이 상주](https://github.com/snowmerak/q/blob/85048a8f267a5b6044f28116eb425b01867bdb49/README.md)는 선택 기능이다. Q3의 외부 모델 게이트웨이를 모바일 대화 화면으로 사용할 수는 없다.
-- **대규모 프로젝트 검색** · Q2에서 가져온 [파일 검색 인덱스](../../pkg/task/file_search_index.go)는 허용 루트가 있으면 사용하지 않는다. [Q3 프로젝트](../../internal/q3/loop.go)는 항상 루트를 전달하므로 직접 검색 경로를 쓴다. 속도 문제가 관측되면 프로젝트 격리를 유지하는 방식으로 최적화한다.
+- **대규모 프로젝트 검색** · Q3는 프로젝트에서 사용할 수 있는 셸 검색 명령을 이용한다. 전용 파일 검색 인덱스는 제거했다.
 
 **명시적으로 보류한 범위**는 그룹 대화, 서브에이전트·위임, 이슈·티켓이다. 작업 세션 선택과 페르소나 사전 작성 절차도 되살릴 필요가 없다. Q2 데이터 자동 이관과 기억 자동 삭제는 제외한다. [Q1 최종판](https://github.com/snowmerak/q/blob/8ca975e6d0a01496ceaa21a53abaf6e3baa8437b/README.md)에서 제거된 `learn`은 [이전 학습 구현](https://github.com/snowmerak/q/blob/82ac75405ba920ec3d04625c22fc0c67ae87c48f/thinker/runner.go)을 기준으로 삼는다.
 

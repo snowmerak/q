@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -21,14 +22,16 @@ import (
 func TestToolApprovalModes(t *testing.T) {
 	l := testLoop(t)
 	l.Session.Project = t.TempDir()
-	l.Tools = task.NewRegistry(task.RegistryDeps{})
+	manager := task.NewCommandManager(0)
+	defer manager.Close()
+	l.Tools = task.NewRegistry(task.RegistryDeps{Commands: manager})
 	cfg := config.Default()
 	cfg.Q3 = &config.Q3Config{}
 	l.ConfigureModels(cfg, "")
 	prompts := 0
 	l.Approve = func(name, args string) (bool, error) {
 		prompts++
-		return name == "list_directory", nil
+		return name == "cmd_status", nil
 	}
 	invoke := func(name, args string) (string, error) {
 		return l.invoke(t.Context(), calls(name, args).ToolCalls[0], "check", true)
@@ -37,13 +40,16 @@ func TestToolApprovalModes(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if _, err := invoke("list_directory", `{"path":"."}`); err != nil {
+		if _, err := invoke("cmd_status", `{"command_id":"unknown"}`); err != nil {
 			t.Fatal(err)
 		}
 	}
-	const write = `{"path":"note.txt","content":"done"}`
+	write := `{"command":"printf done > note.txt"}`
+	if runtime.GOOS == "windows" {
+		write = `{"command":"[IO.File]::WriteAllText((Join-Path (Get-Location) note.txt), 'done')"}`
+	}
 	path := filepath.Join(l.Session.Project, "note.txt")
-	if _, err := invoke("write_file", write); err == nil {
+	if _, err := invoke("run_command", write); err == nil {
 		t.Fatal("expected denial")
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) || prompts != 3 {
@@ -51,13 +57,13 @@ func TestToolApprovalModes(t *testing.T) {
 	}
 	cfg.Q3.ToolApproval = "always"
 	l.ConfigureModels(cfg, "")
-	if result, err := invoke("write_file", write); err != nil || strings.HasPrefix(result, "tool failed") {
+	if result, err := invoke("run_command", write); err != nil || strings.HasPrefix(result, "tool failed") {
 		t.Fatalf("write: %q %v", result, err)
 	}
 	if b, err := os.ReadFile(path); err != nil || string(b) != "done" {
 		t.Fatalf("file: %q %v", b, err)
 	}
-	if result, err := invoke("read_file", `{"path":"../outside"}`); err == nil && !strings.HasPrefix(result, "tool failed") {
+	if result, err := invoke("run_command", `{"cwd":"..","command":"echo no"}`); err == nil && !strings.HasPrefix(result, "tool failed") {
 		t.Fatalf("escaped project: %q", result)
 	}
 	l.Ask = func(q string) (string, error) { return "answer", nil }
@@ -67,7 +73,7 @@ func TestToolApprovalModes(t *testing.T) {
 	if _, err := invoke("task_complete", `{"summary":"ok","outcome":"succeeded","reply":"done"}`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := invoke("write_file", write); err == nil || prompts != 3 {
+	if _, err := invoke("run_command", write); err == nil || prompts != 3 {
 		t.Fatalf("task boundary: %v, prompts %d", err, prompts)
 	}
 	cfg.Q3.ToolApproval = "sometimes"
@@ -81,7 +87,7 @@ func TestToolAutoGuard(t *testing.T) {
 	var requests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
-		if r.URL.Path != "/v1/decisions" || !strings.Contains(string(b), "custom") || !strings.Contains(string(b), "note.txt") || !strings.Contains(string(b), "read_file") {
+		if r.URL.Path != "/v1/decisions" || !strings.Contains(string(b), "custom") || !strings.Contains(string(b), "note.txt") || !strings.Contains(string(b), "run_command") {
 			t.Errorf("unexpected request %s %s", r.URL.Path, b)
 		}
 		var probability float64
@@ -112,7 +118,7 @@ func TestToolAutoGuard(t *testing.T) {
 		return prompts == 2, nil
 	}
 	check := func(ctx context.Context, user string) error {
-		return l.authorize(ctx, task.ToolSpec{Name: "read_file", Risk: task.RiskRead}, `{"path":"note.txt"}`, user)
+		return l.authorize(ctx, task.ToolSpec{Name: "run_command", Risk: task.RiskExec}, `{"command":"cat note.txt"}`, user)
 	}
 	invalid := calls("remember", `{"key":"editing_style","basis":"explicit","value":"short","quote":"short"}`).ToolCalls[0]
 	if _, err := l.invoke(t.Context(), invalid, "short", true); err == nil || requests.Load() != 0 || prompts != 0 {

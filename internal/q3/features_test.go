@@ -93,7 +93,7 @@ func TestWorkspaceRulesAndSkills(t *testing.T) {
 	put(".agents/skills/go/SKILL.md", "Go guide")
 	put(".agents/skills/go/examples/a", "example")
 	l.loadGuidance()
-	call := calls("write_file", `{"path":"src/a.go"}`).ToolCalls
+	call := calls("run_command", `{"cwd":"src","command":"echo ok"}`).ToolCalls
 	if !strings.Contains(l.system().Content, "root-guidance") || !l.newRules(call) || l.newRules(call) || !strings.Contains(l.system().Content, "nested-guidance") {
 		t.Fatal("rule loading")
 	}

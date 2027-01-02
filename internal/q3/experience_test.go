@@ -2,8 +2,6 @@ package q3
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -12,7 +10,7 @@ import (
 	"github.com/snowmerak/q/v3/pkg/task"
 )
 
-func TestCommandEvidenceWithReadback(t *testing.T) {
+func TestAsyncCommandEvidence(t *testing.T) {
 	l := testLoop(t)
 	l.Session.Project = t.TempDir()
 	l.Session.Pending = true
@@ -29,21 +27,16 @@ func TestCommandEvidenceWithReadback(t *testing.T) {
 		}
 		return value
 	}
-	if err := os.WriteFile(filepath.Join(l.Session.Project, "example.txt"), []byte("before"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	run("read_file", object{"path": "example.txt"})
 	var launch struct {
 		ID string `json:"command_id"`
 	}
-	raw := run("run_command", object{"command": "echo private-content > example.txt"})
+	raw := run("run_command", object{"command": "echo private-content", "async": true})
 	if err := json.Unmarshal([]byte(raw), &launch); err != nil || launch.ID == "" {
 		t.Fatal(err, raw)
 	}
 	run("wait", object{"command_id": launch.ID, "seconds": 20})
 	run("cmd_status", object{"command_id": launch.ID})
-	run("read_file", object{"path": "example.txt"})
-	if summary := l.Session.Execution.review(); summary == nil || summary.Summary != "shell exit 0 → read_file observed changed content" {
+	if summary := l.Session.Execution.review(); summary == nil || summary.Summary != "shell exit 0" {
 		t.Fatal(summary)
 	}
 }
@@ -53,20 +46,15 @@ func TestExecutionValueLifecycle(t *testing.T) {
 	project := t.TempDir()
 	scope := Scope(project)
 	l.Session.Project = project
-	l.Tools = task.NewRegistry(task.RegistryDeps{})
+	manager := task.NewCommandManager(0)
+	defer manager.Close()
+	l.Tools = task.NewRegistry(task.RegistryDeps{Commands: manager})
 	l.guard.mode = "always"
 	const lesson = "변경이 없으면 적용 대상을 재확인한다"
 	for i, file := range []string{"private-one.txt", "private-one.txt", "private-two.txt"} {
-		path := filepath.Join(project, file)
-		if err := os.WriteFile(path, []byte("private-before\r\n"), 0600); err != nil {
-			t.Fatal(err)
-		}
-		read := calls("read_file", string(promptJSON(object{"path": file})))
-		edit := func(text string) llm.Message {
-			return calls("edit_file", string(promptJSON(object{"path": file, "start_anchor": task.FormatLineAnchors([]string{"private-before"}, 1), "new_content": text})))
-		}
 		sequence := script{
-			calls("task_start", `{"objective":"private-task"}`), read, edit("private-before"), edit("private-after"), read,
+			calls("task_start", `{"objective":"private-task"}`),
+			calls("run_command", string(promptJSON(object{"command": "echo " + file}))),
 		}
 		// A host observation can be reviewed without a proposed rule.
 		if i != 2 {
@@ -77,15 +65,12 @@ func TestExecutionValueLifecycle(t *testing.T) {
 		if err := l.Turn(t.Context(), "교정해 줘"); err != nil {
 			t.Fatal(err)
 		}
-		if data, err := os.ReadFile(path); err != nil || string(data) != "private-after\n" {
-			t.Fatal(err, string(data))
-		}
 		if l.Session.Execution != nil || len(l.Agent.Facts) != 0 {
 			t.Fatal("execution contaminated profile")
 		}
 		event := l.Agent.Learning.Queue[0].Events[0]
 		rec := event.Execution
-		if rec == nil || !strings.Contains(rec.Summary, "edit_file unchanged → edit_file changed content → read_file matched written bytes") ||
+		if rec == nil || !strings.Contains(rec.Summary, "shell exit 0") ||
 			(i != 2) != (rec.Proposal == lesson) || strings.Contains(string(promptJSON(event)), "private-") {
 			t.Fatalf("bad evidence %+v", rec)
 		}
@@ -170,23 +155,15 @@ func TestProposalAndExecutionBoundaries(t *testing.T) {
 	}
 }
 
-func TestEditNoChangePreservesLineEndings(t *testing.T) {
-	l := testLoop(t)
-	dir := t.TempDir()
-	l.Session.Project = dir
-	l.Session.Pending = true
-	l.Session.Objective = "edit"
-	l.Tools = task.NewRegistry(task.RegistryDeps{})
-	l.guard.mode = "always"
-	if err := os.WriteFile(filepath.Join(dir, "x"), []byte("a\r\n"), 0600); err != nil {
-		t.Fatal(err)
+func TestInlineCommandEvidence(t *testing.T) {
+	s := &Session{Pending: true, Objective: "test"}
+	result := task.ToolOutput{Command: &task.CommandObservation{ID: "job", Done: true}}
+	s.observeExecution("run_command", toolArguments{Command: "python sample.py"}, result)
+	if len(s.Execution.Jobs) != 0 || len(s.Execution.Steps) != 1 {
+		t.Fatal(s.Execution)
 	}
-	raw, _ := json.Marshal(object{"path": "x", "start_anchor": task.FormatLineAnchors([]string{"a"}, 1), "new_content": "a"})
-	result, err := l.invoke(t.Context(), calls("edit_file", string(raw)).ToolCalls[0], "", true)
-	if err != nil || !strings.HasPrefix(result, "No content change.") {
-		t.Fatal(result, err)
-	}
-	if data, err := os.ReadFile(filepath.Join(dir, "x")); err != nil || string(data) != "a\r\n" {
-		t.Fatal("rewrote identical file", err)
+	s.observeExecution("cmd_status", toolArguments{}, result)
+	if len(s.Execution.Steps) != 1 {
+		t.Fatal("counted execution twice")
 	}
 }

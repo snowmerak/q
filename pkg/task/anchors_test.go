@@ -1,9 +1,6 @@
 package task
 
 import (
-	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -22,42 +19,17 @@ func TestParseAnchorPrefix(t *testing.T) {
 	}
 }
 
-func TestEditFileWithCopiedLines(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "chapter.md")
-	const original = "# 제1장: 엄격한 질서\n\n마지막 문장\n유지할 문장\n"
-	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+func TestDraftWithCopiedLines(t *testing.T) {
+	lines := []string{"# 제1장: 엄격한 질서", "", "마지막 문장"}
+	refs := strings.Split(FormatLineAnchors(lines, 1), "\n")
+	if start, end, err := DraftRange(lines, refs[0], refs[2]); err != nil || start != 1 || end != 3 {
+		t.Fatal(start, end, err)
+	}
+	if _, _, err := DraftRange(lines, refs[2], refs[0]); err == nil {
+		t.Fatal("accepted reversed anchors")
+	}
+	lines[2] = "수정된 문장"
+	if _, _, err := DraftRange(lines, refs[0], refs[2]); err == nil || !strings.Contains(err.Error(), "stale end_anchor") || strings.Contains(err.Error(), "마지막 문장") {
 		t.Fatal(err)
 	}
-	r := NewRegistry(RegistryDeps{})
-	call := CallContext{WorkDir: dir, AllowedRoots: []string{dir}}
-	read, err := r.Execute(t.Context(), call, "read_file", `{"path":"chapter.md"}`)
-	if err != nil || read.IsError {
-		t.Fatalf("read: %v %v", read, err)
-	}
-	lines := strings.Split(read.Content, "\n")
-	edit := func(start, end, text, wantError, wantFile string) {
-		t.Helper()
-		args, err := json.Marshal(map[string]string{"path": "chapter.md", "start_anchor": start, "end_anchor": end, "new_content": text})
-		if err != nil {
-			t.Fatal(err)
-		}
-		out, err := r.Execute(t.Context(), call, "edit_file", string(args))
-		if err != nil || out.IsError != (wantError != "") || !strings.Contains(out.Content, wantError) {
-			t.Fatalf("edit: %v %v", out, err)
-		}
-		if out.IsError && (strings.Contains(out.Content, "엄격한 질서") || strings.Contains(out.Content, "마지막 문장")) {
-			t.Fatal("error echoed the copied line")
-		}
-		got, err := os.ReadFile(path)
-		if err != nil || string(got) != wantFile {
-			t.Fatalf("file after edit: %q %v", got, err)
-		}
-	}
-	edit(lines[2], lines[0], "x", "invalid LINE#HASH", original)
-	edit(lines[0], lines[1], "제목\n", "", "제목\n\n마지막 문장\n유지할 문장\n")
-	edit(lines[0], "", "x", "stale start_anchor", "제목\n\n마지막 문장\n유지할 문장\n")
-	const revised = "제목\n\n수정된 문장\n유지할 문장\n"
-	edit(lines[2], "", "수정된 문장", "", revised)
-	edit(lines[1], lines[2], "x", "stale end_anchor", revised)
 }

@@ -20,11 +20,11 @@ const (
 	shellBufferCapBytes = 4 << 20
 	shellReadChunkBytes = 256 << 10
 	shellMaxWaitSec     = 60
+	shellForegroundWait = 2 * time.Second
 )
 
 type shellJob struct {
 	id         string
-	cmd        *exec.Cmd
 	cancel     context.CancelFunc
 	mu         sync.Mutex
 	buf        bytes.Buffer
@@ -73,6 +73,7 @@ type CommandManager struct {
 	defaultTimeout time.Duration
 	mu             sync.Mutex
 	jobs           map[string]*shellJob
+	closed         bool
 }
 
 func NewCommandManager(defaultTimeout time.Duration) *CommandManager {
@@ -86,9 +87,17 @@ func NewCommandManager(defaultTimeout time.Duration) *CommandManager {
 }
 
 func (m *CommandManager) Start(ctx context.Context, command, workDir string, timeout time.Duration) (string, error) {
+	job, err := m.startJob(ctx, command, workDir, timeout)
+	if err != nil {
+		return "", err
+	}
+	return job.id, nil
+}
+
+func (m *CommandManager) startJob(ctx context.Context, command, workDir string, timeout time.Duration) (*shellJob, error) {
 	command = strings.TrimSpace(command)
 	if command == "" {
-		return "", errors.New("command is required")
+		return nil, errors.New("command is required")
 	}
 	if timeout <= 0 {
 		timeout = m.defaultTimeout
@@ -112,21 +121,29 @@ func (m *CommandManager) Start(ctx context.Context, command, workDir string, tim
 	id := domain.NewID()
 	job := &shellJob{
 		id:     id,
-		cmd:    cmd,
 		cancel: cancel,
 		doneCh: make(chan struct{}),
 	}
 	cmd.Stdout = job
 	cmd.Stderr = job
 
+	// Serialize admission with Close so a spawned process always has an owner.
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		cancel()
+		return nil, errors.New("shell command manager closed")
+	}
+	if err := runCtx.Err(); err != nil {
+		cancel()
+		return nil, err
+	}
 	if err := cmd.Start(); err != nil {
 		cancel()
-		return "", err
+		return nil, err
 	}
 
-	m.mu.Lock()
 	m.jobs[id] = job
-	m.mu.Unlock()
 
 	go func() {
 		defer close(job.doneCh)
@@ -156,7 +173,7 @@ func (m *CommandManager) Start(ctx context.Context, command, workDir string, tim
 				exitCode = -1
 			}
 		}
-		if runCtx.Err() != nil && errText == "" {
+		if runCtx.Err() != nil {
 			errText = runCtx.Err().Error()
 		}
 
@@ -167,7 +184,7 @@ func (m *CommandManager) Start(ctx context.Context, command, workDir string, tim
 		job.mu.Unlock()
 	}()
 
-	return id, nil
+	return job, nil
 }
 
 func (m *CommandManager) WaitJob(ctx context.Context, id string, waitDur time.Duration) (*shellJob, error) {
@@ -195,6 +212,7 @@ func (m *CommandManager) Close() {
 		return
 	}
 	m.mu.Lock()
+	m.closed = true
 	jobs := make([]*shellJob, 0, len(m.jobs))
 	for _, j := range m.jobs {
 		jobs = append(jobs, j)
@@ -202,22 +220,73 @@ func (m *CommandManager) Close() {
 	m.mu.Unlock()
 	for _, j := range jobs {
 		j.cancel()
-		killProcessTree(j.cmd)
+	}
+	for _, j := range jobs {
 		<-j.doneCh
 	}
+}
+
+// Only the job owner kills and reaps the process. Timing out this initial
+// wait transfers observation to wait/cmd_status without consuming any output.
+func (j *shellJob) launchResult(ctx context.Context, async bool) ToolOutput {
+	if !async {
+		timer := time.NewTimer(shellForegroundWait)
+		defer timer.Stop()
+		select {
+		case <-j.doneCh:
+			return j.result(0)
+		case <-timer.C:
+		case <-ctx.Done():
+		}
+		if err := ctx.Err(); err != nil {
+			j.cancel()
+			<-j.doneCh
+			return ToolOutput{Content: err.Error(), IsError: true}
+		}
+	}
+	out, _ := json.Marshal(map[string]any{"command_id": j.id, "status": "running", "done": false})
+	return ToolOutput{Content: string(out), Command: &CommandObservation{ID: j.id}}
+}
+
+func (j *shellJob) result(from int) ToolOutput {
+	chunk, nextOff, done, exitCode, errText, truncated := j.snapshot(from)
+	status := "running"
+	if done {
+		status = "completed"
+	}
+	// Place completion metadata before output so it survives a Loom preview.
+	out, _ := json.Marshal(struct {
+		ID         string `json:"command_id"`
+		Status     string `json:"status"`
+		Done       bool   `json:"done"`
+		ExitCode   int    `json:"exit_code"`
+		Error      string `json:"error"`
+		NextOffset int    `json:"next_offset"`
+		Truncated  bool   `json:"truncated"`
+		Output     string `json:"output"`
+	}{j.id, status, done, exitCode, errText, nextOff, truncated, chunk})
+	return ToolOutput{Content: string(out), Command: &CommandObservation{ID: j.id, Done: done, ExitCode: exitCode, Failed: errText != ""}}
+}
+
+func shellName() string {
+	if goruntime.GOOS == "windows" {
+		return "Windows PowerShell (-NoProfile)"
+	}
+	return "sh"
 }
 
 func registerShellTools(r *Registry, mgr *CommandManager) {
 	r.register(ToolSpec{
 		Name:        "run_command",
-		Description: "Start an asynchronous shell command and return its command_id.",
+		Description: "Use " + shellName() + " for project files, directory operations, search and other commands. Use cwd for subdirectories so project instructions load. Verify changes before reporting success. Returns output and exit_code if finished within 2 seconds. If status is running, use wait or cmd_status with the returned command_id. Do not launch it again.",
 		Source:      domain.ToolSourceBuiltin,
 		Risk:        RiskExec,
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"command":    map[string]any{"type": "string"},
-				"cwd":        map[string]any{"type": "string", "description": "Optional working directory (defaults to room work_dir or home; restricted to allowed_roots only if configured)."},
+				"cwd":        map[string]any{"type": "string", "description": "Starting directory, defaults to the project root. Keep commands within the requested scope."},
+				"async":      map[string]any{"type": "boolean", "description": "Set true to return immediately with a command_id. Default false waits briefly, then continues in the background."},
 				"timeout_ms": map[string]any{"type": "integer", "minimum": 0, "description": "Optional execution timeout in milliseconds. Omit to use the default (30 minutes)."},
 			},
 			"required": []string{"command"},
@@ -229,6 +298,7 @@ func registerShellTools(r *Registry, mgr *CommandManager) {
 			var args struct {
 				Command   string `json:"command"`
 				Cwd       string `json:"cwd"`
+				Async     bool   `json:"async"`
 				TimeoutMS int    `json:"timeout_ms"`
 			}
 			if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
@@ -255,17 +325,15 @@ func registerShellTools(r *Registry, mgr *CommandManager) {
 			if args.TimeoutMS > 0 {
 				timeout = time.Duration(args.TimeoutMS) * time.Millisecond
 			}
-			// Run under background context bounded by timeout so command keeps running across tool rounds,
-			// while CommandManager.Close() or explicit stop cancels it.
-			id, err := mgr.Start(context.Background(), args.Command, workDir, timeout)
+			if err := ctx.Err(); err != nil {
+				return ToolOutput{Content: err.Error(), IsError: true}, nil
+			}
+			// The execution deadline outlives the tool call after handoff.
+			job, err := mgr.startJob(context.Background(), args.Command, workDir, timeout)
 			if err != nil {
 				return ToolOutput{Content: err.Error(), IsError: true}, nil
 			}
-			out, _ := json.Marshal(map[string]any{
-				"command_id": id,
-				"status":     "running",
-			})
-			return ToolOutput{Content: string(out), Command: &CommandObservation{ID: id}}, nil
+			return job.launchResult(ctx, args.Async), nil
 		},
 	})
 
@@ -301,23 +369,13 @@ func registerShellTools(r *Registry, mgr *CommandManager) {
 			if args.Offset != nil {
 				from = *args.Offset
 			}
-			chunk, nextOff, done, exitCode, errText, truncated := job.snapshot(from)
-			out, _ := json.Marshal(map[string]any{
-				"command_id":  args.CommandID,
-				"done":        done,
-				"exit_code":   exitCode,
-				"error":       errText,
-				"output":      chunk,
-				"next_offset": nextOff,
-				"truncated":   truncated,
-			})
-			return ToolOutput{Content: string(out), Command: &CommandObservation{ID: args.CommandID, Done: done, ExitCode: exitCode, Failed: errText != ""}}, nil
+			return job.result(from), nil
 		},
 	})
 
 	r.register(ToolSpec{
 		Name:        "wait",
-		Description: "Wait up to 60 seconds for an async command_id to finish or emit new output.",
+		Description: "Wait up to 60 seconds for a background command to finish. Returns incremental output and completion status.",
 		Source:      domain.ToolSourceBuiltin,
 		Risk:        RiskRead,
 		Parameters: map[string]any{
@@ -350,17 +408,7 @@ func registerShellTools(r *Registry, mgr *CommandManager) {
 			if err != nil {
 				return ToolOutput{Content: err.Error(), IsError: true}, nil
 			}
-			chunk, nextOff, done, exitCode, errText, truncated := job.snapshot(-1)
-			out, _ := json.Marshal(map[string]any{
-				"command_id":  args.CommandID,
-				"done":        done,
-				"exit_code":   exitCode,
-				"error":       errText,
-				"output":      chunk,
-				"next_offset": nextOff,
-				"truncated":   truncated,
-			})
-			return ToolOutput{Content: string(out), Command: &CommandObservation{ID: args.CommandID, Done: done, ExitCode: exitCode, Failed: errText != ""}}, nil
+			return job.result(-1), nil
 		},
 	})
 }

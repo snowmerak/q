@@ -4,15 +4,21 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"unicode/utf8"
 )
 
 func TestLoomStepDuringFirstTurnAndAfterReload(t *testing.T) {
+	cmd := "cat example.txt"
+	if runtime.GOOS == "windows" {
+		cmd = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-Content -Raw -Encoding UTF8 -LiteralPath example.txt"
+	}
+	args, _ := json.Marshal(data{"command": cmd})
 	s := fixture(t, replies{
 		call("task_start", `{"objective":"read"}`),
-		call("read_file", `{"path":"example.txt"}`),
+		call("run_command", string(args)),
 		call("ask_to_user", `{"question":"continue?"}`),
 		call("task_complete", `{"outcome":"succeeded","summary":"private","reply":"ok"}`),
 	})
@@ -25,7 +31,7 @@ func TestLoomStepDuringFirstTurnAndAfterReload(t *testing.T) {
 	op := run(t, s, request{Action: "send", Agent: agent, Project: project, Text: "read"}).(status)
 	wait := func(st status) bool { return st.Prompt != nil || !st.Busy }
 	consent := until(t, s, wait)
-	if consent.Prompt == nil || consent.Prompt.Tool != "read_file" {
+	if consent.Prompt == nil || consent.Prompt.Tool != "run_command" {
 		t.Fatal(consent)
 	}
 	run(t, s, request{Action: "answer", Agent: agent, ID: consent.Prompt.ID, Approved: true})
@@ -59,7 +65,8 @@ func TestLoomStepDuringFirstTurnAndAfterReload(t *testing.T) {
 		}
 		r.Offset = page["Next"].(int)
 	}
-	if r.Offset == 0 || !strings.HasSuffix(text.String(), body) {
+	var command struct{ Output string }
+	if r.Offset == 0 || json.Unmarshal([]byte(text.String()), &command) != nil || strings.TrimSpace(command.Output) != body {
 		t.Fatal("lost content between pages")
 	}
 	run(t, s, request{Action: "answer", Agent: agent, ID: live.Prompt.ID, Text: "ok"})

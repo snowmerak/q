@@ -16,109 +16,26 @@ import (
 	"github.com/snowmerak/q/v3/pkg/task"
 )
 
-func TestFileSandboxHashAnchorsAndInternalProtection(t *testing.T) {
-	base := t.TempDir()
-	workspace := filepath.Join(base, "work")
-	dataDir := filepath.Join(base, "work", "qdata")
-	outside := filepath.Join(base, "outside")
-	if err := os.MkdirAll(workspace, 0o755); err != nil {
+func TestShellWorkingDirectoryGuard(t *testing.T) {
+	dir := t.TempDir()
+	project := filepath.Join(dir, "project")
+	data := filepath.Join(project, "qdata")
+	if err := os.MkdirAll(data, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(dataDir, 0o755); err != nil {
-		t.Fatal(err)
+	outside := t.TempDir()
+	mgr := task.NewCommandManager(0)
+	defer mgr.Close()
+	reg := task.NewRegistry(task.RegistryDeps{Commands: mgr})
+	call := task.CallContext{AllowedRoots: []string{project}, WorkDir: project, DataDir: data}
+	paths := []string{outside, "..", data}
+	if err := os.Symlink(outside, filepath.Join(project, "link")); err == nil {
+		paths = append(paths, "link")
 	}
-	if err := os.MkdirAll(outside, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	_ = os.WriteFile(filepath.Join(dataDir, "agents.json"), []byte("secret-db"), 0o600)
-	_ = os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("outside"), 0o600)
-
-	reg := task.NewRegistry(task.RegistryDeps{})
-	call := task.CallContext{
-		AllowedRoots: []string{workspace},
-		DataDir:      dataDir,
-	}
-
-	// write_file -> read_file (LINE#HASH) -> edit_file
-	out, err := reg.Execute(t.Context(), call, "write_file", `{"path":"note.txt","content":"alpha\nbeta\ngamma"}`)
-	if err != nil || out.IsError {
-		t.Fatalf("write_file: %+v err=%v", out, err)
-	}
-	out, _ = reg.Execute(t.Context(), call, "read_file", `{"path":"note.txt"}`)
-	if out.IsError {
-		t.Fatalf("read_file: %s", out.Content)
-	}
-	lines := strings.Split(out.Content, "\n")
-	if len(lines) != 3 {
-		t.Fatalf("expected 3 anchored lines, got %q", out.Content)
-	}
-	anchor2, _, _ := strings.Cut(lines[1], ":")
-	for _, tc := range []struct{ name, raw string }{
-		{"write_file", `{"path":"note.txt"}`},
-		{"write_file", `{"path":"note.txt","content":null}`},
-		{"edit_file", `{"path":"note.txt","start_anchor":"` + anchor2 + `"}`},
-		{"edit_file", `{"path":"note.txt","start_anchor":"` + anchor2 + `","new_content":null}`},
-	} {
-		got, err := reg.Execute(t.Context(), call, tc.name, tc.raw)
-		if err != nil || !got.IsError || !strings.Contains(got.Content, "content is required") {
-			t.Fatalf("%s: %+v %v", tc.name, got, err)
-		}
-	}
-	if got, err := os.ReadFile(filepath.Join(workspace, "note.txt")); err != nil || string(got) != "alpha\nbeta\ngamma" {
-		t.Fatal("missing content changed the file", err)
-	}
-
-	editArgs, _ := json.Marshal(map[string]any{
-		"path":         "note.txt",
-		"start_anchor": anchor2,
-		"new_content":  "BETA_UPDATED",
-	})
-	out, _ = reg.Execute(t.Context(), call, "edit_file", string(editArgs))
-	if out.IsError {
-		t.Fatalf("edit_file: %s", out.Content)
-	}
-
-	// Stale anchor must be rejected!
-	out, _ = reg.Execute(t.Context(), call, "edit_file", string(editArgs))
-	if !out.IsError || !strings.Contains(out.Content, "stale") {
-		t.Fatalf("expected stale anchor rejection, got %+v", out)
-	}
-
-	// Directory listing, copy, move, remove
-	_, _ = reg.Execute(t.Context(), call, "create_directory", `{"path":"sub"}`)
-	out, _ = reg.Execute(t.Context(), call, "copy_path", `{"source":"note.txt","destination":"sub/copy.txt"}`)
-	if out.IsError {
-		t.Fatalf("copy_path: %s", out.Content)
-	}
-	out, _ = reg.Execute(t.Context(), call, "move_path", `{"source":"sub/copy.txt","destination":"sub/moved.txt"}`)
-	if out.IsError {
-		t.Fatalf("move_path: %s", out.Content)
-	}
-	out, _ = reg.Execute(t.Context(), call, "list_directory", `{"path":"sub"}`)
-	if out.IsError || !strings.Contains(out.Content, "moved.txt") {
-		t.Fatalf("list_directory: %+v", out)
-	}
-	out, _ = reg.Execute(t.Context(), call, "remove_path", `{"path":"sub","recursive":true}`)
-	if out.IsError {
-		t.Fatalf("remove_path: %s", out.Content)
-	}
-
-	// Escape & protected q internals must fail
-	out, _ = reg.Execute(t.Context(), call, "read_file", `{"path":"../outside/secret.txt"}`)
-	if !out.IsError {
-		t.Fatalf("expected lexical escape rejection, got %+v", out)
-	}
-	out, _ = reg.Execute(t.Context(), call, "read_file", `{"path":"qdata/agents.json"}`)
-	if !out.IsError || !strings.Contains(out.Content, "protected") {
-		t.Fatalf("expected protected internal rejection, got %+v", out)
-	}
-
-	// Symlink escape if OS allows creating symlinks cleanly
-	linkPath := filepath.Join(workspace, "escape-link")
-	if err := os.Symlink(outside, linkPath); err == nil {
-		out, _ = reg.Execute(t.Context(), call, "read_file", `{"path":"escape-link/secret.txt"}`)
-		if !out.IsError || !strings.Contains(out.Content, "escapes") {
-			t.Fatalf("expected symlink escape rejection, got %+v", out)
+	for _, cwd := range paths {
+		out, err := reg.Execute(t.Context(), call, "run_command", `{"command":"echo no","cwd":`+jsonQuote(cwd)+`}`)
+		if err != nil || !out.IsError || out.Command != nil {
+			t.Fatalf("accepted cwd %q: %+v, %v", cwd, out, err)
 		}
 	}
 }
@@ -147,11 +64,15 @@ func TestShellLoomAndBrowser(t *testing.T) {
 			"ego-browser":  {Command: "mock-ego", Args: []string{"--json"}},
 		},
 	}
+	bigText := strings.Repeat("hello-loom-output\n", 1200)
 	var lastBrowserCmd string
 	var lastBrowserArgs []string
 	browserCtrl := task.NewBrowserController(func() config.BrowserControlConfig { return browserCfg }, func(_ context.Context, cmd string, args []string) (string, error) {
 		lastBrowserCmd = cmd
 		lastBrowserArgs = args
+		if args[len(args)-1] == "large" {
+			return bigText, nil
+		}
 		return "ok-browser", nil
 	})
 
@@ -172,10 +93,9 @@ func TestShellLoomAndBrowser(t *testing.T) {
 		AllowedRoots: []string{workDir},
 		DataDir:      filepath.Join(dir, "data"),
 	}
-	// Large output Loom spill + loom_inspect + loom_read + loom_eval + timeout
-	bigText := strings.TrimRight(strings.Repeat(`{"line":"hello-loom"}`+"\n", 1200), "\n") // > 24 KiB (> 16 KiB)
-	_ = os.WriteFile(filepath.Join(workDir, "big.txt"), []byte(bigText), 0o644)
-	out, _ := reg.Execute(ctx, call, "read_file", `{"path":"big.txt"}`)
+	// Large browser results exercise the same registry-wide Loom spill path.
+
+	out, _ := reg.Execute(ctx, call, "browser_run", `{"args":["large"]}`)
 	if out.IsError || out.ArtifactID == "" || !strings.Contains(out.Content, "loom://"+out.ArtifactID) {
 		t.Fatalf("expected Loom spill, got %+v", out)
 	}
@@ -202,7 +122,7 @@ func TestShellLoomAndBrowser(t *testing.T) {
 	if goruntime.GOOS == "windows" {
 		shellCmd = "Write-Output 'shell-ok'"
 	}
-	outCmd, _ := reg.Execute(ctx, call, "run_command", `{"command":`+jsonQuote(shellCmd)+`}`)
+	outCmd, _ := reg.Execute(ctx, call, "run_command", `{"async":true,"command":`+jsonQuote(shellCmd)+`}`)
 	if outCmd.IsError {
 		t.Fatalf("run_command: %+v", outCmd)
 	}
@@ -254,41 +174,12 @@ func TestSystemWideAccessWhenAllowedRootsEmpty(t *testing.T) {
 		DataDir:      dataDir,
 	}
 
-	targetFile := filepath.Join(anywhere, "friend-note.txt")
-	out, err := reg.Execute(t.Context(), call, "write_file", `{"path":`+jsonQuote(targetFile)+`,"content":"hi there"}`)
-	if err != nil || out.IsError {
-		t.Fatalf("write_file anywhere: %+v err=%v", out, err)
-	}
-	out, _ = reg.Execute(t.Context(), call, "read_file", `{"path":`+jsonQuote(targetFile)+`}`)
-	if out.IsError || !strings.Contains(out.Content, "hi there") {
-		t.Fatalf("read_file anywhere: %+v", out)
-	}
-	subDir := filepath.Join(anywhere, "nested")
-	out, _ = reg.Execute(t.Context(), call, "create_directory", `{"path":`+jsonQuote(subDir)+`}`)
-	if out.IsError {
-		t.Fatalf("create_directory anywhere: %+v", out)
-	}
-	copied := filepath.Join(subDir, "copied.txt")
-	moved := filepath.Join(subDir, "moved.txt")
-	out, _ = reg.Execute(t.Context(), call, "copy_path", `{"source":`+jsonQuote(targetFile)+`,"destination":`+jsonQuote(copied)+`}`)
-	if out.IsError {
-		t.Fatalf("copy_path anywhere: %+v", out)
-	}
-	out, _ = reg.Execute(t.Context(), call, "move_path", `{"source":`+jsonQuote(copied)+`,"destination":`+jsonQuote(moved)+`}`)
-	if out.IsError {
-		t.Fatalf("move_path anywhere: %+v", out)
-	}
-	out, _ = reg.Execute(t.Context(), call, "list_directory", `{"path":`+jsonQuote(subDir)+`}`)
-	if out.IsError || !strings.Contains(out.Content, "moved.txt") {
-		t.Fatalf("list_directory anywhere: %+v", out)
-	}
-
 	// Shell command with explicit cwd outside DataDir must succeed when allowed_roots is empty.
 	cmdStr := "echo anywhere-ok"
 	if goruntime.GOOS == "windows" {
 		cmdStr = "Write-Output 'anywhere-ok'"
 	}
-	outCmd, _ := reg.Execute(t.Context(), call, "run_command", `{"command":`+jsonQuote(cmdStr)+`,"cwd":`+jsonQuote(anywhere)+`}`)
+	outCmd, _ := reg.Execute(t.Context(), call, "run_command", `{"async":true,"command":`+jsonQuote(cmdStr)+`,"cwd":`+jsonQuote(anywhere)+`}`)
 	if outCmd.IsError {
 		t.Fatalf("run_command anywhere: %+v", outCmd)
 	}
@@ -301,26 +192,6 @@ func TestSystemWideAccessWhenAllowedRootsEmpty(t *testing.T) {
 		t.Fatalf("wait anywhere output: %+v", outWait)
 	}
 
-	// remove_path works inside anywhere...
-	out, _ = reg.Execute(t.Context(), call, "remove_path", `{"path":`+jsonQuote(moved)+`}`)
-	if out.IsError {
-		t.Fatalf("remove_path anywhere: %+v", out)
-	}
-
-	// ...but Q internal storage files remain protected!
-	for _, internal := range []string{filepath.Join(dataDir, "agents.json"), filepath.Join(dataDir, "config.json")} {
-		out, _ = reg.Execute(t.Context(), call, "read_file", `{"path":`+jsonQuote(internal)+`}`)
-		if !out.IsError || !strings.Contains(out.Content, "protected") {
-			t.Fatalf("expected protected internal rejection for %s, got %+v", internal, out)
-		}
-	}
-
-	// And filesystem root removal must always be refused.
-	fsRoot := filepath.VolumeName(anywhere) + string(filepath.Separator)
-	out, _ = reg.Execute(t.Context(), call, "remove_path", `{"path":`+jsonQuote(fsRoot)+`,"recursive":true}`)
-	if !out.IsError || !strings.Contains(out.Content, "filesystem root") {
-		t.Fatalf("expected filesystem root removal rejection for %q, got %+v", fsRoot, out)
-	}
 }
 
 func TestProjectWorkDirDefaultsAndSystemWideAccess(t *testing.T) {
@@ -343,25 +214,12 @@ func TestProjectWorkDirDefaultsAndSystemWideAccess(t *testing.T) {
 		DataDir:      dataDir,
 	}
 
-	// Relative file ops resolve inside project work directory.
-	out, err := reg.Execute(t.Context(), call, "write_file", `{"path":"notes/todo.txt","content":"check sensors"}`)
-	if err != nil || out.IsError {
-		t.Fatalf("relative write_file with WorkDir: %+v err=%v", out, err)
-	}
-	if _, err := os.Stat(filepath.Join(projectDir, "notes", "todo.txt")); err != nil {
-		t.Fatalf("expected file inside projectDir, stat err: %v", err)
-	}
-	out, _ = reg.Execute(t.Context(), call, "read_file", `{"path":"notes/todo.txt"}`)
-	if out.IsError || !strings.Contains(out.Content, "check sensors") {
-		t.Fatalf("relative read_file with WorkDir: %+v", out)
-	}
-
 	// Default run_command cwd uses project work directory.
 	pwdCmd := "pwd"
 	if goruntime.GOOS == "windows" {
 		pwdCmd = "(Get-Location).Path"
 	}
-	outCmd, _ := reg.Execute(t.Context(), call, "run_command", `{"command":`+jsonQuote(pwdCmd)+`}`)
+	outCmd, _ := reg.Execute(t.Context(), call, "run_command", `{"async":true,"command":`+jsonQuote(pwdCmd)+`}`)
 	if outCmd.IsError {
 		t.Fatalf("run_command default cwd: %+v", outCmd)
 	}
@@ -374,10 +232,4 @@ func TestProjectWorkDirDefaultsAndSystemWideAccess(t *testing.T) {
 		t.Fatalf("expected run_command output in projectDir %q, got %+v", projectDir, outWait)
 	}
 
-	// Absolute path outside project work directory still works when AllowedRoots is empty.
-	extFile := filepath.Join(elsewhere, "global.txt")
-	out, _ = reg.Execute(t.Context(), call, "write_file", `{"path":`+jsonQuote(extFile)+`,"content":"anywhere ok"}`)
-	if out.IsError {
-		t.Fatalf("expected system-wide write_file outside projectDir to succeed: %+v", out)
-	}
 }

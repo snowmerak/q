@@ -2,8 +2,6 @@ package q3
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -95,10 +93,6 @@ func TestInvalidArgumentsNeverAskOrExecute(t *testing.T) {
 	l.Session.Objective = "review"
 	l.Ask = func(string) (string, error) { t.Fatal("asked invalid question"); return "", nil }
 	l.Approve = func(name, raw string) (bool, error) { t.Fatalf("invalid %s reached approval", name); return false, nil }
-	file := filepath.Join(l.Session.Project, "a")
-	if err := os.WriteFile(file, []byte("original"), 0600); err != nil {
-		t.Fatal(err)
-	}
 	for _, tc := range []struct{ name, raw, reason string }{
 		{"remember", `{"key":"name","basis":"inferred","value":"가","quote":"가"}`, "explicit"},
 		{"remember", `{"key":"address","basis":"explicit","value":"나","quote":"가"}`, "explicit"},
@@ -113,19 +107,13 @@ func TestInvalidArgumentsNeverAskOrExecute(t *testing.T) {
 		{"get_archive_record", `{"id":"missing"}`, "search_archive"},
 		{"get_skill", `{"id":"missing"}`, "search_skills"},
 		{"get_skill_resource", `{"id":"missing","path":"../a","cursor":"0"}`, "relative path"},
-		{"read_file", `{"path":"a","start_line":4,"end_line":3}`, "range"},
-		{"edit_file", `{"path":"a","start_anchor":"bad","new_content":"test"}`, "LINE#HASH"},
-		{"edit_file", `{"path":"a","start_anchor":"1#ZJ"}`, "new_content"},
-		{"write_file", `{"path":"a"}`, "content"},
-		{"write_file", `{"path":"a","content":null}`, "content"},
-		{"move_path", `{"source":"a"}`, "destination"},
-		{"copy_path", `{"destination":"a"}`, "source"},
-		{"list_directory", `{}`, "path"},
-		{"create_directory", `{"path":1}`, "string"},
-		{"remove_path", `{"path":"a","recursive":"no"}`, "boolean"},
-		{"search_files", `{"pattern":"a","context":6}`, "5"},
-		{"search_files", `{"pattern":"[","regex":true}`, "pattern"},
+		{"response_read", `{"start_line":4,"end_line":3}`, "range"},
+		{"response_edit", `{"start_anchor":"bad","new_content":"test"}`, "LINE#HASH"},
+		{"response_edit", `{"start_anchor":"1#ZJ"}`, "new_content"},
+		{"run_command", `{"command":"echo ok","cwd":false}`, "string"},
+		{"run_command", `{"command":"echo ok","timeout_ms":-1}`, "at least"},
 		{"run_command", `{"command":" "}`, "command"},
+		{"run_command", `{"command":"echo ok","async":"true"}`, "boolean"},
 		{"cmd_status", `{"command_id":"c","offset":-2}`, "-1"},
 		{"wait", `{"command_id":"c","seconds":61}`, "60"},
 		{"browser_run", `{"args":["open",null]}`, "strings"},
@@ -138,20 +126,40 @@ func TestInvalidArgumentsNeverAskOrExecute(t *testing.T) {
 			t.Errorf("%s: got %v, expected %s", tc.name, err, tc.reason)
 		}
 	}
-	if got, err := os.ReadFile(file); err != nil || string(got) != "original" || l.Session.Objective != "review" || len(l.Agent.Facts) != 0 {
-		t.Fatal("side effects", err)
+	if l.Session.Objective != "review" || len(l.Agent.Facts) != 0 {
+		t.Fatal("side effects")
 	}
 	l.guard.mode = "always"
-	for _, name := range []string{"write_file", "edit_file"} {
-		if _, err := l.invoke(t.Context(), calls(name, `{"path":"a"}`).ToolCalls[0], "가", true); err == nil {
-			t.Fatal("always mode skipped validation")
+	if _, err := l.invoke(t.Context(), calls("run_command", `{"async":true}`).ToolCalls[0], "가", true); err == nil || !strings.Contains(err.Error(), "requires command") {
+		t.Fatal("always mode skipped validation", err)
+	}
+}
+
+func TestProjectShellReplacesFileTools(t *testing.T) {
+	l := testLoop(t)
+	l.Session.Project = t.TempDir()
+	l.Session.Objective = "test"
+	l.Tools = task.NewRegistry(task.RegistryDeps{})
+	l.Approve = func(name, raw string) (bool, error) {
+		t.Fatalf("retired tool reached approval: %s", name)
+		return false, nil
+	}
+	defs := l.definitions()
+	available := func(name string) bool {
+		return slices.ContainsFunc(defs, func(d llm.Tool) bool { return d.Function.Name == name })
+	}
+	for _, name := range []string{"read_file", "write_file", "edit_file", "list_directory", "create_directory", "move_path", "copy_path", "remove_path", "search_files"} {
+		if _, ok := l.Tools.Lookup(name); ok || available(name) {
+			t.Errorf("%s still registered", name)
+		}
+		if _, err := l.invoke(t.Context(), calls(name, "{}").ToolCalls[0], "test", true); err == nil || !strings.Contains(err.Error(), "tool unavailable") {
+			t.Error(name, err)
 		}
 	}
-	if _, err := l.invoke(t.Context(), calls("write_file", `{"path":"a","content":""}`).ToolCalls[0], "가", true); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := os.ReadFile(file); err != nil || len(got) != 0 {
-		t.Fatal("intentional empty write failed", err)
+	for _, name := range []string{"run_command", "cmd_status", "wait", "browser_run", "response_read", "response_edit", "response_write"} {
+		if !available(name) {
+			t.Error("missing", name)
+		}
 	}
 }
 

@@ -142,6 +142,9 @@ func describeCall(call llm.ToolCall, state string) step {
 		add("명령", "command")
 		add("작업 폴더", "cwd")
 		add("제한 시간(ms)", "timeout_ms")
+		if string(args["async"]) == "true" {
+			st.Details = append(st.Details, detail{"실행 방식", "즉시 백그라운드"})
+		}
 	case "cmd_status", "wait":
 		add("명령 ID", "command_id")
 		add("대기 시간(초)", "seconds")
@@ -228,19 +231,20 @@ func (st *step) finish(phase, result string) {
 		st.Result = "회고에서 검토할 후보로 기록했어요."
 	case st.Tool == "edit_file" && strings.HasPrefix(result, "No content change."):
 		st.Result = "기존 내용과 같아 파일을 변경하지 않았어요."
-	case st.Tool == "run_command":
-		st.Result = "명령을 시작했어요."
 	case st.loomInput != "":
 		st.Loom = st.loomInput
-	case st.Tool == "cmd_status" || st.Tool == "wait":
+	case st.Tool == "run_command" || st.Tool == "cmd_status" || st.Tool == "wait":
 		var job struct {
+			Status   string
 			Done     *bool
 			ExitCode int `json:"exit_code"`
 		}
-		if json.Unmarshal([]byte(result), &job) == nil && job.Done != nil {
-			st.Result = "명령 실행 중"
-			if *job.Done {
+		if json.Unmarshal([]byte(result), &job) == nil {
+			switch {
+			case job.Done != nil && *job.Done:
 				st.Result = fmt.Sprintf("종료 코드 %d", job.ExitCode)
+			case job.Status == "running" || job.Done != nil:
+				st.Result = "백그라운드 실행 중"
 			}
 		}
 	}

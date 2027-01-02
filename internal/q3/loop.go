@@ -128,7 +128,7 @@ func (l *Loop) definitions() []llm.Tool {
 				continue
 			}
 			switch d.Function.Name {
-			case "read_file", "write_file", "edit_file", "list_directory", "create_directory", "move_path", "copy_path", "remove_path", "search_files", "run_command", "cmd_status", "wait", "browser_run":
+			case "run_command", "cmd_status", "wait", "browser_run":
 				out = append(out, d)
 			}
 		}

@@ -15,15 +15,9 @@ import (
 // Only the host fills this per-turn ledger, after dispatch. It survives a
 // pause but never copies a command, file name, file body or stdout into review.
 type executionTrace struct {
-	Files    map[string]fileCheck    `json:",omitempty"`
 	Jobs     map[string]commandCheck `json:",omitempty"`
 	Steps    []executionStep         `json:",omitempty"`
 	Proposal string                  `json:",omitempty"`
-}
-
-type fileCheck struct {
-	Digest  string
-	Written bool
 }
 
 type commandCheck struct{ Method, Key string }
@@ -55,7 +49,7 @@ func (s *Session) observeExecution(name string, arg toolArguments, result task.T
 	if s.Objective == "" || !s.Pending {
 		return
 	}
-	if result.File == nil && result.Command == nil && !result.IsError {
+	if result.Command == nil && !(name == "run_command" && result.IsError) {
 		return
 	}
 	if s.Execution == nil {
@@ -63,40 +57,8 @@ func (s *Session) observeExecution(name string, arg toolArguments, result task.T
 	}
 	t := s.Execution
 	if result.IsError {
-		switch name {
-		case "edit_file", "write_file", "read_file", "search_files", "run_command":
-			label := name + " failed"
-			if name == "edit_file" && strings.HasPrefix(result.Content, "stale ") {
-				label = "edit_file stale anchor"
-			}
-			t.add(label, fingerprint(filepath.Clean(arg.Path)))
-		}
+		t.add("run_command failed", fingerprint(strings.TrimSpace(arg.Command)))
 		return
-	}
-	if f := result.File; f != nil {
-		path := fingerprint(f.Target)
-		digest := hex.EncodeToString(f.Content[:16])
-		prev, known := t.Files[path]
-		switch {
-		case name == "read_file":
-			if known && prev.Digest != digest {
-				t.add("read_file observed changed content", path+digest)
-			} else if prev.Written {
-				t.add("read_file matched written bytes", path+digest)
-			}
-		case f.Unchanged:
-			t.add(name+" unchanged", path+digest)
-		case name == "edit_file":
-			t.add("edit_file changed content", path+digest)
-		case name == "write_file":
-			t.add("write_file completed", path+digest)
-		}
-		if t.Files == nil {
-			t.Files = map[string]fileCheck{}
-		}
-		if known || len(t.Files) < 64 {
-			t.Files[path] = fileCheck{digest, name != "read_file" && !f.Unchanged}
-		}
 	}
 	if c := result.Command; c != nil && c.ID != "" {
 		if name == "run_command" {
@@ -111,7 +73,8 @@ func (s *Session) observeExecution(name string, arg toolArguments, result task.T
 				t.Jobs = map[string]commandCheck{}
 			}
 			t.Jobs[c.ID] = commandCheck{method, fingerprint(strings.TrimSpace(arg.Command))}
-		} else if job, ok := t.Jobs[c.ID]; ok && c.Done {
+		}
+		if job, ok := t.Jobs[c.ID]; ok && c.Done {
 			delete(t.Jobs, c.ID)
 			label := fmt.Sprintf("%s exit %d", job.Method, c.ExitCode)
 			if c.Failed {

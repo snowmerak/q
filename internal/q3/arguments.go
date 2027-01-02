@@ -73,15 +73,13 @@ func validateToolArguments(fn llm.FunctionDefinition, raw string) (toolArguments
 		return arg, fmt.Errorf("invalid %s arguments. Check field types", fn.Name)
 	}
 	switch fn.Name {
-	case "edit_file", "response_edit":
+	case "response_edit":
 		_, _, _, _, err := task.ParseEditAnchors(arg.StartAnchor, arg.EndAnchor)
 		return arg, err
-	case "read_file", "response_read":
+	case "response_read":
 		if arg.StartLine < 0 || arg.EndLine < 0 || arg.EndLine > 0 && arg.EndLine < arg.StartLine {
 			return arg, fmt.Errorf("%s expects a 1-based range with end_line at or after start_line. Omit end_line to read to the end", fn.Name)
 		}
-	case "search_files":
-		return arg, task.ValidateFileSearch(raw)
 	case "loom_read", "loom_inspect", "loom_eval":
 		id := task.NormalizeLoomID(arg.ID)
 		if _, err := hex.DecodeString(id); len(id) != 32 || err != nil {
@@ -122,7 +120,7 @@ func validateField(name, key string, def object, data json.RawMessage, required 
 		}
 		if required && strings.TrimSpace(v) == "" {
 			switch key {
-			case "content", "new_content", "reply", "cursor", "pattern":
+			case "content", "new_content", "reply", "cursor":
 			default:
 				return fmt.Errorf("%s.%s must be nonempty", name, key)
 			}

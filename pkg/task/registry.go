@@ -32,7 +32,6 @@ func NewRegistry(deps RegistryDeps) *Registry {
 		loom:     deps.Loom,
 		mcp:      deps.MCP,
 	}
-	registerFileTools(reg)
 	registerShellTools(reg, deps.Commands)
 	registerLoomTools(reg, deps.Loom)
 	registerBrowserTool(reg, deps.Browser)

@@ -35,7 +35,7 @@ func observe(at int, sample toolSample) observation {
 		o.failure = "request error"
 	case strings.HasPrefix(o.result, "tool failed:"):
 		o.failure = "tool failure"
-	case o.name == "wait" || o.name == "cmd_status":
+	case o.name == "wait" || o.name == "cmd_status" || o.name == "run_command" && o.result != "running":
 		var job struct {
 			Exit   int `json:"exit_code"`
 			Output string

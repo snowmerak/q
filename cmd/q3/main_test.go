@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -25,14 +26,18 @@ func TestCLI(t *testing.T) {
 	call := func(name, args string) llm.Message {
 		return llm.Message{ToolCalls: []llm.ToolCall{{ID: name, Type: llm.ToolTypeFunction, Function: llm.FunctionCall{Name: name, Arguments: args}}}}
 	}
+	read := `{"command":"cat hello.txt"}`
+	if runtime.GOOS == "windows" {
+		read = `{"command":"Get-Content -LiteralPath hello.txt"}`
+	}
 	replies := []llm.Message{
 		call("remember", `{"key":"name","value":"루나","quote":"넌 루나","basis":"explicit"}`),
 		{Content: "안녕"},
 		call("response_submit", `{}`),
 		call("task_start", `{"objective":"read"}`),
 		{Content: "확인할게"},
-		call("read_file", `{"path":"hello.txt"}`),
-		call("write_file", `{"path":"hello.txt","content":"changed"}`),
+		call("run_command", read),
+		call("run_command", `{"command":"echo changed > hello.txt"}`),
 		call("task_complete", `{"outcome":"succeeded","summary":"read","reply":"읽었어"}`),
 		{Content: "새 대화"},
 		call("response_submit", `{}`),

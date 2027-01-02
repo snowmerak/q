@@ -24,7 +24,13 @@ func TestLongTurnRunsUntilClosedOrCancelled(t *testing.T) {
 			l := testLoop(t)
 			l.Session.Project = t.TempDir()
 			l.ChatWindow = 131072
-			release, err := l.AttachTools(t.Context(), config.Default(), nil, nil)
+			manager := task.NewCommandManager(0)
+			defer manager.Close()
+			id, err := manager.Start(t.Context(), "echo ok", l.Session.Project, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			release, err := l.AttachTools(t.Context(), config.Default(), manager, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -33,7 +39,7 @@ func TestLongTurnRunsUntilClosedOrCancelled(t *testing.T) {
 			defer cancel()
 			reads := 0
 			l.Approve = func(name, _ string) (bool, error) {
-				if name != "list_directory" {
+				if name != "cmd_status" {
 					t.Fatalf("unexpected tool %q", name)
 				}
 				reads++
@@ -46,7 +52,7 @@ func TestLongTurnRunsUntilClosedOrCancelled(t *testing.T) {
 			}
 			replies := script{calls("task_start", `{"objective":"inspect"}`)}
 			for i := range 121 {
-				call := calls("list_directory", `{"path":"."}`)
+				call := calls("cmd_status", string(promptJSON(object{"command_id": id, "offset": 0})))
 				call.ToolCalls[0].ID = fmt.Sprintf("read-%d", i)
 				replies = append(replies, call)
 			}

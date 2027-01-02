@@ -8,6 +8,7 @@ import (
 
 	"github.com/snowmerak/q/v3/pkg/app/config"
 	llm "github.com/snowmerak/q/v3/pkg/llm"
+	"github.com/snowmerak/q/v3/pkg/task"
 )
 
 func appendPair(h []llm.Message, name, args, output string) []llm.Message {
@@ -52,6 +53,12 @@ func TestRepeatDue(t *testing.T) {
 		{"same command and exit result", true, func(h []llm.Message, i int) []llm.Message {
 			h = appendPair(h, "run_command", `{"command":"go test"}`, fmt.Sprintf(`{"command_id":"job%d","status":"running"}`, i))
 			return appendPair(h, "wait", fmt.Sprintf(`{"command_id":"job%d"}`, i), fmt.Sprintf(`{"command_id":"job%d","done":true,"output":"failed","exit_code":1}`, i))
+		}},
+		{"same inline command result", true, func(h []llm.Message, i int) []llm.Message {
+			return appendPair(h, "run_command", fmt.Sprintf(`{"command":"go test"%s}`, []string{"", `,"async":false`, ""}[i]), fmt.Sprintf(`{"command_id":"job%d","done":true,"output":"failed","exit_code":1}`, i))
+		}},
+		{"changing inline output", false, func(h []llm.Message, i int) []llm.Message {
+			return appendPair(h, "run_command", `{"command":"go test"}`, fmt.Sprintf(`{"command_id":"job%d","done":true,"output":"%d","exit_code":0}`, i, i))
 		}},
 		{"independent commands", false, func(h []llm.Message, i int) []llm.Message {
 			return appendPair(h, "wait", fmt.Sprintf(`{"command_id":"job%d"}`, i), fmt.Sprintf(`{"command_id":"job%d","done":true,"exit_code":0}`, i))
@@ -115,7 +122,7 @@ func (c *repeatingModel) Chat(_ context.Context, r llm.ChatRequest) (*llm.ChatRe
 	case len(c.requests) > 5:
 		return nil, fmt.Errorf("did not change course")
 	default:
-		m = calls("list_directory", `{"path":"."}`)
+		m = calls("run_command", `{"command":"echo here"}`)
 		m.ToolCalls[0].ID = fmt.Sprint(len(c.requests))
 	}
 	return &llm.ChatResponse{Choices: []llm.Choice{{Message: m}}}, nil
@@ -125,7 +132,9 @@ func TestRepeatNudgeTurnAndReplay(t *testing.T) {
 	l := testLoop(t)
 	l.Session.Project = t.TempDir()
 	l.Model = "mock/chat"
-	release, err := l.AttachTools(t.Context(), config.Default(), nil, nil)
+	manager := task.NewCommandManager(0)
+	defer manager.Close()
+	release, err := l.AttachTools(t.Context(), config.Default(), manager, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

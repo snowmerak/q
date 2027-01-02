@@ -1,4 +1,4 @@
-// Package task implements Q3 file, shell, Loom, MCP and browser tools.
+// Package task implements Q3 shell, Loom, MCP and browser tools.
 package task
 
 import (
@@ -21,14 +21,7 @@ type ToolOutput struct {
 	IsError    bool
 	ArtifactID string
 	// Host observations are independent of model-visible text and Loom spill.
-	File    *FileObservation    `json:"-"`
 	Command *CommandObservation `json:"-"`
-}
-
-type FileObservation struct {
-	Target    string
-	Content   [32]byte
-	Unchanged bool
 }
 
 type CommandObservation struct {

@@ -62,3 +62,16 @@ func TestRememberValidationReason(t *testing.T) {
 		}
 	}
 }
+
+func TestCommandLaunchDetails(t *testing.T) {
+	st := describeCall(call("run_command", `{"command":"echo hello","async":true}`).ToolCalls[0], "running")
+	st.finish("done", `{"status":"running","done":false,"command_id":"job"}`)
+	if len(st.Details) != 2 || st.Result != "백그라운드 실행 중" {
+		t.Fatal(st)
+	}
+	st = describeCall(call("run_command", `{"command":"echo hello"}`).ToolCalls[0], "running")
+	st.finish("done", `{"status":"completed","done":true,"exit_code":7,"output":"private"}`)
+	if st.Result != "종료 코드 7" {
+		t.Fatal(st)
+	}
+}
