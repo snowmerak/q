@@ -488,7 +488,7 @@ export function PanelContent({
                   </small>
                   {!!t.Evidence?.length && (
                     <details className="evidence">
-                      <summary>근거가 된 말 {t.Evidence.length}건</summary>
+                      <summary>형성 근거 {t.Evidence.length}건</summary>
                       {t.Evidence.map((q, i) => (
                         <blockquote key={i}>{q}</blockquote>
                       ))}

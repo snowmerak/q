@@ -121,6 +121,7 @@ const toolLabels: Record<string, string> = {
   response_edit: "응답 초안 수정",
   response_submit: "응답 제출",
   remember: "기억 저장",
+  propose_value: "가치관 후보 제안",
   memory_set_active_work: "작업 기록",
   memory_complete_work: "작업 결과 기록",
   memory_record_fact: "확인한 사실 기록",

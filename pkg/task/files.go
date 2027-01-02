@@ -2,6 +2,7 @@ package task
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -250,7 +252,7 @@ func registerFileTools(r *Registry) {
 			if end < start {
 				return ToolOutput{Content: "end_line < start_line", IsError: true}, nil
 			}
-			return ToolOutput{Content: FormatLineAnchors(lines[start-1:end], start)}, nil
+			return ToolOutput{Content: FormatLineAnchors(lines[start-1:end], start), File: &FileObservation{Target: target, Content: sha256.Sum256(data)}}, nil
 		},
 	})
 
@@ -308,10 +310,14 @@ func registerFileTools(r *Registry) {
 			merged = append(merged, lines[:startLine-1]...)
 			merged = append(merged, replacementLines...)
 			merged = append(merged, lines[endLine:]...)
-			if err := fsutil.WriteFileAtomic(target, []byte(strings.Join(merged, "\n")), 0o644); err != nil {
+			if slices.Equal(merged, lines) {
+				return ToolOutput{Content: "No content change. The selected lines already match. Verify the target before editing again.", File: &FileObservation{Target: target, Content: sha256.Sum256(data), Unchanged: true}}, nil
+			}
+			updated := []byte(strings.Join(merged, "\n"))
+			if err := fsutil.WriteFileAtomic(target, updated, 0o644); err != nil {
 				return ToolOutput{Content: err.Error(), IsError: true}, nil
 			}
-			return ToolOutput{Content: fmt.Sprintf("Edited %s lines %d..%d (%d replacement lines).", args.Path, startLine, endLine, len(replacementLines))}, nil
+			return ToolOutput{Content: fmt.Sprintf("Edited %s lines %d..%d (%d replacement lines).", args.Path, startLine, endLine, len(replacementLines)), File: &FileObservation{Target: target, Content: sha256.Sum256(updated)}}, nil
 		},
 	})
 
@@ -350,7 +356,7 @@ func registerFileTools(r *Registry) {
 			if err := fsutil.WriteFileAtomic(target, []byte(*args.Content), 0o644); err != nil {
 				return ToolOutput{Content: err.Error(), IsError: true}, nil
 			}
-			return ToolOutput{Content: fmt.Sprintf("Wrote %d bytes to %s.", len(*args.Content), args.Path)}, nil
+			return ToolOutput{Content: fmt.Sprintf("Wrote %d bytes to %s.", len(*args.Content), args.Path), File: &FileObservation{Target: target, Content: sha256.Sum256([]byte(*args.Content))}}, nil
 		},
 	})
 

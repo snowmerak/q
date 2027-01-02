@@ -132,7 +132,7 @@ function Traits({ traits, values }: { traits: View["Traits"]; values?: boolean }
           <small>{t.Project ? "이 프로젝트" : "에이전트 공통"}</small>
           {!!t.Evidence?.length && (
             <details className="rail-more">
-              <summary>근거가 된 말 {t.Evidence.length}건</summary>
+              <summary>형성 근거 {t.Evidence.length}건</summary>
               {t.Evidence.map((text, i) => <blockquote key={i}>{text}</blockquote>)}
             </details>
           )}

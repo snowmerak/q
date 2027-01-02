@@ -39,7 +39,10 @@ func recordChoice(t *testing.T, l *Loop, quote string) llm.Message {
 		t.Fatal(err)
 	}
 	turn := l.Session.TurnID
-	b, err := json.Marshal([]Claim{{turn, "style", "검증 결과 먼저", quote, ""}, {turn, "value", "직접 검증이 중요하다", quote, ""}})
+	b, err := json.Marshal([]Claim{
+		{Turn: turn, Kind: "style", Text: "검증 결과 먼저", Quote: quote},
+		{Turn: turn, Kind: "value", Text: "직접 검증이 중요하다", Quote: quote},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,11 +215,16 @@ func TestReviewBoundaryAndQuote(t *testing.T) {
 	if j.Boundary != "task_complete" || len(j.Events) != 1 || j.Events[0].User != "run" {
 		t.Fatalf("unexpected segment %+v", j)
 	}
-	claim := Claim{l.Session.TurnID, "value", "test first", "run", ""}
+	claim := Claim{Turn: l.Session.TurnID, Kind: "value", Text: "test first", Quote: "run"}
 	if _, err := checkClaims(j, []Claim{claim}); err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []Claim{{claim.Turn, "value", "test first", "tested", "user"}, {claim.Turn, "value", "guess", "still working", ""}, {"unknown", "value", "guess", "run", ""}, {claim.Turn, "name", "name", "run", ""}} {
+	for _, bad := range []Claim{
+		{Turn: claim.Turn, Kind: "value", Text: "test first", Quote: "tested", Source: "user"},
+		{Turn: claim.Turn, Kind: "value", Text: "guess", Quote: "still working"},
+		{Turn: "unknown", Kind: "value", Text: "guess", Quote: "run"},
+		{Turn: claim.Turn, Kind: "name", Text: "name", Quote: "run"},
+	} {
 		if _, err := checkClaims(j, []Claim{bad}); err == nil {
 			t.Fatal("unsupported evidence", bad)
 		}

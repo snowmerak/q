@@ -101,6 +101,7 @@ func (s *State) SetModels(a *Agent, m AgentModels) error {
 }
 
 type Session struct {
+	Execution      *executionTrace   `json:",omitempty"`
 	Draft          *responseDraft    `json:",omitempty"`
 	Submitted      bool              `json:",omitempty"`
 	Work           WorkMemory        `json:",omitzero"`
@@ -307,7 +308,7 @@ func (a *Agent) Remember(s *Session, user, key, value, quote string, explicit bo
 
 var memoryKeys = []string{"name", "address", "style", "relationship", "preference"}
 
-const memoryKeyHelp = `Use exactly one of name (your name), address (what to call the user), style (reply tone), relationship, preference (work or editing preferences). For editing use key="preference" and put the specific method in value. Do not invent keys or search skills for keys`
+const memoryKeyHelp = `Use exactly one of name (your name), address (what to call the user), style (reply tone), relationship, preference (the user's own lasting work preferences). For user-specified editing methods use key="preference". Never store your own strategy here. Do not invent keys or search skills for keys`
 
 var errMemoryKey = errors.New("unknown memory key. " + memoryKeyHelp)
 

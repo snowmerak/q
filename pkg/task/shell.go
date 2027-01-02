@@ -265,7 +265,7 @@ func registerShellTools(r *Registry, mgr *CommandManager) {
 				"command_id": id,
 				"status":     "running",
 			})
-			return ToolOutput{Content: string(out)}, nil
+			return ToolOutput{Content: string(out), Command: &CommandObservation{ID: id}}, nil
 		},
 	})
 
@@ -311,7 +311,7 @@ func registerShellTools(r *Registry, mgr *CommandManager) {
 				"next_offset": nextOff,
 				"truncated":   truncated,
 			})
-			return ToolOutput{Content: string(out)}, nil
+			return ToolOutput{Content: string(out), Command: &CommandObservation{ID: args.CommandID, Done: done, ExitCode: exitCode, Failed: errText != ""}}, nil
 		},
 	})
 
@@ -360,7 +360,7 @@ func registerShellTools(r *Registry, mgr *CommandManager) {
 				"next_offset": nextOff,
 				"truncated":   truncated,
 			})
-			return ToolOutput{Content: string(out)}, nil
+			return ToolOutput{Content: string(out), Command: &CommandObservation{ID: args.CommandID, Done: done, ExitCode: exitCode, Failed: errText != ""}}, nil
 		},
 	})
 }

@@ -191,7 +191,7 @@ func (p *promptReplay) nudgeFor(at int, m llm.Message) string {
 			detail = p.Repeats[i].reminder()
 		}
 		if strings.HasPrefix(m.Content, "Error: unknown memory key") {
-			return `Q3 host reminder (not user input): repeated remember calls failed. Stop guessing keys and do not search skills. For a lasting editing method use key="preference" with the method in value and the user's exact words in quote. If the evidence is missing, skip the write and explain what remains unsaved.` + detail
+			return `Q3 host reminder (not user input): repeated remember calls failed. Stop guessing keys and do not search skills. For the user's lasting editing method use key="preference" with their exact words in quote. For your own lessons use propose_value only with observed work. Otherwise skip the write.` + detail
 		}
 		return repetitionNudge + detail
 	}

@@ -70,7 +70,7 @@ func tool(name, description string, keys ...string) llm.Tool {
 		switch k {
 		case "key":
 			field["enum"] = slices.Clone(memoryKeys)
-			field["description"] = "Choose the category only. Editing and other work preferences use preference."
+			field["description"] = "Choose the category only. Use preference only for the user's own work preferences."
 		case "basis":
 			field["enum"] = []string{"explicit", "inferred"}
 			field["description"] = "Use explicit only for direct user statements. Inferred preferences need independent evidence."
@@ -93,6 +93,7 @@ func (l *Loop) definitions() []llm.Tool {
 	out := []llm.Tool{
 		tool("task_start", "Open the work boundary once for the entire objective.", "objective"),
 		closeTask,
+		tool("propose_value", "During an open task after observed tool results, propose a conditional lesson for your own judgment before responding. No private details. Idle review decides later. Never use remember for this.", "principle"),
 		tool("remember", memoryKeyHelp+". Names and forms of address require an explicit user quote containing the exact value.", "key", "value", "quote", "basis"),
 		tool("ask_to_user", "Ask the user a question and wait.", "question"),
 	}
@@ -204,6 +205,11 @@ func (l *Loop) invoke(ctx context.Context, c llm.ToolCall, user string, alone bo
 		if err != nil {
 			return "", err
 		}
+		if f.Key == "preference" {
+			if err := l.verifyPreference(ctx, s.userEvidence(user), f); err != nil {
+				return "", err
+			}
+		}
 		if err := l.authorize(ctx, task.ToolSpec{Name: name, Source: domain.ToolSourceBuiltin, Risk: task.RiskWrite}, raw, user); err != nil {
 			return "", err
 		}
@@ -213,6 +219,9 @@ func (l *Loop) invoke(ctx context.Context, c llm.ToolCall, user string, alone bo
 	}
 	if s.Objective == "" {
 		return "", errors.New("call task_start before work")
+	}
+	if name == "propose_value" {
+		return s.proposeValue(arg.Principle)
 	}
 	if strings.HasPrefix(name, "memory_") {
 		return s.updateWork(name, arg, alone)
@@ -276,6 +285,9 @@ func (l *Loop) invoke(ctx context.Context, c llm.ToolCall, user string, alone bo
 		return string(b), err
 	}
 	result, err := l.Tools.Execute(ctx, task.CallContext{SessionID: s.ID, TurnID: s.TurnID, WorkDir: s.Project, AllowedRoots: []string{s.Project}, DataDir: l.Dir}, name, raw)
+	if err == nil && ctx.Err() == nil && spec.Source == domain.ToolSourceBuiltin {
+		s.observeExecution(name, arg, result)
+	}
 	if spec.Risk != task.RiskRead && ctx.Err() != nil && (err != nil || result.IsError) {
 		return "", errUnverified
 	}
@@ -346,6 +358,7 @@ func (l *Loop) Turn(ctx context.Context, input string) (retErr error) {
 			return errors.New("no pending turn")
 		}
 		s.Pending = true
+		s.Execution = nil
 		s.TurnID = uuid.NewString()
 		s.TurnIDs = append(s.TurnIDs, s.TurnID)
 		s.LastOutcome = ""
@@ -556,6 +569,7 @@ func (l *Loop) Cancel() error {
 	l.balance("Interrupted; effects unknown. Do not replay automatically.")
 	s.Draft, s.Submitted = nil, false
 	s.Clarifications = nil
+	s.Execution = nil
 	s.Objective, s.Executing, s.LastOutcome, s.Pending = "", "", "cancelled", false
 	return l.State.Save()
 }

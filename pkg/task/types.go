@@ -20,6 +20,22 @@ type ToolOutput struct {
 	Content    string
 	IsError    bool
 	ArtifactID string
+	// Host observations are independent of model-visible text and Loom spill.
+	File    *FileObservation    `json:"-"`
+	Command *CommandObservation `json:"-"`
+}
+
+type FileObservation struct {
+	Target    string
+	Content   [32]byte
+	Unchanged bool
+}
+
+type CommandObservation struct {
+	ID       string
+	Done     bool
+	ExitCode int
+	Failed   bool
 }
 
 type CallContext struct {

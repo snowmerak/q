@@ -164,6 +164,8 @@ func describeCall(call llm.ToolCall, state string) step {
 		add("사실 ID", "fact_id")
 	case "memory_checkpoint":
 		add("기억 버전", "expected_revision")
+	case "propose_value":
+		add("제안한 원칙", "principle")
 	case "remember":
 		add("항목", "key")
 		add("근거", "basis")
@@ -196,7 +198,13 @@ func (st *step) finish(phase, result string) {
 		st.State = "failed"
 		switch {
 		case st.Tool == "remember" && strings.HasPrefix(result, "Error: unknown memory key"):
-			st.Result = "지원하지 않는 기억 항목이에요. 편집 방식은 preference에 저장해요."
+			st.Result = "지원하지 않는 기억 항목이에요. 사용자의 작업 선호는 preference에 저장해요."
+		case st.Tool == "remember" && strings.HasPrefix(result, "Error: remember.preference is not supported"):
+			st.Result = "사용자 발언이 해당 선호를 뒷받침하지 않아 저장하지 않았어요."
+		case st.Tool == "remember" && strings.HasPrefix(result, "Error: remember.preference"):
+			st.Result = "선호를 검증할 수 없어 저장하지 않았어요."
+		case st.Tool == "propose_value":
+			st.Result = "현재 작업의 실행 근거와 짧은 원칙이 필요해요."
 		case st.Tool == "remember" && strings.HasPrefix(result, "Error: remember.basis"):
 			st.Result = "저장 근거는 explicit 또는 inferred여야 해요."
 		case st.Tool == "remember" && strings.HasPrefix(result, "Error: remember.quote"):
@@ -216,6 +224,10 @@ func (st *step) finish(phase, result string) {
 		case strings.Contains(result, "context canceled"):
 			st.Result = "작업이 중단됐어요."
 		}
+	case st.Tool == "propose_value":
+		st.Result = "회고에서 검토할 후보로 기록했어요."
+	case st.Tool == "edit_file" && strings.HasPrefix(result, "No content change."):
+		st.Result = "기존 내용과 같아 파일을 변경하지 않았어요."
 	case st.Tool == "run_command":
 		st.Result = "명령을 시작했어요."
 	case st.loomInput != "":

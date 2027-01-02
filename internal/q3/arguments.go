@@ -19,6 +19,7 @@ import (
 // Only host-owned fields are projected here. The original JSON is passed
 // unchanged to approval and execution, including nested MCP inputs.
 type toolArguments struct {
+	Principle, Command                      string
 	Content                                 string
 	NewContent                              string `json:"new_content"`
 	WorkID                                  string `json:"work_id"`

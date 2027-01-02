@@ -9,7 +9,7 @@ import (
 )
 
 // Trait is a read-only projection. Old untyped edits are judgment principles.
-// Evidence contains only excerpts validated against original user messages.
+// Evidence distinguishes host observations from verified user quotations.
 type Trait struct {
 	ID, Kind, Text string
 	Project        bool
@@ -79,8 +79,11 @@ func (a *Agent) Character(scope string) []Trait {
 					continue
 				}
 				c := b.Observations[idx]
-				if c.Source == "user" && c.Kind == kind {
+				if c.verifiedTrait() && c.Kind == kind {
 					quote, _ := memory.TruncateRunes(c.Quote, 160)
+					if c.Source == "execution" {
+						quote = "도구 실행 · " + quote
+					}
 					t.Evidence = append(t.Evidence, quote)
 				}
 			}
