@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/snowmerak/q/v3/internal/q3"
+	"github.com/snowmerak/q/v3/internal/workmedia"
 	llm "github.com/snowmerak/q/v3/pkg/llm"
 	"github.com/snowmerak/q/v3/pkg/task"
 )
@@ -23,9 +24,11 @@ type prompt struct {
 }
 
 type status struct {
-	ContextVersion                                   int       `json:",omitempty"`
-	Lines                                            []line    `json:",omitempty"`
-	Window                                           q3.Window `json:",omitzero"`
+	Attachments                                      []workmedia.Attachment `json:",omitempty"`
+	RestoreDraft                                     bool                   `json:",omitempty"`
+	ContextVersion                                   int                    `json:",omitempty"`
+	Lines                                            []line                 `json:",omitempty"`
+	Window                                           q3.Window              `json:",omitzero"`
 	Phase, Preview                                   string
 	Steps                                            []step
 	ID, Action, Agent, Session, Text, Error, Warning string
@@ -158,6 +161,7 @@ func (s *Server) start(r request) (any, error) {
 	if slot.active != nil {
 		return nil, errors.New("이 에이전트에 진행 중인 작업이 있습니다")
 	}
+	newSession := r.Action == "send" && r.Session == ""
 	loop := &q3.Loop{State: state, Agent: a, Dir: s.dir, Output: io.Discard}
 	loop.ConfigureModels(s.cfg, r.Model)
 	switch r.Action {
@@ -165,7 +169,7 @@ func (s *Server) start(r request) (any, error) {
 		if r.Action != "send" && r.Session == "" {
 			return nil, errors.New("대화를 선택하세요")
 		}
-		if r.Action == "send" && strings.TrimSpace(r.Text) == "" {
+		if r.Action == "send" && strings.TrimSpace(r.Text) == "" && len(r.files) == 0 {
 			return nil, errors.New("메시지를 입력하세요")
 		}
 		if r.Action != "cancel" && loop.Model == "" {
@@ -224,6 +228,7 @@ func (s *Server) start(r request) (any, error) {
 	slot.status = status{ID: uuid.NewString(), Action: r.Action, Agent: a.ID, Session: r.Session, Busy: true}
 	if r.Action == "send" {
 		slot.status.Text = r.Text
+		slot.status.Attachments = r.attachments
 	}
 	initial := slot.status
 	go func() {
@@ -252,7 +257,17 @@ func (s *Server) start(r request) (any, error) {
 			}
 			s.mu.Unlock()
 		}
+		before := 0
+		if len(r.files) > 0 {
+			before = len(loop.Session.History)
+		}
 		err := s.execute(ctx, r, loop, op)
+		restore := len(r.files) > 0 && err != nil && len(loop.Session.History) == before
+		if restore && newSession && len(a.Sessions) > 0 && a.Sessions[len(a.Sessions)-1] == loop.Session {
+			// A rejected first message should not leave an empty conversation.
+			a.Sessions = a.Sessions[:len(a.Sessions)-1]
+			err = errors.Join(err, loop.State.Save())
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		slot.active = nil
@@ -275,6 +290,8 @@ func (s *Server) start(r request) (any, error) {
 		slot.status.Phase, slot.status.Preview, slot.status.Steps = "", "", nil
 		slot.status.Prompt = nil
 		slot.status.Text = ""
+		slot.status.Attachments = nil
+		slot.status.RestoreDraft = restore
 		if err != nil && !errors.Is(err, context.Canceled) {
 			slot.status.Error = err.Error()
 		}
@@ -317,6 +334,9 @@ func (s *Server) execute(ctx context.Context, r request, l *q3.Loop, op *operati
 	if r.Action == "deleteSession" {
 		if err := l.State.Save(); err != nil {
 			return err
+		}
+		if err := q3.RemoveMedia(s.dir, l.Agent.ID, r.Session); err != nil && !errors.Is(err, os.ErrNotExist) {
+			s.warn(slot, "대화를 삭제했지만 첨부파일을 정리하지 못했습니다 · "+err.Error())
 		}
 		if len(l.Agent.PendingArchiveDeletes) > 0 {
 			cleanup, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -458,8 +478,14 @@ func (s *Server) execute(ctx context.Context, r request, l *q3.Loop, op *operati
 		if r.Action == "resume" || r.Action == "recover" {
 			input = ""
 		}
-		if err := l.Turn(ctx, input); err != nil {
-			return err
+		var turnErr error
+		if len(r.files) > 0 {
+			turnErr = l.SendMedia(ctx, input, r.files, r.attachments)
+		} else {
+			turnErr = l.Turn(ctx, input)
+		}
+		if turnErr != nil {
+			return turnErr
 		}
 	}
 	if l.Library != nil {

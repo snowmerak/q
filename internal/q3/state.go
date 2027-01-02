@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/snowmerak/q/v3/internal/fsutil"
+	"github.com/snowmerak/q/v3/internal/workmedia"
 	llm "github.com/snowmerak/q/v3/pkg/llm"
 )
 
@@ -101,12 +102,13 @@ func (s *State) SetModels(a *Agent, m AgentModels) error {
 }
 
 type Session struct {
-	Execution      *executionTrace   `json:",omitempty"`
-	Draft          *responseDraft    `json:",omitempty"`
-	Submitted      bool              `json:",omitempty"`
-	Work           WorkMemory        `json:",omitzero"`
-	Calibration    promptCalibration `json:",omitzero"`
-	RetainedSkills []int             `json:",omitempty"`
+	Attachments    map[int][]workmedia.Attachment `json:",omitempty"`
+	Execution      *executionTrace                `json:",omitempty"`
+	Draft          *responseDraft                 `json:",omitempty"`
+	Submitted      bool                           `json:",omitempty"`
+	Work           WorkMemory                     `json:",omitzero"`
+	Calibration    promptCalibration              `json:",omitzero"`
+	RetainedSkills []int                          `json:",omitempty"`
 	Usage          []Metric
 	Window         Window
 	Digest         Digest        `json:",omitzero"`

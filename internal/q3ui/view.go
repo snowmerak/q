@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/snowmerak/q/v3/internal/q3"
+	"github.com/snowmerak/q/v3/internal/workmedia"
 	llm "github.com/snowmerak/q/v3/pkg/llm"
 	"github.com/snowmerak/q/v3/pkg/memory"
 )
@@ -24,9 +25,10 @@ type thread struct {
 	Pending            bool
 }
 type line struct {
-	Role, Text string
-	Submitted  bool   `json:",omitempty"`
-	Steps      []step `json:",omitempty"`
+	Attachments []workmedia.Attachment `json:",omitempty"`
+	Role, Text  string
+	Submitted   bool   `json:",omitempty"`
+	Steps       []step `json:",omitempty"`
 }
 
 type sessionContext struct {
@@ -150,6 +152,11 @@ func (s *Server) view(r request) view {
 			}
 		}
 		for at, m := range session.History {
+			attachments := session.Attachments[at]
+			if !titled && m.Role == llm.RoleUser && m.Content == "" && len(attachments) > 0 {
+				t.Title = attachments[0].Name
+				titled = true
+			}
 			if !titled && m.Role == llm.RoleUser && m.Content != "" {
 				t.Title, _ = memory.TruncateRunes(strings.TrimSpace(strings.SplitN(m.Content, "\n", 2)[0]), 80)
 				titled = true
@@ -174,8 +181,8 @@ func (s *Server) view(r request) view {
 			if m.Role == llm.RoleUser {
 				flush()
 			}
-			if (m.Role == llm.RoleAssistant || m.Role == llm.RoleUser) && m.Content != "" {
-				v.Messages = append(v.Messages, line{Role: string(m.Role), Text: m.Content, Steps: steps, Submitted: session.IsSubmittedAnswer(at)})
+			if (m.Role == llm.RoleAssistant || m.Role == llm.RoleUser) && (m.Content != "" || len(attachments) > 0) {
+				v.Messages = append(v.Messages, line{Attachments: attachments, Role: string(m.Role), Text: m.Content, Steps: steps, Submitted: session.IsSubmittedAnswer(at)})
 				steps = nil
 				clear(indices)
 			}

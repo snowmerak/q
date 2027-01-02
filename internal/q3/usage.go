@@ -50,6 +50,7 @@ func (t *Traffic) record(now time.Time, add func(*[]Metric)) {
 }
 
 type Window struct {
+	Estimated   bool `json:",omitempty"`
 	Model       string
 	Used, Limit int
 }

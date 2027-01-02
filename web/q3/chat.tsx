@@ -1,6 +1,7 @@
 import { lazy, memo, Suspense, useEffect, useRef, useState } from "react";
 import {
   ArrowUp,
+  Paperclip,
   ChevronDown,
   FolderPlus,
   MessageCircle,
@@ -24,6 +25,7 @@ import {
   type Prompt,
 } from "./api";
 import { Dialog } from "./panels";
+import { Attachments, Uploads, mediaAccept } from "./media";
 import { LoomPreview } from "./loom-preview";
 
 export function Orb() {
@@ -298,7 +300,7 @@ export function Chat({ view, scope, status, alias, locked, act }: ChatProps) {
   // Keep the same disclosure elements mounted as live steps become history.
   const lines = [...(view.Messages ?? [])];
   if (working) {
-    if (status.Text) lines.push({ Role: "user", Text: status.Text });
+    if (status.Text || status.Attachments?.length) lines.push({ Role: "user", Text: status.Text, Attachments: status.Attachments });
     let previous = lines.at(-1)?.Role === "tool" ? lines.pop() : undefined;
     for (const line of status.Lines ?? []) {
       lines.push(previous ? {
@@ -332,6 +334,7 @@ export function Chat({ view, scope, status, alias, locked, act }: ChatProps) {
         {lines.map((m, i) =>
           m.Role === "user" ? (
             <div className="bubble" key={i}>
+              {m.Attachments && <Attachments items={m.Attachments} />}
               {m.Text}
             </div>
           ) : (
@@ -434,6 +437,10 @@ function fitDraft(input: HTMLTextAreaElement) {
 }
 
 type ComposerProps = {
+  files: File[];
+  setFiles: (files: File[]) => void;
+  sending: boolean;
+  onError: (message: string) => void;
   model: string;
   project: string;
   open: (p: Panel) => void;
@@ -447,6 +454,7 @@ type ComposerProps = {
 };
 function ComposerInput({
   question = false,
+  sending = false,
   active,
   pending,
   draft,
@@ -455,6 +463,7 @@ function ComposerInput({
   ready,
 }: Pick<ComposerProps, "active" | "pending" | "draft" | "change" | "send"> & {
   question?: boolean;
+  sending?: boolean;
   ready: boolean;
 }) {
   const input = useRef<HTMLTextAreaElement>(null);
@@ -494,7 +503,7 @@ function ComposerInput({
       }
       rows={1}
       value={draft}
-      disabled={pending}
+      disabled={pending || sending}
       onChange={(e) => change(e.target.value)}
       onKeyDown={(e) => {
         if (
@@ -513,12 +522,51 @@ function ComposerInput({
 
 export function Composer(props: ComposerProps) {
   const { model, project, open, locked, pending, draft, send, stop } = props;
-  const ready = !locked && !pending && !!draft.trim();
+  const { files, setFiles, sending, onError } = props;
+  const picker = useRef<HTMLInputElement>(null);
+  const ready = !locked && !pending && (!!draft.trim() || files.length > 0);
+  function add(list: FileList | null) {
+    if (!list?.length || locked || pending) return;
+    const next = files.concat(Array.from(list));
+    const images = next.filter((f) => f.type.startsWith("image/"));
+    const total = (items: File[]) => items.reduce((n, f) => n + f.size, 0);
+    if (next.length > 32 || total(next) > 64 * 1024 ** 2)
+      return onError("첨부파일은 최대 32개, 합계 64 MiB까지 보낼 수 있어요.");
+    if (images.length > 4 || total(images) > 8 * 1024 ** 2 || images.some((f) => f.size > 4 * 1024 ** 2))
+      return onError("이미지는 최대 4장, 장당 4 MiB, 합계 8 MiB까지 보낼 수 있어요.");
+    setFiles(next);
+    onError("");
+  }
   return (
     <div className="compose-wrap">
-      <div className="composer">
+      <div
+        className="composer"
+        onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
+        onDrop={(e) => {
+          if (e.dataTransfer.files.length) {
+            e.preventDefault();
+            add(e.dataTransfer.files);
+          }
+        }}
+        onPaste={(e) => {
+          if (e.clipboardData.files.length) {
+            e.preventDefault();
+            add(e.clipboardData.files);
+          }
+        }}
+      >
+        <input type="file" hidden multiple accept={mediaAccept} ref={picker}
+          onChange={(e) => { add(e.target.files); e.target.value = ""; }} />
+        {!!files.length && <Uploads files={files} disabled={locked} remove={(at) => {
+          setFiles(files.filter((_, i) => i !== at));
+          onError("");
+        }} />}
         <ComposerInput {...props} ready={ready} />
         <div className="toolbar">
+          <button className="attach" aria-label="파일 첨부" title="이미지, 동영상, 오디오 첨부"
+            disabled={locked || pending} onClick={() => picker.current?.click()}>
+            <Paperclip />
+          </button>
           <button
             title={project || "프로젝트 연결"}
             disabled={locked}
@@ -538,7 +586,9 @@ export function Composer(props: ComposerProps) {
             </span>
             <ChevronDown size={16} />
           </button>
-          {locked ? (
+          {sending ? (
+            <button className="send" disabled aria-label="전송 중"><ArrowUp /></button>
+          ) : locked ? (
             <button className="send" aria-label="중지" onClick={stop}>
               <Square size={16} fill="currentColor" />
             </button>

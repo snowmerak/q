@@ -57,11 +57,15 @@ func (l *Loop) complete(ctx context.Context, req llm.ChatRequest) (reply llm.Mes
 		}
 	}()
 
+	wire, err := l.wireMedia(req)
+	if err != nil {
+		return llm.Message{}, err
+	}
 	l.report("generate", "")
 	var msg llm.Message
 	client, ok := l.Client.(streamClient)
 	if !ok || l.Progress == nil {
-		resp, err := l.Client.Chat(ctx, req)
+		resp, err := l.Client.Chat(ctx, wire)
 		if resp != nil {
 			usage = resp.Usage
 		}
@@ -89,7 +93,7 @@ func (l *Loop) complete(ctx context.Context, req llm.ChatRequest) (reply llm.Mes
 		}
 		return c.Message, ctx.Err()
 	}
-	stream, err := client.ChatStream(ctx, req)
+	stream, err := client.ChatStream(ctx, wire)
 	if err != nil {
 		return msg, inputError(err)
 	}

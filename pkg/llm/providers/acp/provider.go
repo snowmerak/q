@@ -298,6 +298,14 @@ func (p *Provider) Chat(ctx context.Context, req llmprovider.ChatRequest) (*llmp
 }
 
 func (p *Provider) ChatStream(ctx context.Context, req llmprovider.ChatRequest) (llmprovider.Stream, error) {
+	for _, msg := range req.Messages {
+		for _, part := range msg.ContentParts {
+			switch part["type"] {
+			case "input_audio", "video_url", "image_url", "input_image":
+				return nil, errors.New("ACP 연결에서는 첨부파일을 보낼 수 없습니다")
+			}
+		}
+	}
 	conn, err := p.ensureStarted(ctx)
 	if err != nil {
 		return nil, err

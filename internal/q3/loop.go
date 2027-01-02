@@ -354,7 +354,7 @@ func (l *Loop) Turn(ctx context.Context, input string) (retErr error) {
 
 	s := l.Session
 	if !s.Pending {
-		if strings.TrimSpace(input) == "" {
+		if strings.TrimSpace(input) == "" && len(s.Attachments[len(s.History)]) == 0 {
 			return errors.New("no pending turn")
 		}
 		s.Pending = true
@@ -363,9 +363,11 @@ func (l *Loop) Turn(ctx context.Context, input string) (retErr error) {
 		s.TurnIDs = append(s.TurnIDs, s.TurnID)
 		s.LastOutcome = ""
 		l.record(llm.Message{Role: llm.RoleUser, Content: input})
-		l.report("recall", "")
-		l.recall(ctx, input)
-		l.hintSkills(ctx, "user_input", input)
+		if strings.TrimSpace(input) != "" {
+			l.report("recall", "")
+			l.recall(ctx, input)
+			l.hintSkills(ctx, "user_input", input)
+		}
 		if err := l.State.Save(); err != nil {
 			return err
 		}
@@ -396,7 +398,7 @@ func (l *Loop) Turn(ctx context.Context, input string) (retErr error) {
 		} else {
 			s.Prompt.ToolDigest = toolDigest(req.Tools)
 		}
-		s.Window = Window{Model: l.Model, Used: l.predicted(estimate(req.Messages)+estimate(req.Tools)+64, req.Tools), Limit: l.chatWindow()}
+		s.Window = Window{Estimated: hasMedia(req.Messages), Model: l.Model, Used: l.predicted(estimate(req.Messages)+estimate(req.Tools)+64, req.Tools), Limit: l.chatWindow()}
 		l.reportWindow(s.Window)
 		msg, err := l.complete(ctx, req)
 		// Retry only a failed read before any text, tool call or external action.
@@ -410,12 +412,25 @@ func (l *Loop) Turn(ctx context.Context, input string) (retErr error) {
 				return errors.Join(err, prepErr)
 			}
 			s.Prompt.ToolDigest = toolDigest(retry.Tools)
-			s.Window = Window{Model: l.Model, Used: estimate(retry.Messages) + estimate(retry.Tools) + 64, Limit: l.chatWindow()}
+			s.Window = Window{Estimated: hasMedia(retry.Messages), Model: l.Model, Used: estimate(retry.Messages) + estimate(retry.Tools) + 64, Limit: l.chatWindow()}
 			l.reportWindow(s.Window)
 			l.report("retry", "")
-			msg, err = l.complete(ctx, retry)
+			req = retry
+			msg, err = l.complete(ctx, req)
 		}
 		if err != nil {
+			if hasMedia(req.Messages) {
+				if errors.Is(err, errContextLimit) {
+					return errMediaSize
+				}
+				switch inputStatus(err) {
+				case 413:
+					return errMediaSize
+				case 400, 415, 422:
+					// Do not echo rejected media payloads in the UI.
+					return errors.New("모델이 첨부 요청을 거부했습니다. 지원 형식과 모델을 확인하세요")
+				}
+			}
 			return err
 		}
 		if ctx.Err() != nil {

@@ -74,9 +74,27 @@ func (l *Loop) observePrompt(req llm.ChatRequest, actual int) {
 
 var errContextLimit = errors.New("model input exceeds the context window")
 
+func inputStatus(err error) int {
+	var status interface{ HTTPStatusCode() int }
+	if errors.As(err, &status) {
+		return status.HTTPStatusCode()
+	}
+	// Some adapters return a formatted HTTP error without a typed status.
+	switch {
+	case strings.Contains(err.Error(), "HTTP 413"):
+		return 413
+	case strings.Contains(err.Error(), "HTTP 415"):
+		return 415
+	}
+	return 0
+}
+
 // Only map a rejected input, never output truncation or a partial stream.
 func inputError(err error) error {
 	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	if code := inputStatus(err); code == 413 || code == 415 {
 		return err
 	}
 	var coded interface{ APIErrorCode() any }
@@ -87,7 +105,7 @@ func inputError(err error) error {
 		}
 	}
 	lower := strings.ToLower(err.Error())
-	for _, phrase := range []string{"context_length_exceeded", "maximum context length", "exceeds the context window", "context length exceeded", "exceeds the available context size", "trying to keep the first", "exceeds the context length", "prompt is too long", "prompt too long", "input exceeds the available context", "exceeds the loaded context length", "exceeds the maximum number of tokens allowed"} {
+	for _, phrase := range []string{"context_length_exceeded", "maximum context length", "exceeds the context window", "context length exceeded", "exceeds the available context size", "trying to keep the first", "exceeds the context length", "prompt is too long", "prompt too long", "input exceeds the available context", "exceeds the loaded context length", "exceeds the maximum number of tokens allowed", "input token count exceeds", "exceeds the maximum input token limit", "context window exceeded"} {
 		if strings.Contains(lower, phrase) {
 			return fmt.Errorf("%w: %w", errContextLimit, err)
 		}
@@ -111,12 +129,15 @@ func (l *Loop) recoverContext(ctx context.Context, req llm.ChatRequest) (llm.Cha
 		}
 		msgs := l.replay(len(s.History), false)
 		size := estimate(msgs) + estimate(req.Tools) + 64
-		if size < before && size <= l.chatWindow()*85/100 {
+		if (size < before || hasMedia(req.Messages)) && size <= l.chatWindow()*85/100 {
 			req.Messages = msgs
 			return req, nil
 		}
 	}
-	budget := min(estimate(req.Messages)*3/4, l.chatWindow()*85/100-estimate(req.Tools)-64)
+	budget := l.chatWindow()*85/100 - estimate(req.Tools) - 64
+	if !hasMedia(req.Messages) {
+		budget = min(estimate(req.Messages)*3/4, budget)
+	}
 	if budget <= 0 {
 		return req, errContextLimit
 	}

@@ -459,6 +459,8 @@ func chatBody(request llmprovider.ChatRequest) (json.RawMessage, error) {
 				switch part["type"] {
 				case "text":
 					parts = append(parts, map[string]any{"type": "input_text", "text": part["text"]})
+				case "video_url", "input_audio":
+					return nil, errors.New("ChatGPT 연결은 오디오와 비디오 입력을 지원하지 않습니다")
 				case "image_url":
 					image, ok := part["image_url"].(map[string]any)
 					if !ok {

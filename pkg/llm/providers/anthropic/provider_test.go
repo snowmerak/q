@@ -205,3 +205,21 @@ func TestThinkingBlockAndStreamDeltaDecode(t *testing.T) {
 		t.Fatalf("chunk 2 = %#v, err = %v", ch2, err)
 	}
 }
+func TestInlineMedia(t *testing.T) {
+	image := llmprovider.MessageContentPart{"type": "image_url", "image_url": map[string]any{"url": "data:image/png;base64,AAAA"}}
+	m := llmprovider.Message{Role: llmprovider.RoleUser, ContentParts: []llmprovider.MessageContentPart{image}}
+	messages, _, err := convertMessages([]llmprovider.Message{m})
+	if err != nil || len(messages) != 1 {
+		t.Fatal(err)
+	}
+	b := messages[0]["content"].([]map[string]any)[0]
+	if b["type"] != "image" || b["source"].(map[string]any)["media_type"] != "image/png" || image["type"] != "image_url" {
+		t.Fatal(b)
+	}
+	for _, kind := range []string{"video_url", "input_audio"} {
+		m.ContentParts = []llmprovider.MessageContentPart{{"type": kind}}
+		if _, _, err := convertMessages([]llmprovider.Message{m}); err == nil {
+			t.Fatal("accepted", kind)
+		}
+	}
+}

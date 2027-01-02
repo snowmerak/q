@@ -326,6 +326,25 @@ func convertMessages(input []llmprovider.Message) ([]map[string]any, []map[strin
 			role = "assistant"
 		}
 		blocks := contentBlocks(message)
+		for _, b := range blocks {
+			switch b["type"] {
+			case "input_audio", "video_url":
+				return nil, nil, errors.New("Anthropic 연결은 오디오와 비디오 입력을 지원하지 않습니다")
+			case "image_url":
+				image, _ := b["image_url"].(map[string]any)
+				url, _ := image["url"].(string)
+				if !strings.HasPrefix(url, "data:image/") {
+					continue
+				}
+				mime, data, ok := strings.Cut(url[5:], ";base64,")
+				if !ok || data == "" {
+					return nil, nil, errors.New("anthropic: invalid inline image")
+				}
+				b["type"] = "image"
+				b["source"] = map[string]any{"type": "base64", "media_type": mime, "data": data}
+				delete(b, "image_url")
+			}
+		}
 		for _, call := range message.ToolCalls {
 			var arguments any = map[string]any{}
 			if call.Function.Arguments != "" {

@@ -315,6 +315,7 @@ export function Usage({
                   <p>
                     {w.Model} · 문맥 사용량 추정 {n(w.Used)} / {n(w.Limit)} 토큰
                     · 85%에서 자동 압축
+                    {w.Estimated && " · 첨부파일 사용량은 모델 응답 후 보정됩니다."}
                   </p>
                 </>
               ) : (

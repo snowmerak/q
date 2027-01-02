@@ -60,7 +60,7 @@ func (l *Loop) prefixSummary(end, cover int, instruction string) (llm.ChatReques
 	}
 	for {
 		messages := l.replay(cover, false)
-		if !completeGroups(messages) {
+		if hasMedia(messages) || !completeGroups(messages) {
 			return llm.ChatRequest{}, 0, false
 		}
 		messages = append(messages, llm.Message{Role: llm.RoleUser, Content: instruction + " Do not use tools. Summarize only. Keep the earlier checkpoint and merge new information without duplicating the overlapping recent history."})
@@ -189,6 +189,11 @@ func (l *Loop) summarize(ctx context.Context, end, anchor, cover int, stat *Comp
 			}
 			line = toolOutcome(name, m.Content)
 		case llm.RoleUser, llm.RoleAssistant:
+			if refs := s.Attachments[i]; len(refs) > 0 {
+				for _, ref := range refs {
+					m.Content += " [attachment: " + ref.MIME + "]"
+				}
+			}
 			if m.Content == "" {
 				continue
 			}
@@ -452,13 +457,14 @@ func (l *Loop) applyCheckpoint(ctx context.Context, end, anchor, cover int, manu
 		}
 	}
 	l.checkpointPrompt(ctx)
-	stat.After = estimate(l.replay(len(s.History), false)) + 64
+	replay := l.replay(len(s.History), false)
+	stat.After = estimate(replay) + 64
 	if !l.ACP {
 		stat.After += estimate(l.definitions())
 	}
 	stat.Millis = time.Since(start).Milliseconds()
 	s.Compactions = append(s.Compactions, stat)
-	s.Window = Window{Model: l.Model, Used: stat.After, Limit: l.chatWindow()}
+	s.Window = Window{Estimated: hasMedia(replay), Model: l.Model, Used: stat.After, Limit: l.chatWindow()}
 	l.reportWindow(s.Window)
 	return l.State.Save()
 }

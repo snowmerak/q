@@ -401,9 +401,20 @@ func userParts(message llmprovider.Message) ([]part, error) {
 			if text, ok := block["text"].(string); ok && text != "" {
 				parts = append(parts, part{Text: &text})
 			}
-		case "image_url":
+		case "input_audio":
+			audio, _ := block["input_audio"].(map[string]any)
+			format, _ := audio["format"].(string)
+			data, _ := audio["data"].(string)
+			if format == "" || data == "" {
+				return nil, errors.New("gemini: input_audio requires format and data")
+			}
+			if format == "mp3" {
+				format = "mpeg"
+			}
+			parts = append(parts, part{InlineData: &inlineData{MIMEType: "audio/" + format, Data: data}})
+		case "image_url", "video_url":
 			var imageURL string
-			switch image := block["image_url"].(type) {
+			switch image := block[kind].(type) {
 			case map[string]any:
 				imageURL, _ = image["url"].(string)
 			case map[string]string:
@@ -415,7 +426,7 @@ func userParts(message llmprovider.Message) ([]part, error) {
 			mime, isData := strings.CutPrefix(metadata, "data:")
 			mime, isBase64 := strings.CutSuffix(mime, ";base64")
 			if !isData || !isBase64 || mime == "" || data == "" {
-				return nil, errors.New("gemini: image_url must be a base64 data URL with a MIME type")
+				return nil, errors.New("gemini: media URL must be a base64 data URL with a MIME type")
 			}
 			parts = append(parts, part{InlineData: &inlineData{MIMEType: mime, Data: data}})
 		}

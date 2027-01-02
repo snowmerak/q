@@ -22,8 +22,11 @@ export type Step = {
   Result?: string;
   Loom?: string;
 };
-type ContextWindow = { Used: number; Limit: number; Model: string };
+export type Attachment = { Name: string; MIME: string; Size: number };
+type ContextWindow = { Estimated?: boolean; Used: number; Limit: number; Model: string };
 export type Status = {
+  Attachments?: Attachment[];
+  RestoreDraft?: boolean;
   ContextVersion?: number;
   Lines?: Message[];
   Window?: ContextWindow;
@@ -40,7 +43,7 @@ export type Status = {
   Busy: boolean;
   Prompt: Prompt | null;
 };
-export type Message = { Role: string; Text: string; Steps?: Step[]; Submitted?: boolean };
+export type Message = { Attachments?: Attachment[]; Role: string; Text: string; Steps?: Step[]; Submitted?: boolean };
 export type WorkItem = {
   id: string;
   text: string;
@@ -163,14 +166,21 @@ if (location.hash) {
   sessionStorage.setItem("q3-key", key);
   history.replaceState(null, "", location.pathname);
 }
-export async function api<T>(Action: string, params: object = {}): Promise<T> {
+export async function api<T>(Action: string, params: object = {}, files?: File[]): Promise<T> {
+  const request = JSON.stringify({ Action, ...params });
+  const headers = new Headers({ Authorization: "Bearer " + key });
+  let body: string | FormData = request;
+  if (files?.length) {
+    body = new FormData();
+    body.append("request", request);
+    for (const file of files) body.append("file", file);
+  } else {
+    headers.set("Content-Type", "application/json");
+  }
   const r = await fetch("/api", {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: "Bearer " + key,
-    },
-    body: JSON.stringify({ Action, ...params }),
+    headers,
+    body,
   });
   if (!r.ok) throw new Error((await r.text()).trim());
   return r.json();

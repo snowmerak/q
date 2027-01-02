@@ -742,3 +742,20 @@ func TestAPIErrors(t *testing.T) {
 		t.Errorf("non-JSON HTTP error = %#v", err)
 	}
 }
+func TestInlineMedia(t *testing.T) {
+	parts, err := userParts(llmprovider.Message{ContentParts: []llmprovider.MessageContentPart{
+		{"type": "text", "text": "sample"},
+		{"type": "image_url", "image_url": map[string]any{"url": "data:image/png;base64,AAAA"}},
+		{"type": "video_url", "video_url": map[string]any{"url": "data:video/mp4;base64,BBBB"}},
+		{"type": "input_audio", "input_audio": map[string]any{"format": "mp3", "data": "CCCC"}},
+	}})
+	if err != nil || len(parts) != 4 || *parts[0].Text != "sample" {
+		t.Fatal(err)
+	}
+	for i, mime := range []string{"image/png", "video/mp4", "audio/mpeg"} {
+		data := parts[i+1].InlineData
+		if data == nil || data.MIMEType != mime || data.Data != []string{"AAAA", "BBBB", "CCCC"}[i] {
+			t.Fatal(i, data)
+		}
+	}
+}

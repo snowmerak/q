@@ -68,6 +68,11 @@ function App() {
   const [activity, setActivity] = useState<Activity>({});
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const draft = drafts[selection.Agent] || "";
+  const [uploads, setUploads] = useState<Record<string, File[]>>({});
+  const files = uploads[selection.Agent] ?? [];
+  function setFiles(value: File[]) {
+    setUploads((old) => ({ ...old, [selection.Agent]: value }));
+  }
   function setDraft(value: string) {
     setDrafts((old) => ({ ...old, [selection.Agent]: value }));
   }
@@ -75,7 +80,7 @@ function App() {
   const positions = useRef(new Map<string, Selection>());
   const switching = useRef(false);
   const serial = useRef(0);
-  const submitted = useRef(new Map<string, string>());
+  const submitted = useRef(new Map<string, { id: string; text: string; files: File[] }>());
   const refresh = useCallback(async (sel: Selection) => {
     const id = ++serial.current;
     try {
@@ -88,9 +93,11 @@ function App() {
         Session: inflight || (exists ? sel.Session : ""),
         Project: v.Project,
       });
-      const text = submitted.current.get(v.Agent);
-      if (sel.Session && !exists && !inflight && text) {
-        setDrafts((d) => ({ ...d, [v.Agent]: d[v.Agent] || text }));
+      const sent = submitted.current.get(v.Agent);
+      if (sent && !inflight && ((!exists && sel.Session) ||
+          (v.Status.ID === sent.id && v.Status.RestoreDraft))) {
+        setDrafts((d) => ({ ...d, [v.Agent]: [sent.text, d[v.Agent]].filter(Boolean).join("\n") }));
+        setUploads((old) => ({ ...old, [v.Agent]: sent.files }));
       }
       if (!inflight) submitted.current.delete(v.Agent);
       setView(v);
@@ -190,7 +197,7 @@ function App() {
     };
   }, [pollID, busy, selection, refresh, status?.Action]);
   const start = useCallback(
-    async (action: string, extra: object = {}) => {
+    async (action: string, extra: object = {}, media: File[] = []) => {
       if (switching.current) return;
       const generation = serial.current;
       const idle = action === "idle";
@@ -203,11 +210,14 @@ function App() {
           ...selection,
           Model: model,
           ...extra,
-        });
+        }, media);
         if (generation !== serial.current) return;
         setStatus(next);
         if (action === "send") {
-          submitted.current.set(selection.Agent, String("Text" in extra ? extra.Text : ""));
+          submitted.current.set(selection.Agent, {
+            id: next.ID, text: String("Text" in extra ? extra.Text : ""), files: media,
+          });
+          setUploads((old) => ({ ...old, [selection.Agent]: [] }));
           setSelection((s) => ({ ...s, Session: next.Session }));
           setDrafts((old) => ({ ...old, [selection.Agent]: "" }));
         }
@@ -226,7 +236,7 @@ function App() {
       !view?.CanLearn ||
       busy ||
       sending ||
-      draft ||
+      draft || files.length ||
       panel ||
       !current
     )
@@ -245,7 +255,7 @@ function App() {
       void start("idle");
     }, delay * 1000);
     return () => window.clearTimeout(timer);
-  }, [delay, view, current, busy, sending, draft, panel, start]);
+  }, [delay, view, current, busy, sending, draft, files.length, panel, start]);
   function select(next: Partial<Selection>) {
     const other = next.Agent && next.Agent !== selection.Agent;
     if (switching.current || sending || (locked && !other)) return;
@@ -264,8 +274,10 @@ function App() {
     if (
       panel !== "project" &&
       !(panel === "agents" && selection.Agent === next.Agent)
-    )
+    ) {
       setDraft("");
+      setFiles([]);
+    }
     void refresh({ ...blank, Agent: selection.Agent, ...next });
   }
   async function saveName(id: string, text: string) {
@@ -453,7 +465,7 @@ function App() {
               <ChartNoAxesColumn size={18} />
               <span>
                 {contextWindow?.Limit
-                  ? Math.round(
+                  ? (contextWindow.Estimated ? "≈" : "") + Math.round(
                       (contextWindow.Used * 100) / contextWindow.Limit,
                     ) + "%"
                   : "사용량"}
@@ -522,7 +534,11 @@ function App() {
                 draft={draft}
                 change={setDraft}
                 stop={() => void respond("stop")}
-                send={() => void start("send", { Text: draft })}
+                files={files}
+                setFiles={setFiles}
+                sending={sending}
+                onError={setError}
+                send={() => void start("send", { Text: draft }, files)}
               />
             )}
           </section>

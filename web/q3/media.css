@@ -1,0 +1,36 @@
+.media-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  white-space: normal;
+}
+.composer .media-list {
+  max-height: min(130px, 18vh);
+  overflow: auto;
+}
+.media-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  color: var(--ink);
+  background: var(--subtle);
+  max-width: min(240px, 100%);
+  min-width: 0;
+  font-size: 13px;
+}
+.media-item > div { min-width: 0; }
+.media-item strong, .media-item small {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.media-item small { color: var(--muted); font-size: 11px; }
+.media-item img { width: 38px; height: 38px; object-fit: cover; border-radius: 6px; }
+.media-item svg { flex: none; width: 18px; height: 18px; }
+.media-item button { padding: 3px; color: var(--muted); }
+.toolbar button.attach { flex: none; }
+.bubble .media-list { justify-content: flex-end; margin: 3px 0; }

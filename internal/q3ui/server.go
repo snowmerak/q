@@ -11,12 +11,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/snowmerak/q/v3/internal/fsutil"
 	"github.com/snowmerak/q/v3/internal/q3"
+	"github.com/snowmerak/q/v3/internal/workmedia"
 	"github.com/snowmerak/q/v3/pkg/app/config"
 	"github.com/snowmerak/q/v3/pkg/task"
 	q3web "github.com/snowmerak/q/v3/web/q3"
@@ -163,6 +165,9 @@ func (s *Server) Close() {
 }
 
 type request struct {
+	files                                                  []workmedia.File
+	attachments                                            []workmedia.Attachment
+	ImageMaxEdge                                           int
 	Offset                                                 int
 	Revision                                               uint64
 	AgentModels                                            *q3.AgentModels
@@ -177,7 +182,7 @@ func (s *Server) handler(files http.Handler) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'")
 		if r.Host != s.host {
 			http.Error(w, "invalid host", http.StatusForbidden)
 			return
@@ -191,7 +196,14 @@ func (s *Server) handler(files http.Handler) http.Handler {
 			return
 		}
 		var req request
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&req); err != nil {
+		if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+			var err error
+			req, err = readMedia(w, r)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+		} else if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&req); err != nil {
 			http.Error(w, "invalid request", http.StatusBadRequest)
 			return
 		}
