@@ -2,6 +2,7 @@ package q3
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -19,6 +20,7 @@ type promptReplay struct {
 	Base       promptFields
 	Changes    []promptChange   `json:",omitempty"`
 	Recalls    []turnRecall     `json:",omitempty"`
+	Repeats    []repeatReport   `json:",omitempty"`
 	Nudges     []int            `json:",omitempty"`
 	Native     []nativeResponse `json:",omitempty"`
 }
@@ -107,7 +109,7 @@ func (l *Loop) baseFields() promptFields {
 	return f
 }
 
-func (l *Loop) checkpointPrompt() {
+func (l *Loop) checkpointPrompt(ctx context.Context) {
 	s := l.Session
 	if l.ACP || len(s.History) == 0 {
 		return
@@ -146,9 +148,13 @@ func (l *Loop) checkpointPrompt() {
 	if len(p.Nudges) > 0 && p.Nudges[len(p.Nudges)-1] == last {
 		return
 	}
-	if s.Objective != "" && standaloneText(s.History[last]) ||
-		s.History[last].Role == llm.RoleTool && repeatDue(s.History, p.Nudges) {
+	if s.Objective != "" && standaloneText(s.History[last]) {
 		p.Nudges = append(p.Nudges, last)
+	} else if s.History[last].Role == llm.RoleTool {
+		if report, ok := l.repetition(ctx); ok && ctx.Err() == nil {
+			p.Repeats = append(p.Repeats, report)
+			p.Nudges = append(p.Nudges, last)
+		}
 	}
 }
 
@@ -178,12 +184,16 @@ func (l *Loop) renderPrompt(msgs []llm.Message, from int) {
 	}
 }
 
-func nudgeFor(m llm.Message) string {
+func (p *promptReplay) nudgeFor(at int, m llm.Message) string {
 	if m.Role == llm.RoleTool {
-		if strings.HasPrefix(m.Content, "Error: unknown memory key") {
-			return `Q3 host reminder (not user input): repeated remember calls failed. Stop guessing keys and do not search skills. For a lasting editing method use key="preference" with the method in value and the user's exact words in quote. If the evidence is missing, skip the write and explain what remains unsaved.`
+		var detail string
+		if i, ok := slices.BinarySearchFunc(p.Repeats, at, func(r repeatReport, key int) int { return r.At - key }); ok {
+			detail = p.Repeats[i].reminder()
 		}
-		return repetitionNudge
+		if strings.HasPrefix(m.Content, "Error: unknown memory key") {
+			return `Q3 host reminder (not user input): repeated remember calls failed. Stop guessing keys and do not search skills. For a lasting editing method use key="preference" with the method in value and the user's exact words in quote. If the evidence is missing, skip the write and explain what remains unsaved.` + detail
+		}
+		return repetitionNudge + detail
 	}
 	if standaloneText(m) {
 		return completionNudge
@@ -200,7 +210,7 @@ func (l *Loop) withNudges(msgs []llm.Message, from int) []llm.Message {
 	start := 0
 	for _, at := range p.Nudges {
 		if i := at - from + 1; i >= start && i > 0 && i < len(msgs) {
-			text := nudgeFor(msgs[i])
+			text := p.nudgeFor(at, msgs[i])
 			if text == "" {
 				continue
 			}

@@ -12,12 +12,14 @@ import (
 const repetitionNudge = `Q3 host reminder (not a user request or authorization): recent tool calls appear to be repeating without new evidence. Review the last results and the original goal. Do not retry the same approach unless you can identify what changed. Verify uncertain effects before repeating any action and respect denials. Use a different approach, or ask one focused question if input is missing. If finished or genuinely blocked, report the outcome honestly and use task_complete if a task is open.`
 
 const (
-	repeatCount = 3
-	maxCycle    = 4
+	historySize     = 64
+	maxCycle        = 16
+	repeatThreshold = 75
+	strongThreshold = 90
 )
 
 // Compared in memory only. Neither arguments nor tool output go into the reminder.
-type toolSample struct{ name, args, result string }
+type toolSample struct{ name, args, result, searchScope string }
 
 func sampleTool(c llm.ToolCall, result, previous string) (toolSample, bool) {
 	name := c.Function.Name
@@ -38,7 +40,7 @@ func sampleTool(c llm.ToolCall, result, previous string) (toolSample, bool) {
 	var launchedID string
 	if !failed {
 		switch name {
-		case "task_start", "task_complete":
+		case "task_start", "task_complete", "memory_complete_work", "response_submit", "response_write", "response_edit", "response_append":
 			return toolSample{}, false
 		case "wait", "cmd_status":
 			var job map[string]json.RawMessage
@@ -75,6 +77,7 @@ func sampleTool(c llm.ToolCall, result, previous string) (toolSample, bool) {
 	}
 
 	args := strings.TrimSpace(c.Function.Arguments)
+	var searchScope string
 	var fields map[string]any
 	dec := json.NewDecoder(strings.NewReader(args))
 	dec.UseNumber()
@@ -107,54 +110,47 @@ func sampleTool(c llm.ToolCall, result, previous string) (toolSample, bool) {
 			}
 		}
 		args = string(promptJSON(fields))
+		// A reworded query can still be the same strategy. A new directory,
+		// page, or collection is independent even when it returns no matches.
+		switch name {
+		case "search_files":
+			delete(fields, "pattern")
+			searchScope = string(promptJSON(fields))
+		case "search_skills", "search_archive":
+			delete(fields, "query")
+			searchScope = string(promptJSON(fields))
+		}
 	}
-	return toolSample{name, args, result}, true
+	return toolSample{name, args, result, searchScope}, true
 }
 
-// Walk completed batches backwards. A user turn, actual user input, a prior
-// loop reminder or an unpaired result breaks the run. Call IDs are batch-local.
-func repeatDue(history []llm.Message, nudges []int) bool {
-	const samples = maxCycle * repeatCount
-	start := max(0, len(history)-3*samples)
-	for i := len(nudges) - 1; i >= 0 && nudges[i] >= start; i-- {
-		if at := nudges[i]; at < len(history) && history[at].Role == llm.RoleTool {
-			start = at + 1
-			break
-		}
-	}
-	recent := make([]toolSample, 0, samples)
-	for end := len(history); end > start && len(recent) < samples; {
+// Walk complete batches newest first, including earlier reminders so we can
+// distinguish a return to an old strategy from a different stalled task.
+func recentTools(history []llm.Message) []observation {
+	recent := make([]observation, 0, min(historySize, len(history)/2))
+	for end := len(history); end > 0 && len(recent) < historySize; {
 		i := end - 1
-		for i >= start && history[i].Role == llm.RoleTool {
+		for i >= 0 && history[i].Role == llm.RoleTool {
 			i--
 		}
-		if i < start || history[i].Role != llm.RoleAssistant || !completeGroups(history[i:end]) {
+		if i < 0 || i == end-1 || history[i].Role != llm.RoleAssistant || !completeGroups(history[i:end]) {
 			break
 		}
 		calls := history[i].ToolCalls
-		for j := end - 1; j > i && len(recent) < samples; j-- {
+		for j := end - 1; j > i && len(recent) < historySize; j-- {
 			m := history[j]
 			k := slices.IndexFunc(calls, func(c llm.ToolCall) bool { return c.ID == m.ToolCallID })
-			if k < 0 {
-				return false
-			}
 			previous := ""
-			if j == i+1 && i > start && history[i-1].Role == llm.RoleTool {
+			if j == i+1 && i > 0 && history[i-1].Role == llm.RoleTool {
 				previous = history[i-1].Content
 			}
 			sample, ok := sampleTool(calls[k], m.Content, previous)
 			if !ok {
-				return false
+				return recent
 			}
-			recent = append(recent, sample)
-			if len(recent)%repeatCount == 0 {
-				width := len(recent) / repeatCount
-				if slices.Equal(recent[width:], recent[:len(recent)-width]) {
-					return true
-				}
-			}
+			recent = append(recent, observe(j, sample))
 		}
 		end = i
 	}
-	return false
+	return recent
 }

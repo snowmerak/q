@@ -16,6 +16,11 @@ func appendPair(h []llm.Message, name, args, output string) []llm.Message {
 	return append(h, m, llm.Message{Role: llm.RoleTool, ToolCallID: "c", Content: output})
 }
 
+func repeatDue(h []llm.Message, nudges []int) bool {
+	_, match := scanRepeat(h, nudges)
+	return match.width > 0
+}
+
 func TestRepeatDue(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -105,7 +110,7 @@ func (c *repeatingModel) Chat(_ context.Context, r llm.ChatRequest) (*llm.ChatRe
 	switch {
 	case len(c.requests) == 1:
 		m = calls("task_start", `{"objective":"check the directory"}`)
-	case r.Messages[len(r.Messages)-1].Content == repetitionNudge:
+	case strings.HasPrefix(r.Messages[len(r.Messages)-1].Content, repetitionNudge):
 		m = calls("task_complete", `{"outcome":"succeeded","summary":"checked","reply":"done"}`)
 	case len(c.requests) > 5:
 		return nil, fmt.Errorf("did not change course")
@@ -173,8 +178,15 @@ func TestRepeatNudgeDuringCompaction(t *testing.T) {
 			t.Fatal(err)
 		}
 		m := r.Messages
-		if s.Digest.Anchor == 0 || !completeGroups(m) || m[len(m)-1].Content != repetitionNudge || m[len(m)-2].Role != llm.RoleTool || len(s.Prompt.Nudges) != 1 {
+		if s.Digest.Anchor == 0 || !completeGroups(m) || !strings.HasPrefix(m[len(m)-1].Content, repetitionNudge) || !strings.Contains(m[len(m)-1].Content, "100% similarity): read_file") || m[len(m)-2].Role != llm.RoleTool || len(s.Prompt.Nudges) != 1 {
 			t.Fatal("lost or duplicated reminder during short replay")
 		}
+	}
+	for range 3 {
+		s.History = appendPair(s.History, "read_file", `{"path":"a"}`, strings.Repeat("x", 32000))
+	}
+	l.checkpointPrompt(t.Context())
+	if len(s.Prompt.Repeats) != 2 || s.Prompt.Repeats[1].Returns != 1 {
+		t.Fatal("lost prior strategy during compaction")
 	}
 }

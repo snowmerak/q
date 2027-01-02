@@ -24,12 +24,12 @@ type toolGuard struct {
 // Approval works even when the archive is offline or not configured.
 func newToolGuard(cfg config.Config, agentModel string) toolGuard {
 	var g toolGuard
-	if cfg.Q3 == nil {
-		return g
+	if cfg.Q3 != nil {
+		g.mode = cfg.Q3.ToolApproval
 	}
-	g.mode = cfg.Q3.ToolApproval
+	// Repetition review uses the agent's judge independently of approval mode.
 	g.model = cmp.Or(agentModel, cfg.Decisions.DefaultModelID)
-	if g.mode == "auto" && g.model != "" && os.Getenv("Q3_DECISIONS") != "off" {
+	if g.model != "" && os.Getenv("Q3_DECISIONS") != "off" {
 		g.judge, _ = decisions.NewPartialRegistry(cfg.Decisions, os.Getenv)
 	}
 	return g

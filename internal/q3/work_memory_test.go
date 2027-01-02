@@ -81,7 +81,7 @@ func TestWorkCheckpointAcrossResume(t *testing.T) {
 	s.Prompt = nil
 	s.History = append(s.History, llm.Message{Role: llm.RoleAssistant, Content: "new delta"}, llm.Message{Role: llm.RoleUser, Content: "keep this"})
 	c.script = script{{Content: `{"previous_work":["delta"]}`}}
-	l.checkpointPrompt()
+	l.checkpointPrompt(t.Context())
 	s.Prompt.ToolDigest = toolDigest(l.definitions())
 	if err := l.Compact(t.Context()); err != nil {
 		t.Fatal(err)

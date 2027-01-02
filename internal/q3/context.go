@@ -276,7 +276,7 @@ func (l *Loop) request(ctx context.Context) (llm.ChatRequest, error) {
 	}
 	window := l.chatWindow()
 	budget := window*85/100 - estimate(tools) - 64
-	l.checkpointPrompt()
+	l.checkpointPrompt(ctx)
 	req := llm.ChatRequest{Model: l.Model, ReasoningEffort: l.Effort, Tools: tools}
 	if l.ACP {
 		req.ConversationID = "q3:" + l.Agent.ID + "/" + s.ID
@@ -330,7 +330,7 @@ func (l *Loop) shortRequest(req llm.ChatRequest, budget int, compacted bool) (ll
 	if p := s.Prompt; !l.ACP && p != nil && len(p.Nudges) > 0 && len(s.History) > 0 {
 		last := len(s.History) - 1
 		if p.Nudges[len(p.Nudges)-1] == last {
-			tail = []llm.Message{{Role: llm.RoleUser, Content: nudgeFor(s.History[last])}}
+			tail = []llm.Message{{Role: llm.RoleUser, Content: p.nudgeFor(last, s.History[last])}}
 			budget -= estimate(tail)
 		}
 	}
@@ -443,8 +443,15 @@ func (l *Loop) applyCheckpoint(ctx context.Context, end, anchor, cover int, manu
 	s.Prompt = nil
 	if !l.ACP && prev != nil && len(prev.Nudges) > 0 {
 		s.Prompt = &promptReplay{Base: l.baseFields(), Nudges: []int{prev.Nudges[len(prev.Nudges)-1]}}
+		// The raw history stays intact, including the preceding observation
+		// windows. Carry forward only recent comparisons and their verdicts.
+		for _, r := range prev.Repeats {
+			if r.At >= len(s.History)-historySize*2 {
+				s.Prompt.Repeats = append(s.Prompt.Repeats, r)
+			}
+		}
 	}
-	l.checkpointPrompt()
+	l.checkpointPrompt(ctx)
 	stat.After = estimate(l.replay(len(s.History), false)) + 64
 	if !l.ACP {
 		stat.After += estimate(l.definitions())
